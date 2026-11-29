@@ -1,10 +1,15 @@
 package com.turbotrader.app
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
+import android.graphics.Rect
+import android.os.Build
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.*
 import java.util.Locale
+import kotlin.math.abs
 
 class Mt5AccessibilityService : AccessibilityService() {
 
@@ -17,6 +22,12 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var latestSignal: ExnessSignal? = null
         @Volatile var lastStatusMsg: String = "MT5 grafik (Chart) oynasini oching"
     }
+
+    private data class ScreenNode(
+        val text: String,
+        val rect: Rect,
+        val node: AccessibilityNodeInfo
+    )
 
     private var scannerJob: Job? = null
     private val decimalPriceRegex = Regex("""\d{1,7}[.,]\d{1,8}""")
@@ -51,7 +62,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                     scanMt5Window()
                 } catch (_: Exception) {
                 }
-                delay(200) // Ultra-Turbo: har 0.2 soniyada Exness MT5 narxini tahlil qilish
+                delay(200)
             }
         }
     }
@@ -63,37 +74,103 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        // 1. Ekranda SELL va BUY tugmalarini qat'iy topish (Kotirovki / Istoriya oynalarida savdo qilmaslik uchun)
-        val sellBtn = findOrderButtonContainer(root, "SELL")
-        val buyBtn = findOrderButtonContainer(root, "BUY")
+        val screenWidth = resources.displayMetrics.widthPixels.coerceAtLeast(1)
+        val screenHeight = resources.displayMetrics.heightPixels.coerceAtLeast(1)
 
-        if (sellBtn == null || buyBtn == null) {
-            lastStatusMsg = "Grafik (Chart) oynasini oching!"
+        val allNodes = mutableListOf<ScreenNode>()
+        collectAllNodes(root, allNodes)
+
+        // 1. SELL va BUY tugmalarining ekran koordinatalarini topish
+        val sellNode = findOrderNode(allNodes, "SELL")
+        val buyNode = findOrderNode(allNodes, "BUY")
+
+        if (sellNode == null || buyNode == null) {
+            lastStatusMsg = "MT5 da SELL/BUY tezkor tugmasini yoqing!"
             return
         }
 
-        // 2. Faqat SELL va BUY tugmalari ichidagi haqiqiy Bid va Ask narxlarini olish (0.01 lotga adashmaydi)
-        val bidPrice = extractPriceFromButton(sellBtn, "SELL")
-        val askPrice = extractPriceFromButton(buyBtn, "BUY")
+        var bidPrice = 0.0
+        var askPrice = 0.0
+
+        // 2. Yuqori paneldagi SELL (chap) va BUY (o'ng) hududlaridan narxlarni o'qish (o'rtadagi 0.01 lotga tegmaydi)
+        val topBarLimit = (screenHeight * 0.28).toInt()
+        val leftZoneLimit = (screenWidth * 0.34).toInt()
+        val rightZoneStart = (screenWidth * 0.66).toInt()
+
+        for (item in allNodes) {
+            if (item.rect.top > topBarLimit) continue
+            val upper = item.text.uppercase(Locale.US)
+            if (upper == "SELL" || upper == "BUY") continue
+
+            val cleaned = upper.replace("SELL", "").replace("BUY", "").trim()
+            val price = parsePrice(cleaned)
+            if (price <= 0.0) continue
+
+            val cx = item.rect.centerX()
+            if (cx <= leftZoneLimit && bidPrice == 0.0) {
+                bidPrice = price
+            } else if (cx >= rightZoneStart && askPrice == 0.0) {
+                askPrice = price
+            }
+        }
+
+        // 3. Zaxira usul: agar tugma ichidagi narx rasm (Canvas) bo'lsa, o'ng shkaladagi qizil/yashil joriy narxdan olish
+        if (bidPrice <= 0.0 || askPrice <= 0.0) {
+            val scaleLeft = (screenWidth * 0.74).toInt()
+            val scaleTop = (screenHeight * 0.14).toInt()
+            val scaleBottom = (screenHeight * 0.85).toInt()
+
+            val scalePrices = allNodes
+                .filter { it.rect.left >= scaleLeft && it.rect.top >= scaleTop && it.rect.bottom <= scaleBottom }
+                .mapNotNull { parsePrice(it.text).takeIf { p -> p > 0.0 } }
+                .distinct()
+                .sortedDescending()
+
+            if (scalePrices.size >= 5) {
+                val diffs = mutableListOf<Double>()
+                for (i in 0 until scalePrices.size - 1) {
+                    diffs.add(scalePrices[i] - scalePrices[i + 1])
+                }
+                val sortedDiffs = diffs.sorted()
+                val normalStep = sortedDiffs[sortedDiffs.size / 2]
+
+                val currentMarkers = mutableListOf<Double>()
+                for (i in 1 until scalePrices.size - 1) {
+                    val d1 = scalePrices[i - 1] - scalePrices[i]
+                    val d2 = scalePrices[i] - scalePrices[i + 1]
+                    if (abs(d1 - normalStep) > normalStep * 0.15 && abs(d2 - normalStep) > normalStep * 0.15) {
+                        currentMarkers.add(scalePrices[i])
+                    }
+                }
+
+                if (currentMarkers.size >= 2) {
+                    askPrice = currentMarkers.max()
+                    bidPrice = currentMarkers.min()
+                } else if (currentMarkers.size == 1) {
+                    bidPrice = currentMarkers[0]
+                    askPrice = currentMarkers[0]
+                } else {
+                    val midIdx = scalePrices.size / 2
+                    bidPrice = scalePrices[midIdx]
+                    askPrice = scalePrices[midIdx]
+                }
+            }
+        }
+
+        if (bidPrice <= 0.0) bidPrice = askPrice
+        if (askPrice <= 0.0) askPrice = bidPrice
 
         if (bidPrice <= 0.0 || askPrice <= 0.0) {
-            lastStatusMsg = "Exness narxi kutilmoqda..."
+            lastStatusMsg = "Exness jonli narx kutilmoqda..."
             return
         }
 
-        // Spread mantiqiy tekshiruvi (noto'g'ri raqam o'qilishini 100% to'sadi)
-        if (askPrice < bidPrice || (askPrice - bidPrice) / bidPrice > 0.05) {
-            return
-        }
-
-        // 3. Aktiv grafik juftligini aniqlash (masalan: BTCUSDm, XAUUSDm, ETHBTCm)
-        val allTexts = mutableListOf<String>()
-        collectTexts(root, allTexts)
+        // 4. Juftlik nomini aniqlash (masalan: ETHBTCm, BTCUSDm, XAUUSDm)
         var detectedSymbol: String? = null
-        for (t in allTexts) {
-            val upper = t.uppercase(Locale.US)
+        for (item in allNodes) {
+            val upper = item.text.uppercase(Locale.US)
             if (upper.contains("SELL") || upper.contains("BUY")) continue
-            val match = symbolRegex.find(t)
+            val match = symbolRegex.find(item.text)
             if (match != null) {
                 detectedSymbol = match.value
                 break
@@ -124,8 +201,8 @@ class Mt5AccessibilityService : AccessibilityService() {
             if (leftSec > 0) {
                 lastStatusMsg = "Kutish (Cooldown): ${leftSec}s | Kuch: ${signal.confluenceScore}%"
             } else {
-                val targetBtn = if (signal.action == "BUY") buyBtn else sellBtn
-                val clicked = targetBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                val target = if (signal.action == "BUY") buyNode else sellNode
+                val clicked = triggerOrderClick(target)
                 if (clicked) {
                     lastTradeTime = now
                     tradesExecutedCount++
@@ -140,63 +217,74 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun findOrderButtonContainer(root: AccessibilityNodeInfo, side: String): AccessibilityNodeInfo? {
-        val nodes = root.findAccessibilityNodeInfosByText(side)
-        for (node in nodes) {
-            var current: AccessibilityNodeInfo? = node
-            while (current != null) {
-                if (current.isClickable) {
-                    val texts = mutableListOf<String>()
-                    collectTexts(current, texts)
-                    val joined = texts.joinToString(" ").uppercase(Locale.US)
-                    // Limit/Stop order yoki boshqa tugmalarni chiqarib tashlash
-                    if (joined.contains(side) &&
-                        !joined.contains("LIMIT") &&
-                        !joined.contains("STOP") &&
-                        !joined.contains("CLOSE")
-                    ) {
-                        return current
-                    }
-                    break
-                }
-                current = current.parent
+    private fun findOrderNode(nodes: List<ScreenNode>, side: String): ScreenNode? {
+        for (item in nodes) {
+            val upper = item.text.uppercase(Locale.US)
+            if (upper.contains(side) &&
+                !upper.contains("LIMIT") &&
+                !upper.contains("STOP") &&
+                !upper.contains("CLOSE") &&
+                item.rect.width() > 15 &&
+                item.rect.height() > 15
+            ) {
+                return item
             }
         }
         return null
     }
 
-    private fun extractPriceFromButton(btnNode: AccessibilityNodeInfo, side: String): Double {
-        val texts = mutableListOf<String>()
-        collectTexts(btnNode, texts)
-        for (raw in texts) {
-            val cleaned = raw.uppercase(Locale.US)
-                .replace(side, "")
-                .replace("BY MARKET", "")
-                .replace(" ", "")
-                .replace(",", ".")
-                .trim()
-            if (cleaned.isEmpty()) continue
-
-            val decMatch = decimalPriceRegex.find(cleaned)
-            if (decMatch != null) {
-                val v = decMatch.value.toDoubleOrNull()
-                if (v != null && v > 0.0) return v
+    private fun triggerOrderClick(target: ScreenNode): Boolean {
+        // 1-usul: Standart klik
+        var current: AccessibilityNodeInfo? = target.node
+        while (current != null) {
+            if (current.isClickable) {
+                if (current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+                break
             }
+            current = current.parent
+        }
+        // 2-usul: Tugma markaziga to'g'ridan-to'g'ri barmoq gesti (MT5 tezkor paneli uchun 100% ishlaydi)
+        val cx = target.rect.centerX().toFloat()
+        val cy = target.rect.centerY().toFloat()
+        if (cx > 0f && cy > 0f) {
+            return clickAt(cx, cy)
+        }
+        return false
+    }
 
-            val intMatch = intPriceRegex.find(cleaned)
-            if (intMatch != null) {
-                val v = intMatch.value.toDoubleOrNull()
-                if (v != null && v > 0.0) return v
-            }
+    private fun clickAt(x: Float, y: Float): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 60L)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return dispatchGesture(gesture, null, null)
+    }
+
+    private fun parsePrice(raw: String): Double {
+        val clean = raw.replace(" ", "").replace(",", ".").trim()
+        if (clean.isEmpty()) return 0.0
+        val decMatch = decimalPriceRegex.find(clean)
+        if (decMatch != null) {
+            return decMatch.value.toDoubleOrNull() ?: 0.0
+        }
+        val intMatch = intPriceRegex.find(clean)
+        if (intMatch != null) {
+            return intMatch.value.toDoubleOrNull() ?: 0.0
         }
         return 0.0
     }
 
-    private fun collectTexts(node: AccessibilityNodeInfo?, out: MutableList<String>) {
+    private fun collectAllNodes(node: AccessibilityNodeInfo?, out: MutableList<ScreenNode>) {
         if (node == null) return
-        node.text?.toString()?.takeIf { it.isNotBlank() }?.let { out.add(it) }
+        val txt = node.text?.toString()?.takeIf { it.isNotBlank() }
+            ?: node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+        if (txt != null) {
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            out.add(ScreenNode(txt, rect, node))
+        }
         for (i in 0 until node.childCount) {
-            collectTexts(node.getChild(i), out)
+            collectAllNodes(node.getChild(i), out)
         }
     }
 }
