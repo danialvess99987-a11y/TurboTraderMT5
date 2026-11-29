@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -23,6 +24,10 @@ import kotlinx.coroutines.*
 import java.util.Locale
 
 class FloatingOverlayService : Service() {
+
+    companion object {
+        @Volatile var overlayBounds: Rect = Rect()
+    }
 
     private lateinit var windowManager: WindowManager
     private lateinit var overlayView: LinearLayout
@@ -60,14 +65,14 @@ class FloatingOverlayService : Service() {
             }
             val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 Notification.Builder(this, channelId)
-                    .setContentTitle("APEX AI MT5 v5.0")
+                    .setContentTitle("APEX AI MT5 v5.1")
                     .setContentText("Ongli skalping tizimi faol")
                     .setSmallIcon(android.R.drawable.ic_media_play)
                     .build()
             } else {
                 @Suppress("DEPRECATION")
                 Notification.Builder(this)
-                    .setContentTitle("APEX AI MT5 v5.0")
+                    .setContentTitle("APEX AI MT5 v5.1")
                     .setSmallIcon(android.R.drawable.ic_media_play)
                     .build()
             }
@@ -88,7 +93,7 @@ class FloatingOverlayService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = 25
-            y = 320
+            y = 340
         }
 
         overlayView = LinearLayout(this).apply {
@@ -123,6 +128,7 @@ class FloatingOverlayService : Service() {
                 isMinimized = !isMinimized
                 bodyLayout.visibility = if (isMinimized) View.GONE else View.VISIBLE
                 text = if (isMinimized) "  +  " else "  —  "
+                updateOverlayBounds()
             }
         }
 
@@ -133,6 +139,7 @@ class FloatingOverlayService : Service() {
             typeface = Typeface.DEFAULT_BOLD
             setOnClickListener {
                 Mt5AccessibilityService.isTurboRunning = false
+                overlayBounds = Rect()
                 stopSelf()
             }
         }
@@ -160,6 +167,7 @@ class FloatingOverlayService : Service() {
                         params.x = initialX + (event.rawX - initialTouchX).toInt()
                         params.y = initialY + (event.rawY - initialTouchY).toInt()
                         windowManager.updateViewLayout(overlayView, params)
+                        updateOverlayBounds()
                         return true
                     }
                 }
@@ -254,6 +262,23 @@ class FloatingOverlayService : Service() {
         overlayView.addView(bodyLayout)
 
         windowManager.addView(overlayView, params)
+        overlayView.post { updateOverlayBounds() }
+    }
+
+    private fun updateOverlayBounds() {
+        try {
+            val loc = IntArray(2)
+            overlayView.getLocationOnScreen(loc)
+            if (overlayView.width > 0 && overlayView.height > 0) {
+                overlayBounds = Rect(
+                    loc[0] - 10,
+                    loc[1] - 10,
+                    loc[0] + overlayView.width + 10,
+                    loc[1] + overlayView.height + 10
+                )
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun updateButtonsVisual(running: Boolean) {
@@ -284,6 +309,7 @@ class FloatingOverlayService : Service() {
     private fun startUiUpdater() {
         uiJob = CoroutineScope(Dispatchers.Main).launch {
             while (isActive) {
+                updateOverlayBounds()
                 val sig = Mt5AccessibilityService.latestSignal
                 val ctx = Mt5AccessibilityService.screenContextLabel
 
@@ -320,6 +346,7 @@ class FloatingOverlayService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         uiJob?.cancel()
+        overlayBounds = Rect()
         try {
             windowManager.removeView(overlayView)
         } catch (_: Exception) {
