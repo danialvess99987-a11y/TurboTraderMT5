@@ -10,7 +10,6 @@ import android.media.ToneGenerator
 import android.os.Build
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
@@ -41,7 +40,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     private val decimalPriceRegex = Regex("""\d{1,7}[.,]\d{1,8}""")
     private val intPriceRegex = Regex("""\b\d{4,8}\b""")
     private val lotRegex = Regex("""\b\d{1,2}[.,]\d{2}\b""")
-    private val symbolTfRegex = Regex("""\b([A-Z]{5,10}[a-z0-9]{0,3})\s*[,.\-]?\s*(M1|M5|M15|M30|H1|H4|D1)?\b""")
+    private val symbolTfRegex = Regex("""\b([A-Z]{5,10}[a-z0-9]{0,3})\b(?:\s*[,.\-•v▼]?\s*(M1|M5|M15|M30|H1|H4|D1)\b)?""")
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -78,13 +77,6 @@ class Mt5AccessibilityService : AccessibilityService() {
     }
 
     private fun scanFullMt5Screen() {
-        val root = rootInActiveWindow ?: return
-        if (root.packageName?.toString() != "net.metaquotes.metatrader5") {
-            screenContextLabel = "Boshqa ilova"
-            lastStatusMsg = "MetaTrader 5 oynasiga o‘ting"
-            return
-        }
-
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             lastStatusMsg = "Android 11+ talab qilinadi"
             return
@@ -140,10 +132,14 @@ class Mt5AccessibilityService : AccessibilityService() {
     private fun analyzeFullScreenVision(vision: Text, screenW: Int, screenH: Int) {
         data class OcrBox(val text: String, val upper: String, val rect: Rect)
         val boxes = mutableListOf<OcrBox>()
+        val overlayRect = FloatingOverlayService.overlayBounds
 
         for (block in vision.textBlocks) {
             for (line in block.lines) {
                 val r = line.boundingBox ?: continue
+                if (!overlayRect.isEmpty && overlayRect.contains(r.centerX(), r.centerY())) {
+                    continue
+                }
                 val t = line.text.trim()
                 if (t.isNotEmpty()) {
                     boxes.add(OcrBox(t, t.uppercase(Locale.US), r))
@@ -151,7 +147,23 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
         }
 
-        val fullScreenText = vision.text.uppercase(Locale.US)
+        val fullScreenText = boxes.joinToString(" ") { it.upper }
+
+        val isMt5Screen = fullScreenText.contains("SELL") ||
+            fullScreenText.contains("BUY") ||
+            fullScreenText.contains("ЧАРТЫ") ||
+            fullScreenText.contains("КОТИРОВКИ") ||
+            fullScreenText.contains("ИСТОРИЯ") ||
+            fullScreenText.contains("CHARTS") ||
+            fullScreenText.contains("QUOTES") ||
+            fullScreenText.contains("HISTORY") ||
+            fullScreenText.contains("METATRADER")
+
+        if (!isMt5Screen) {
+            screenContextLabel = "Boshqa ilova"
+            lastStatusMsg = "MetaTrader 5 oynasiga o‘ting"
+            return
+        }
 
         if (fullScreenText.contains("ТОЛЬКО ЗАКРЫВАТЬ") ||
             fullScreenText.contains("CLOSE ONLY") ||
@@ -176,7 +188,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
 
         if (fullScreenText.contains("КОТИРОВКИ") || fullScreenText.contains("QUOTES")) {
-            val hasTopBuySell = boxes.any { it.rect.top < screenH * 0.16 && (it.upper.contains("SELL") || it.upper.contains("BUY")) }
+            val hasTopBuySell = boxes.any { it.rect.top in (screenH * 0.08).toInt()..(screenH * 0.19).toInt() && (it.upper.contains("SELL") || it.upper.contains("BUY")) }
             if (!hasTopBuySell) {
                 screenContextLabel = "Kotirovki ro‘yxati"
                 lastStatusMsg = "Juftlikni tanlab Чарт (Grafik) ni oching"
@@ -184,36 +196,31 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
         }
 
-        var bidPrice = 0.0
-        var askPrice = 0.0
         var detectedLot = 0.0
         var detectedSymbol: String? = null
         var detectedTf: String? = null
         var sellRect: Rect? = null
         var buyRect: Rect? = null
 
-        val topZoneMaxY = (screenH * 0.18).toInt()
-        val leftMaxX = (screenW * 0.36).toInt()
-        val rightMinX = (screenW * 0.64).toInt()
+        // Telefon status barini (soat, internet tezligi, batareya) chetlab o'tib, faqat MT5 SELL/BUY panelini olish
+        val topZoneMinY = (screenH * 0.08).toInt()
+        val topZoneMaxY = (screenH * 0.19).toInt()
+        val leftMaxX = (screenW * 0.35).toInt()
+        val rightMinX = (screenW * 0.65).toInt()
+
+        val sellPieces = mutableListOf<OcrBox>()
+        val buyPieces = mutableListOf<OcrBox>()
 
         for (b in boxes) {
             val cx = b.rect.centerX()
 
-            if (b.rect.top <= topZoneMaxY) {
+            if (b.rect.top in topZoneMinY..topZoneMaxY) {
                 if (cx <= leftMaxX) {
                     if (b.upper.contains("SELL")) sellRect = b.rect
-                    val p = parseCleanPrice(b.upper.replace("SELL", ""))
-                    if (p > 0.0 && bidPrice == 0.0) {
-                        bidPrice = p
-                        if (sellRect == null) sellRect = b.rect
-                    }
+                    sellPieces.add(b)
                 } else if (cx >= rightMinX) {
                     if (b.upper.contains("BUY")) buyRect = b.rect
-                    val p = parseCleanPrice(b.upper.replace("BUY", ""))
-                    if (p > 0.0 && askPrice == 0.0) {
-                        askPrice = p
-                        if (buyRect == null) buyRect = b.rect
-                    }
+                    buyPieces.add(b)
                 } else {
                     val lotMatch = lotRegex.find(b.upper.replace(",", "."))
                     if (lotMatch != null && detectedLot == 0.0) {
@@ -222,7 +229,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 }
             }
 
-            if (b.rect.top in (screenH * 0.10).toInt()..(screenH * 0.28).toInt() && cx < screenW * 0.65) {
+            if (b.rect.top in (screenH * 0.14).toInt()..(screenH * 0.28).toInt() && cx < screenW * 0.65) {
                 if (!b.upper.contains("SELL") && !b.upper.contains("BUY")) {
                     val m = symbolTfRegex.find(b.text)
                     if (m != null && detectedSymbol == null) {
@@ -239,6 +246,21 @@ class Mt5AccessibilityService : AccessibilityService() {
             if (b.upper.contains("BUY BY MARKET") || b.upper.contains("BUY ПО РЫНКУ")) {
                 buyRect = b.rect
             }
+        }
+
+        val sellJoined = sellPieces.sortedBy { it.rect.left }
+            .joinToString("") { it.upper.replace("SELL", "") }
+        val buyJoined = buyPieces.sortedBy { it.rect.left }
+            .joinToString("") { it.upper.replace("BUY", "") }
+
+        var bidPrice = parseCleanPrice(sellJoined)
+        var askPrice = parseCleanPrice(buyJoined)
+
+        if (bidPrice > 0.0 && sellRect == null && sellPieces.isNotEmpty()) {
+            sellRect = sellPieces.first().rect
+        }
+        if (askPrice > 0.0 && buyRect == null && buyPieces.isNotEmpty()) {
+            buyRect = buyPieces.first().rect
         }
 
         if (sellRect == null || buyRect == null) {
