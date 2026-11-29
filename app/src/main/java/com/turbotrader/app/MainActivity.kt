@@ -19,16 +19,20 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var metricsText: TextView
     private lateinit var indicatorBoard: TextView
-    private lateinit var strategySpinner: Spinner
+    private lateinit var modeSpinner: Spinner
+    private lateinit var lotLimitSpinner: Spinner
     private lateinit var cooldownSpinner: Spinner
     private var monitorJob: Job? = null
 
-    private val strategies = ScalpStrategy.values()
+    private val modes = BrainMode.values()
+    private val lotOptions = arrayOf("Maksimal Lot: 0.01", "Maksimal Lot: 0.05", "Maksimal Lot: 0.10", "Maksimal Lot: 0.50")
+    private val lotValues = doubleArrayOf(0.01, 0.05, 0.10, 0.50)
+
     private val cooldownOptions = arrayOf(
-        "5 soniya (Ultra Turbo)",
-        "15 soniya (Tezkor Skalping)",
-        "30 soniya (O‘rtacha)",
-        "60 soniya (Xavfsiz)"
+        "Tanaffus: 5 soniya (Ultra)",
+        "Tanaffus: 15 soniya (Skalping)",
+        "Tanaffus: 30 soniya (O‘rtacha)",
+        "Tanaffus: 60 soniya (Xavfsiz)"
     )
     private val cooldownValues = longArrayOf(5_000L, 15_000L, 30_000L, 60_000L)
 
@@ -37,12 +41,12 @@ class MainActivity : AppCompatActivity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0B0F19"))
-            setPadding(36, 50, 36, 36)
+            setBackgroundColor(Color.parseColor("#090D16"))
+            setPadding(34, 46, 34, 34)
         }
 
         val title = TextView(this).apply {
-            text = "TURBO TRADER v3.0 PRO"
+            text = "APEX AI TRADER v5.0"
             textSize = 23f
             setTextColor(Color.parseColor("#00E676"))
             typeface = Typeface.DEFAULT_BOLD
@@ -50,51 +54,53 @@ class MainActivity : AppCompatActivity() {
         }
 
         val subtitle = TextView(this).apply {
-            text = "EXNESS MT5 ULTRA-SKALPING TIZIMI"
-            textSize = 12f
+            text = "ONGLI EKRAN KO‘RISH VA AVTO-SKALPING TIZIMI"
+            textSize = 11.5f
             setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER
-            setPadding(0, 8, 0, 22)
+            setPadding(0, 6, 0, 20)
         }
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(30, 30, 30, 30)
+            setPadding(28, 28, 28, 28)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#161E2E"))
+                setColor(Color.parseColor("#131B2E"))
                 cornerRadius = 26f
             }
         }
 
-        val stratLabel = TextView(this).apply {
-            text = "Skalping strategiyasini tanlang:"
-            textSize = 12.5f
-            setTextColor(Color.parseColor("#CBD5E1"))
-            setPadding(0, 0, 0, 6)
-        }
-
-        strategySpinner = Spinner(this).apply {
+        modeSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@MainActivity,
                 android.R.layout.simple_spinner_dropdown_item,
-                strategies.map { it.title }
+                modes.map { it.title }
             )
             setSelection(0)
             setBackgroundColor(Color.parseColor("#1E293B"))
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                    TurboEngine.currentStrategy = strategies[pos]
+                    TurboEngine.brainMode = modes[pos]
                     TurboEngine.reset()
                 }
                 override fun onNothingSelected(p: AdapterView<*>?) {}
             }
         }
 
-        val cdLabel = TextView(this).apply {
-            text = "Bitimlar orasidagi tanaffus (Cooldown):"
-            textSize = 12.5f
-            setTextColor(Color.parseColor("#CBD5E1"))
-            setPadding(0, 14, 0, 6)
+        lotLimitSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                lotOptions
+            )
+            setSelection(1)
+            setBackgroundColor(Color.parseColor("#1E293B"))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    TurboEngine.maxAllowedLot = lotValues[pos]
+                }
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
         }
 
         cooldownSpinner = Spinner(this).apply {
@@ -115,27 +121,27 @@ class MainActivity : AppCompatActivity() {
 
         metricsText = TextView(this).apply {
             text = "Holat tekshirilmoqda..."
-            textSize = 13f
+            textSize = 12.5f
             setTextColor(Color.WHITE)
-            setPadding(0, 18, 0, 10)
+            setPadding(0, 16, 0, 10)
             typeface = Typeface.MONOSPACE
         }
 
         indicatorBoard = TextView(this).apply {
-            text = "EMA 9 / 21: --- / ---\nRSI (14): --- | Stoch: ---\nBollinger %B: --- | MACD: ---"
-            textSize = 12.5f
+            text = "Rejim: --- | Ishonch: ---\nEMA 9/21/50: ---\nRSI: --- | Stoch: --- | BB: ---"
+            textSize = 12f
             setTextColor(Color.parseColor("#38BDF8"))
-            setPadding(20, 16, 20, 16)
+            setPadding(18, 14, 18, 14)
             typeface = Typeface.MONOSPACE
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#0F172A"))
+                setColor(Color.parseColor("#0B1120"))
                 cornerRadius = 18f
             }
         }
 
         val overlayPermBtn = Button(this).apply {
-            text = "1. EKRAN USTIDA TUGMA RUXSATI"
-            textSize = 13.5f
+            text = "1. EKRAN USTIDA PANEL RUXSATI"
+            textSize = 13f
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#2563EB"))
@@ -155,8 +161,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         val accPermBtn = Button(this).apply {
-            text = "2. MT5 AVTO-SAVDO RUXSATI"
-            textSize = 13.5f
+            text = "2. MT5 KO‘RISH VA BOSHQARISH RUXSATI"
+            textSize = 13f
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#334155"))
@@ -168,8 +174,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         val launchBtn = Button(this).apply {
-            text = "3. SUZUVCHI PANELNI YOQISH VA MT5 OCHISH"
-            textSize = 14f
+            text = "3. APEX AI PANELNI YOQISH VA MT5 OCHISH"
+            textSize = 13.5f
             setTextColor(Color.BLACK)
             typeface = Typeface.DEFAULT_BOLD
             background = GradientDrawable().apply {
@@ -202,11 +208,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val spacer = { View(this).apply { layoutParams = LinearLayout.LayoutParams(1, 16) } }
+        val spacer = { View(this).apply { layoutParams = LinearLayout.LayoutParams(1, 14) } }
 
-        card.addView(stratLabel)
-        card.addView(strategySpinner)
-        card.addView(cdLabel)
+        card.addView(modeSpinner)
+        card.addView(spacer())
+        card.addView(lotLimitSpinner)
+        card.addView(spacer())
         card.addView(cooldownSpinner)
         card.addView(metricsText)
         card.addView(indicatorBoard)
@@ -234,29 +241,30 @@ class MainActivity : AppCompatActivity() {
                 val accOk = if (Mt5AccessibilityService.instance != null) "✓ YOQILGAN" else "✕ YO‘Q"
                 val sig = Mt5AccessibilityService.latestSignal
                 val priceLine = if (sig != null) {
-                    "${sig.symbol}: ${TurboEngine.formatPrice(sig.bid)} / ${TurboEngine.formatPrice(sig.ask)}"
+                    "${sig.symbol} (${sig.timeframe}): ${TurboEngine.formatPrice(sig.bid)} / ${TurboEngine.formatPrice(sig.ask)}"
                 } else {
-                    "MT5 grafik kutilmoqda"
+                    Mt5AccessibilityService.screenContextLabel
                 }
 
-                metricsText.text = "Ekran ustida tugma: $overlayOk\n" +
-                                   "MT5 Avto-savdo:     $accOk\n" +
+                metricsText.text = "Ekran ustida panel: $overlayOk\n" +
+                                   "MT5 Ko‘rish ruxsati: $accOk\n" +
                                    "Ochilgan bitimlar:  ${Mt5AccessibilityService.tradesExecutedCount} ta\n" +
-                                   "Exness jonli narx:  $priceLine"
+                                   "Aniqlangan oyna:    $priceLine"
 
                 if (sig != null) {
                     indicatorBoard.text = String.format(
                         Locale.US,
-                        "EMA 9 / 21: %s / %s\nRSI (14): %.1f | Stoch: %.0f / %.0f\nBollinger %%B: %.0f%% | MACD: %.4f\nSignal Kuchi: %d%% (%s)",
+                        "Rejim: %s | Ishonch: %d%%\nEMA 9/21/50: %s / %s / %s\nRSI: %.1f | Stoch: %.0f/%.0f | BB: %.0f%%\nIzoh: %s",
+                        sig.regime.shortLabel,
+                        sig.confidence,
                         TurboEngine.formatPrice(sig.ema9),
                         TurboEngine.formatPrice(sig.ema21),
+                        TurboEngine.formatPrice(sig.ema50),
                         sig.rsi,
                         sig.stochK,
                         sig.stochD,
                         sig.bbPercent * 100.0,
-                        sig.macdHist,
-                        sig.confluenceScore,
-                        sig.action
+                        sig.reasoning
                     )
                 }
                 delay(500)
