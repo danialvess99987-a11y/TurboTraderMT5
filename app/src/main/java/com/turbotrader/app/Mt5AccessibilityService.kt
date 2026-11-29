@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.*
+import java.util.Locale
 
 class Mt5AccessibilityService : AccessibilityService() {
 
@@ -11,13 +12,15 @@ class Mt5AccessibilityService : AccessibilityService() {
         var instance: Mt5AccessibilityService? = null
         @Volatile var isTurboRunning: Boolean = false
         @Volatile var lastTradeTime: Long = 0L
-        var cooldownMs: Long = 30_000L // Sukut bo'yicha 30 soniya
+        var cooldownMs: Long = 15_000L
+        @Volatile var tradesExecutedCount: Int = 0
         @Volatile var latestSignal: ExnessSignal? = null
-        @Volatile var lastStatusMsg: String = "MT5 ochilishini kutmoqda..."
+        @Volatile var lastStatusMsg: String = "MT5 grafik (Chart) oynasini oching"
     }
 
     private var scannerJob: Job? = null
-    private val priceRegex = Regex("""\d{1,6}\.\d{1,5}""")
+    private val decimalPriceRegex = Regex("""\d{1,7}[.,]\d{1,8}""")
+    private val intPriceRegex = Regex("""\b\d{4,8}\b""")
     private val symbolRegex = Regex("""\b[A-Z]{6,10}[a-z0-9]{0,3}\b""")
 
     override fun onServiceConnected() {
@@ -27,7 +30,6 @@ class Mt5AccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Hodisa kelganda ham tezkor skanerlash
         if (event?.packageName?.toString() == "net.metaquotes.metatrader5") {
             scanMt5Window()
         }
@@ -49,7 +51,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                     scanMt5Window()
                 } catch (_: Exception) {
                 }
-                delay(500) // Har 0.5 soniyada Exness MT5 narxini yangilash
+                delay(200) // Ultra-Turbo: har 0.2 soniyada Exness MT5 narxini tahlil qilish
             }
         }
     }
@@ -57,74 +59,62 @@ class Mt5AccessibilityService : AccessibilityService() {
     private fun scanMt5Window() {
         val root = rootInActiveWindow ?: return
         if (root.packageName?.toString() != "net.metaquotes.metatrader5") {
-            lastStatusMsg = "MetaTrader 5 oynasiga kiring"
+            lastStatusMsg = "MetaTrader 5 oynasiga o‘ting"
             return
         }
 
+        // 1. Ekranda SELL va BUY tugmalarini qat'iy topish (Kotirovki / Istoriya oynalarida savdo qilmaslik uchun)
+        val sellBtn = findOrderButtonContainer(root, "SELL")
+        val buyBtn = findOrderButtonContainer(root, "BUY")
+
+        if (sellBtn == null || buyBtn == null) {
+            lastStatusMsg = "Grafik (Chart) oynasini oching!"
+            return
+        }
+
+        // 2. Faqat SELL va BUY tugmalari ichidagi haqiqiy Bid va Ask narxlarini olish (0.01 lotga adashmaydi)
+        val bidPrice = extractPriceFromButton(sellBtn, "SELL")
+        val askPrice = extractPriceFromButton(buyBtn, "BUY")
+
+        if (bidPrice <= 0.0 || askPrice <= 0.0) {
+            lastStatusMsg = "Exness narxi kutilmoqda..."
+            return
+        }
+
+        // Spread mantiqiy tekshiruvi (noto'g'ri raqam o'qilishini 100% to'sadi)
+        if (askPrice < bidPrice || (askPrice - bidPrice) / bidPrice > 0.05) {
+            return
+        }
+
+        // 3. Aktiv grafik juftligini aniqlash (masalan: BTCUSDm, XAUUSDm, ETHBTCm)
         val allTexts = mutableListOf<String>()
         collectTexts(root, allTexts)
-
-        // Aktiv juftlik nomini aniqlash (masalan: XAUUSDm, BTCUSDm, EURUSDm)
         var detectedSymbol: String? = null
         for (t in allTexts) {
+            val upper = t.uppercase(Locale.US)
+            if (upper.contains("SELL") || upper.contains("BUY")) continue
             val match = symbolRegex.find(t)
-            if (match != null && !t.contains("BUY") && !t.contains("SELL")) {
+            if (match != null) {
                 detectedSymbol = match.value
                 break
             }
         }
 
-        // SELL (Bid) va BUY (Ask) tugmalari ichidan jonli narxlarni ajratib olish
-        var bidPrice = 0.0
-        var askPrice = 0.0
-
-        val sellNodes = root.findAccessibilityNodeInfosByText("SELL")
-        for (node in sellNodes) {
-            val combined = getContainerText(node)
-            val num = extractPrice(combined)
-            if (num > 0.0) {
-                bidPrice = num
-                break
-            }
-        }
-
-        val buyNodes = root.findAccessibilityNodeInfosByText("BUY")
-        for (node in buyNodes) {
-            val combined = getContainerText(node)
-            val num = extractPrice(combined)
-            if (num > 0.0) {
-                askPrice = num
-                break
-            }
-        }
-
-        // Agar SELL/BUY tugmalari yopiq bo'lsa, grafikdagi joriy Exness narxini olish
-        if (bidPrice == 0.0 && askPrice == 0.0) {
-            val fallbackPrices = allTexts.mapNotNull { extractPrice(it).takeIf { p -> p > 0.0 } }
-            if (fallbackPrices.isNotEmpty()) {
-                bidPrice = fallbackPrices.last()
-                askPrice = bidPrice
-            }
-        }
-
-        if (bidPrice <= 0.0 && askPrice <= 0.0) {
-            lastStatusMsg = "MT5 da juftlik yoki BUY/SELL oynasini oching"
-            return
-        }
-
-        if (bidPrice == 0.0) bidPrice = askPrice
-        if (askPrice == 0.0) askPrice = bidPrice
-
         val signal = TurboEngine.onExnessTick(detectedSymbol, bidPrice, askPrice)
         latestSignal = signal
 
         if (!isTurboRunning) {
-            lastStatusMsg = "Tayyor! START tugmasini bosing"
+            lastStatusMsg = "Tayyor (${signal.strategyName})! START bosing"
             return
         }
 
         if (signal.action == "WARMING") {
-            lastStatusMsg = "Exness tahlil: ${signal.tickCount}/${signal.minTicksRequired} tik"
+            lastStatusMsg = "Tahlil yig‘ilmoqda: ${signal.tickCount}/${signal.minTicksRequired} tik"
+            return
+        }
+
+        if (signal.action == "SPREAD_HIGH") {
+            lastStatusMsg = "Kutilmoqda: Exness Spread yuqori!"
             return
         }
 
@@ -132,48 +122,74 @@ class Mt5AccessibilityService : AccessibilityService() {
             val now = System.currentTimeMillis()
             val leftSec = (cooldownMs - (now - lastTradeTime)) / 1000
             if (leftSec > 0) {
-                lastStatusMsg = "Kutish (Cooldown): ${leftSec}s"
+                lastStatusMsg = "Kutish (Cooldown): ${leftSec}s | Kuch: ${signal.confluenceScore}%"
             } else {
-                val clicked = clickOrderButton(root, signal.action)
+                val targetBtn = if (signal.action == "BUY") buyBtn else sellBtn
+                val clicked = targetBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 if (clicked) {
                     lastTradeTime = now
-                    lastStatusMsg = "BAJARILDI -> ${signal.action} @ ${if (signal.action == "BUY") askPrice else bidPrice}"
+                    tradesExecutedCount++
+                    val execPrice = if (signal.action == "BUY") askPrice else bidPrice
+                    lastStatusMsg = "OCHILDI #${tradesExecutedCount}: ${signal.action} @ ${TurboEngine.formatPrice(execPrice)}"
                 } else {
-                    lastStatusMsg = "SIGNAL: ${signal.action} (BUY/SELL tugmasini oching)"
+                    lastStatusMsg = "SIGNAL: ${signal.action} (Tugma bosilmadi)"
                 }
             }
         } else {
-            lastStatusMsg = "Kuzatuv: EMA9=${String.format("%.2f", signal.emaFast)} | RSI=${String.format("%.0f", signal.rsi)}"
+            lastStatusMsg = "Kuzatuv: Kuch ${signal.confluenceScore}% | RSI ${String.format(Locale.US, "%.0f", signal.rsi)}"
         }
     }
 
-    private fun clickOrderButton(root: AccessibilityNodeInfo, action: String): Boolean {
-        val nodes = root.findAccessibilityNodeInfosByText(action)
+    private fun findOrderButtonContainer(root: AccessibilityNodeInfo, side: String): AccessibilityNodeInfo? {
+        val nodes = root.findAccessibilityNodeInfosByText(side)
         for (node in nodes) {
-            val fullText = getContainerText(node).uppercase()
-            if (fullText.contains("LIMIT") || fullText.contains("STOP")) continue
             var current: AccessibilityNodeInfo? = node
             while (current != null) {
                 if (current.isClickable) {
-                    return current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    val texts = mutableListOf<String>()
+                    collectTexts(current, texts)
+                    val joined = texts.joinToString(" ").uppercase(Locale.US)
+                    // Limit/Stop order yoki boshqa tugmalarni chiqarib tashlash
+                    if (joined.contains(side) &&
+                        !joined.contains("LIMIT") &&
+                        !joined.contains("STOP") &&
+                        !joined.contains("CLOSE")
+                    ) {
+                        return current
+                    }
+                    break
                 }
                 current = current.parent
             }
         }
-        return false
+        return null
     }
 
-    private fun getContainerText(node: AccessibilityNodeInfo): String {
-        val parent = node.parent ?: node
-        val list = mutableListOf<String>()
-        collectTexts(parent, list)
-        return list.joinToString("")
-    }
+    private fun extractPriceFromButton(btnNode: AccessibilityNodeInfo, side: String): Double {
+        val texts = mutableListOf<String>()
+        collectTexts(btnNode, texts)
+        for (raw in texts) {
+            val cleaned = raw.uppercase(Locale.US)
+                .replace(side, "")
+                .replace("BY MARKET", "")
+                .replace(" ", "")
+                .replace(",", ".")
+                .trim()
+            if (cleaned.isEmpty()) continue
 
-    private fun extractPrice(raw: String): Double {
-        val clean = raw.replace(" ", "").replace(",", ".")
-        val match = priceRegex.find(clean) ?: return 0.0
-        return match.value.toDoubleOrNull() ?: 0.0
+            val decMatch = decimalPriceRegex.find(cleaned)
+            if (decMatch != null) {
+                val v = decMatch.value.toDoubleOrNull()
+                if (v != null && v > 0.0) return v
+            }
+
+            val intMatch = intPriceRegex.find(cleaned)
+            if (intMatch != null) {
+                val v = intMatch.value.toDoubleOrNull()
+                if (v != null && v > 0.0) return v
+            }
+        }
+        return 0.0
     }
 
     private fun collectTexts(node: AccessibilityNodeInfo?, out: MutableList<String>) {
