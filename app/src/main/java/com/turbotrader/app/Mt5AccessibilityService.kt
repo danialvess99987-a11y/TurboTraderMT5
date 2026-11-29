@@ -38,13 +38,14 @@ class Mt5AccessibilityService : AccessibilityService() {
     private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 
     private val decimalPriceRegex = Regex("""\d{1,7}[.,]\d{1,8}""")
-    private val intPriceRegex = Regex("""\b\d{4,8}\b""")
-    private val lotRegex = Regex("""\b\d{1,2}[.,]\d{2}\b""")
+    private val intPriceRegex = Regex("""(?<!\d)\d{4,8}(?!\d)""")
+    private val lotRegex = Regex("""(?<!\d)\d{1,2}[.,]\d{2}(?!\d)""")
     private val symbolTfRegex = Regex("""\b([A-Z]{5,10}[a-z0-9]{0,3})\b(?:\s*[,.\-•v▼]?\s*(M1|M5|M15|M30|H1|H4|D1)\b)?""")
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        lastStatusMsg = "Xizmat ulandi, MT5 kutilmoqda..."
         startScannerLoop()
     }
 
@@ -68,10 +69,12 @@ class Mt5AccessibilityService : AccessibilityService() {
             while (isActive) {
                 try {
                     scanFullMt5Screen()
-                } catch (_: Exception) {
+                } catch (e: Exception) {
                     isCapturing = false
+                    lastStatusMsg = "Sikl xatosi: ${e.message}"
                 }
-                delay(450)
+                // Android 11+ takeScreenshot kamida 1000ms interval talab qiladi
+                delay(1100)
             }
         }
     }
@@ -90,39 +93,60 @@ class Mt5AccessibilityService : AccessibilityService() {
             mainExecutor,
             object : TakeScreenshotCallback {
                 override fun onSuccess(screenshot: ScreenshotResult) {
+                    val hb = screenshot.hardwareBuffer
+                    val cs = screenshot.colorSpace
+                    var softBitmap: Bitmap? = null
                     try {
-                        val hb = screenshot.hardwareBuffer
-                        val cs = screenshot.colorSpace
                         val hwBitmap = Bitmap.wrapHardwareBuffer(hb, cs)
-                        hb.close()
-
                         if (hwBitmap != null) {
-                            val softBitmap = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                            // Nusxa olingandan KEYIN hardwareBuffer yopilishi shart
+                            softBitmap = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
                             hwBitmap.recycle()
-                            if (softBitmap != null) {
-                                val w = softBitmap.width
-                                val h = softBitmap.height
-                                recognizer.process(InputImage.fromBitmap(softBitmap, 0))
-                                    .addOnSuccessListener { visionText ->
-                                        analyzeFullScreenVision(visionText, w, h)
-                                    }
-                                    .addOnCompleteListener {
-                                        softBitmap.recycle()
-                                        isCapturing = false
-                                    }
-                                return
-                            }
                         }
-                        isCapturing = false
-                    } catch (_: Exception) {
-                        isCapturing = false
+                    } catch (e: Exception) {
+                        lastStatusMsg = "Tasvir xatosi: ${e.message}"
+                    } finally {
+                        try {
+                            hb.close()
+                        } catch (_: Exception) {
+                        }
                     }
+
+                    if (softBitmap == null) {
+                        isCapturing = false
+                        lastStatusMsg = "Ekran buferi bo‘sh keldi"
+                        return
+                    }
+
+                    val w = softBitmap.width
+                    val h = softBitmap.height
+                    val bmpRef = softBitmap
+
+                    recognizer.process(InputImage.fromBitmap(bmpRef, 0))
+                        .addOnSuccessListener { visionText ->
+                            analyzeFullScreenVision(visionText, w, h)
+                        }
+                        .addOnFailureListener { e ->
+                            lastStatusMsg = "O‘qish xatosi: ${e.message}"
+                        }
+                        .addOnCompleteListener {
+                            try {
+                                bmpRef.recycle()
+                            } catch (_: Exception) {
+                            }
+                            isCapturing = false
+                        }
                 }
 
                 override fun onFailure(errorCode: Int) {
                     isCapturing = false
-                    if (errorCode == ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS) {
-                        lastStatusMsg = "Maxsus imkoniyatlardan ilovani qayta yoqing!"
+                    lastStatusMsg = when (errorCode) {
+                        ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS ->
+                            "Maxsus imkoniyatlardan ilovani qayta yoqing!"
+                        ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT ->
+                            "Tezlik cheklovi (1s), kutilmoqda..."
+                        else ->
+                            "Ekran ruxsati xatosi (kod: $errorCode)"
                     }
                 }
             }
@@ -188,7 +212,10 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
 
         if (fullScreenText.contains("КОТИРОВКИ") || fullScreenText.contains("QUOTES")) {
-            val hasTopBuySell = boxes.any { it.rect.top in (screenH * 0.08).toInt()..(screenH * 0.19).toInt() && (it.upper.contains("SELL") || it.upper.contains("BUY")) }
+            val hasTopBuySell = boxes.any {
+                it.rect.top in (screenH * 0.08).toInt()..(screenH * 0.17).toInt() &&
+                (it.upper.contains("SELL") || it.upper.contains("BUY"))
+            }
             if (!hasTopBuySell) {
                 screenContextLabel = "Kotirovki ro‘yxati"
                 lastStatusMsg = "Juftlikni tanlab Чарт (Grafik) ni oching"
@@ -202,9 +229,8 @@ class Mt5AccessibilityService : AccessibilityService() {
         var sellRect: Rect? = null
         var buyRect: Rect? = null
 
-        // Telefon status barini (soat, internet tezligi, batareya) chetlab o'tib, faqat MT5 SELL/BUY panelini olish
         val topZoneMinY = (screenH * 0.08).toInt()
-        val topZoneMaxY = (screenH * 0.19).toInt()
+        val topZoneMaxY = (screenH * 0.165).toInt()
         val leftMaxX = (screenW * 0.35).toInt()
         val rightMinX = (screenW * 0.65).toInt()
 
@@ -229,7 +255,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 }
             }
 
-            if (b.rect.top in (screenH * 0.14).toInt()..(screenH * 0.28).toInt() && cx < screenW * 0.65) {
+            if (b.rect.top in (screenH * 0.15).toInt()..(screenH * 0.28).toInt() && cx < screenW * 0.65) {
                 if (!b.upper.contains("SELL") && !b.upper.contains("BUY")) {
                     val m = symbolTfRegex.find(b.text)
                     if (m != null && detectedSymbol == null) {
@@ -279,7 +305,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         if (askPrice <= 0.0) askPrice = bidPrice
 
         if (bidPrice <= 0.0 || askPrice <= 0.0) {
-            lastStatusMsg = "Exness narxlari o‘qilmoqda..."
+            lastStatusMsg = "Narx topilmadi (S:'$sellJoined' B:'$buyJoined')"
             return
         }
 
