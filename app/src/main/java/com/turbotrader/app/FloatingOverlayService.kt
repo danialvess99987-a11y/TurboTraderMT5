@@ -30,8 +30,9 @@ class FloatingOverlayService : Service() {
     private lateinit var dragTitle: TextView
     private lateinit var priceText: TextView
     private lateinit var indicatorsText: TextView
-    private lateinit var infoText: TextView
+    private lateinit var thoughtText: TextView
     private lateinit var startStopBtn: Button
+    private lateinit var modeBtn: Button
     private lateinit var minBtn: TextView
     private var uiJob: Job? = null
     private var isMinimized = false
@@ -47,11 +48,11 @@ class FloatingOverlayService : Service() {
 
     private fun startForegroundNotification() {
         try {
-            val channelId = "turbo_overlay_channel"
+            val channelId = "turbo_apex_channel"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val channel = NotificationChannel(
                     channelId,
-                    "TurboTrader Pro Overlay",
+                    "Apex AI Scalper Overlay",
                     NotificationManager.IMPORTANCE_LOW
                 )
                 val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -59,14 +60,14 @@ class FloatingOverlayService : Service() {
             }
             val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 Notification.Builder(this, channelId)
-                    .setContentTitle("TurboTrader v3.0 PRO")
-                    .setContentText("Exness skalping paneli faol")
+                    .setContentTitle("APEX AI MT5 v5.0")
+                    .setContentText("Ongli skalping tizimi faol")
                     .setSmallIcon(android.R.drawable.ic_media_play)
                     .build()
             } else {
                 @Suppress("DEPRECATION")
                 Notification.Builder(this)
-                    .setContentTitle("TurboTrader v3.0 PRO")
+                    .setContentTitle("APEX AI MT5 v5.0")
                     .setSmallIcon(android.R.drawable.ic_media_play)
                     .build()
             }
@@ -86,15 +87,15 @@ class FloatingOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 30
-            y = 260
+            x = 25
+            y = 320
         }
 
         overlayView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(22, 16, 22, 18)
+            setPadding(22, 14, 22, 16)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#EB0B0F19"))
+                setColor(Color.parseColor("#ED090D16"))
                 cornerRadius = 26f
                 setStroke(3, Color.parseColor("#00E676"))
             }
@@ -106,11 +107,11 @@ class FloatingOverlayService : Service() {
         }
 
         dragTitle = TextView(this).apply {
-            text = "⠿ TURBO PRO"
+            text = "⠿ APEX AI"
             textSize = 11f
             setTextColor(Color.parseColor("#00E676"))
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, 0, 20, 0)
+            setPadding(0, 0, 18, 0)
         }
 
         minBtn = TextView(this).apply {
@@ -172,35 +173,40 @@ class FloatingOverlayService : Service() {
         }
 
         priceText = TextView(this).apply {
-            text = "Exness: MT5 kutilmoqda"
+            text = "MT5 kutilmoqda..."
             textSize = 12f
             setTextColor(Color.WHITE)
             typeface = Typeface.MONOSPACE
         }
 
         indicatorsText = TextView(this).apply {
-            text = "EMA: -- | RSI: -- | STOCH: -- | MACD: --"
+            text = "Rejim: -- | Kuch: --% | RSI: --"
             textSize = 10.5f
             setTextColor(Color.parseColor("#38BDF8"))
             typeface = Typeface.MONOSPACE
             setPadding(0, 4, 0, 2)
         }
 
-        infoText = TextView(this).apply {
+        thoughtText = TextView(this).apply {
             text = "MT5 grafik oynasida START bosing"
-            textSize = 11f
-            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 10.5f
+            setTextColor(Color.parseColor("#E2E8F0"))
             setPadding(0, 2, 0, 10)
+        }
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
 
         startStopBtn = Button(this).apply {
             text = "▶ START"
-            textSize = 13f
+            textSize = 12f
             setTextColor(Color.BLACK)
             typeface = Typeface.DEFAULT_BOLD
             minHeight = 0
             minimumHeight = 0
-            setPadding(24, 12, 24, 12)
+            setPadding(24, 10, 24, 10)
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#00E676"))
                 cornerRadius = 18f
@@ -208,17 +214,41 @@ class FloatingOverlayService : Service() {
             setOnClickListener {
                 val newState = !Mt5AccessibilityService.isTurboRunning
                 Mt5AccessibilityService.isTurboRunning = newState
-                if (newState) {
-                    TurboEngine.reset()
-                }
-                updateButtonVisual(newState)
+                if (newState) TurboEngine.reset()
+                updateButtonsVisual(newState)
             }
         }
 
+        modeBtn = Button(this).apply {
+            text = "AI AVTO"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            minHeight = 0
+            minimumHeight = 0
+            setPadding(18, 10, 18, 10)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1E293B"))
+                cornerRadius = 18f
+            }
+            setOnClickListener {
+                val modes = BrainMode.values()
+                val nextIdx = (TurboEngine.brainMode.ordinal + 1) % modes.size
+                TurboEngine.brainMode = modes[nextIdx]
+                updateButtonsVisual(Mt5AccessibilityService.isTurboRunning)
+            }
+        }
+
+        val gap = View(this).apply { layoutParams = LinearLayout.LayoutParams(12, 1) }
+
+        btnRow.addView(startStopBtn)
+        btnRow.addView(gap)
+        btnRow.addView(modeBtn)
+
         bodyLayout.addView(priceText)
         bodyLayout.addView(indicatorsText)
-        bodyLayout.addView(infoText)
-        bodyLayout.addView(startStopBtn)
+        bodyLayout.addView(thoughtText)
+        bodyLayout.addView(btnRow)
 
         overlayView.addView(header)
         overlayView.addView(bodyLayout)
@@ -226,7 +256,7 @@ class FloatingOverlayService : Service() {
         windowManager.addView(overlayView, params)
     }
 
-    private fun updateButtonVisual(running: Boolean) {
+    private fun updateButtonsVisual(running: Boolean) {
         if (running) {
             startStopBtn.text = "■ STOP"
             startStopBtn.setTextColor(Color.WHITE)
@@ -242,38 +272,46 @@ class FloatingOverlayService : Service() {
                 cornerRadius = 18f
             }
         }
+
+        modeBtn.text = when (TurboEngine.brainMode) {
+            BrainMode.AUTONOMOUS -> "AI AVTO"
+            BrainMode.TREND_HUNTER -> "TREND"
+            BrainMode.SNIPER_REVERSAL -> "SNIPER"
+            BrainMode.SIGNAL_ONLY -> "SIGNAL"
+        }
     }
 
     private fun startUiUpdater() {
         uiJob = CoroutineScope(Dispatchers.Main).launch {
             while (isActive) {
                 val sig = Mt5AccessibilityService.latestSignal
+                val ctx = Mt5AccessibilityService.screenContextLabel
+
                 if (sig != null) {
                     val bidStr = TurboEngine.formatPrice(sig.bid)
                     val askStr = TurboEngine.formatPrice(sig.ask)
-                    priceText.text = "${sig.symbol}: $bidStr / $askStr"
+                    val lotStr = if (sig.detectedLot > 0.0) " | Lot:${sig.detectedLot}" else ""
+                    priceText.text = "$bidStr / $askStr$lotStr"
 
-                    val emaArrow = if (sig.ema9 > sig.ema21) "▲" else if (sig.ema9 < sig.ema21) "▼" else "="
-                    val macdSign = if (sig.macdHist > 0) "+" else "-"
                     indicatorsText.text = String.format(
                         Locale.US,
-                        "EMA:%s | RSI:%.0f | ST:%.0f | MACD:%s | %d%%",
-                        emaArrow, sig.rsi, sig.stochK, macdSign, sig.confluenceScore
+                        "%s | Kuch:%d%% | RSI:%.0f | ST:%.0f",
+                        sig.regime.shortLabel, sig.confidence, sig.rsi, sig.stochK
                     )
 
                     if (isMinimized) {
-                        dragTitle.text = "⠿ ${sig.symbol} | $bidStr"
+                        dragTitle.text = "⠿ ${sig.symbol} | ${sig.confidence}%"
                     } else {
-                        dragTitle.text = "⠿ TURBO PRO [${sig.strategyName}]"
+                        dragTitle.text = "⠿ $ctx"
                     }
                 } else {
-                    priceText.text = "Exness: MT5 kutilmoqda"
-                    indicatorsText.text = "EMA: -- | RSI: -- | ST: -- | MACD: --"
-                    dragTitle.text = "⠿ TURBO PRO"
+                    priceText.text = "Oyna: $ctx"
+                    indicatorsText.text = "Rejim: -- | Kuch: --% | RSI: --"
+                    dragTitle.text = "⠿ APEX AI"
                 }
 
-                infoText.text = Mt5AccessibilityService.lastStatusMsg
-                updateButtonVisual(Mt5AccessibilityService.isTurboRunning)
+                thoughtText.text = Mt5AccessibilityService.lastStatusMsg
+                updateButtonsVisual(Mt5AccessibilityService.isTurboRunning)
                 delay(250)
             }
         }
