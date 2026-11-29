@@ -17,6 +17,8 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.*
 import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
 
 class Mt5AccessibilityService : AccessibilityService() {
 
@@ -151,7 +153,6 @@ class Mt5AccessibilityService : AccessibilityService() {
 
         val fullScreenText = vision.text.uppercase(Locale.US)
 
-        // 1. Bozor yopiqligi xabarini tekshirish
         if (fullScreenText.contains("ТОЛЬКО ЗАКРЫВАТЬ") ||
             fullScreenText.contains("CLOSE ONLY") ||
             fullScreenText.contains("MARKET CLOSED") ||
@@ -162,7 +163,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        // 2. Balans / Ochiq bitimlar oynasini tekshirish
         if (fullScreenText.contains("BALANCE") || fullScreenText.contains("БАЛАНС") || fullScreenText.contains("EQUITY")) {
             screenContextLabel = "Balans / Bitimlar oynasi"
             for (b in boxes) {
@@ -175,7 +175,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        // 3. Kotirovki ro'yxati oynasini tekshirish
         if (fullScreenText.contains("КОТИРОВКИ") || fullScreenText.contains("QUOTES")) {
             val hasTopBuySell = boxes.any { it.rect.top < screenH * 0.16 && (it.upper.contains("SELL") || it.upper.contains("BUY")) }
             if (!hasTopBuySell) {
@@ -185,7 +184,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
         }
 
-        // 4. Grafik yoki Yangi Order oynasidan SELL (Bid), BUY (Ask), Lot, Symbol va Timeframe o'qish
         var bidPrice = 0.0
         var askPrice = 0.0
         var detectedLot = 0.0
@@ -200,9 +198,7 @@ class Mt5AccessibilityService : AccessibilityService() {
 
         for (b in boxes) {
             val cx = b.rect.centerX()
-            val cy = b.rect.centerY()
 
-            // Yuqori tezkor savdo paneli (SELL | 0.01 | BUY)
             if (b.rect.top <= topZoneMaxY) {
                 if (cx <= leftMaxX) {
                     if (b.upper.contains("SELL")) sellRect = b.rect
@@ -219,7 +215,6 @@ class Mt5AccessibilityService : AccessibilityService() {
                         if (buyRect == null) buyRect = b.rect
                     }
                 } else {
-                    // O'rta hudud: Lot hajmi (masalan 0.01)
                     val lotMatch = lotRegex.find(b.upper.replace(",", "."))
                     if (lotMatch != null && detectedLot == 0.0) {
                         detectedLot = lotMatch.value.toDoubleOrNull() ?: 0.0
@@ -227,7 +222,6 @@ class Mt5AccessibilityService : AccessibilityService() {
                 }
             }
 
-            // Grafik yuqori chap burchagidagi Aktiv va Taymfreyim (masalan: ETHBTCm, M5)
             if (b.rect.top in (screenH * 0.10).toInt()..(screenH * 0.28).toInt() && cx < screenW * 0.65) {
                 if (!b.upper.contains("SELL") && !b.upper.contains("BUY")) {
                     val m = symbolTfRegex.find(b.text)
@@ -239,7 +233,6 @@ class Mt5AccessibilityService : AccessibilityService() {
                 }
             }
 
-            // Yangi Order oynasi (SELL BY MARKET / BUY BY MARKET)
             if (b.upper.contains("SELL BY MARKET") || b.upper.contains("SELL ПО РЫНКУ")) {
                 sellRect = b.rect
             }
@@ -248,7 +241,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
         }
 
-        // Agar SELL/BUY tugmalari yoqilmagan bo'lsa
         if (sellRect == null || buyRect == null) {
             screenContextLabel = "Grafik (Tugmalar yopiq)"
             lastStatusMsg = "MT5 tepa o‘ngdan tezkor SELL/BUY tugmasini yoqing"
@@ -297,7 +289,6 @@ class Mt5AccessibilityService : AccessibilityService() {
                 lastStatusMsg = "SIGNAL -> ${signal.reasoning}"
             } else {
                 val targetRect = if (signal.action == "BUY") buyRect else sellRect
-                // Tugmaning markaziy nuqtasini bosish
                 val clickX = if (signal.action == "BUY") max(targetRect.centerX().toFloat(), screenW * 0.83f)
                              else min(targetRect.centerX().toFloat(), screenW * 0.17f)
                 val clickY = targetRect.centerY().toFloat()
