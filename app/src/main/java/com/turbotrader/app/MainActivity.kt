@@ -30,8 +30,8 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("APEX QUANT v7.0 PRO", 22f, "#00E676", true, Gravity.CENTER))
-        root.addView(label("AVTO TAKE-PROFIT ($0.50) & STOP-LOSS ($2.00)", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
+        root.addView(label("APEX QUANT v10.0 PRO", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("QAT’IY NAZORATLI AVTO-SKALPING TIZIMI", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -39,12 +39,17 @@ class MainActivity : AppCompatActivity() {
             background = bg("#131B2E", 24f)
         }
 
-        card.addView(label("💰 FOYDA VA ZARARNI AVTOMATIK YOPISH", 11.5f, "#00E676", true).apply { setPadding(0, 0, 0, 8) })
+        card.addView(label("💰 AVTOMATIK YOPISH (TP / SL)", 11.5f, "#00E676", true).apply { setPadding(0, 0, 0, 8) })
 
         card.addView(Switch(this).apply {
             text = "Avto-Yopish (TP / SL) rejimi"; textSize = 13.5f; setTextColor(Color.WHITE)
             isChecked = Mt5AccessibilityService.autoCloseEnabled
             setOnCheckedChangeListener { _, c -> Mt5AccessibilityService.autoCloseEnabled = c }
+        })
+        card.addView(Switch(this).apply {
+            text = "Ochiq bitim yopilishini kutish (Ustma-ust ochmaslik)"; textSize = 13f; setTextColor(Color.parseColor("#CBD5E1"))
+            isChecked = Mt5AccessibilityService.waitUntilPositionsClosed
+            setOnCheckedChangeListener { _, c -> Mt5AccessibilityService.waitUntilPositionsClosed = c }
         })
         card.addView(Switch(this).apply {
             text = "Yopilgandan so‘ng Grafikga qaytish"; textSize = 13f; setTextColor(Color.parseColor("#CBD5E1"))
@@ -54,7 +59,7 @@ class MainActivity : AppCompatActivity() {
 
         val tpVals = doubleArrayOf(0.30, 0.50, 1.00, 2.00, 5.00)
         card.addView(gap())
-        card.addView(spinner(listOf("Foyda (TP): +$0.30 (30 cent)", "Foyda (TP): +$0.50 (50 cent - Tavsiya)", "Foyda (TP): +$1.00", "Foyda (TP): +$2.00", "Foyda (TP): +$5.00"), 1) {
+        card.addView(spinner(listOf("Foyda (TP): +$0.30", "Foyda (TP): +$0.50 (50 cent - Tavsiya)", "Foyda (TP): +$1.00", "Foyda (TP): +$2.00", "Foyda (TP): +$5.00"), 1) {
             Mt5AccessibilityService.takeProfitUsd = tpVals[it]
         })
 
@@ -64,7 +69,7 @@ class MainActivity : AppCompatActivity() {
             Mt5AccessibilityService.stopLossUsd = slVals[it]
         })
 
-        card.addView(label("🧠 SKALPING STRATEGIYASI VA HIMOYA", 11.5f, "#38BDF8", true).apply { setPadding(0, 14, 0, 8) })
+        card.addView(label("🧠 STRATEGIYA VA LOT HIMOYASI", 11.5f, "#38BDF8", true).apply { setPadding(0, 14, 0, 8) })
 
         val modes = BrainMode.values()
         card.addView(spinner(modes.map { it.title }, 0) { TurboEngine.brainMode = modes[it]; TurboEngine.reset() })
@@ -81,9 +86,9 @@ class MainActivity : AppCompatActivity() {
             TurboEngine.minConfidenceThreshold = confVals[it]
         })
 
-        val lotVals = doubleArrayOf(0.03, 0.05, 0.15, 0.50)
+        val lotVals = doubleArrayOf(0.03, 0.05, 0.30, 1.50)
         card.addView(gap())
-        card.addView(spinner(listOf("Maksimal Jami Lot: 0.03", "Maksimal Jami Lot: 0.05", "Maksimal Jami Lot: 0.15", "Maksimal Jami Lot: 0.50"), 1) {
+        card.addView(spinner(listOf("Maksimal Jami Lot: 0.03 (3 x 0.01)", "Maksimal Jami Lot: 0.05", "Maksimal Jami Lot: 0.30 (3 x 0.10)", "Maksimal Jami Lot: 1.50 (3 x 0.50)"), 1) {
             TurboEngine.maxAllowedLot = lotVals[it]
         })
 
@@ -106,9 +111,10 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
         card.addView(gap())
-        card.addView(actionBtn("3. APEX v7.0 YOQISH VA MT5 OCHISH", "#00E676", Color.BLACK, true) {
+        card.addView(actionBtn("3. APEX v10.0 YOQISH VA MT5 OCHISH", "#00E676", Color.BLACK, true) {
             if (!Settings.canDrawOverlays(this)) { Toast.makeText(this, "Avval 1-tugma ruxsatini bering!", Toast.LENGTH_LONG).show(); return@actionBtn }
             if (Mt5AccessibilityService.instance == null) { Toast.makeText(this, "Avval 2-tugma ruxsatini yoqing!", Toast.LENGTH_LONG).show(); return@actionBtn }
+            Mt5AccessibilityService.isTurboRunning = false
             val si = Intent(this, FloatingOverlayService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(si) else startService(si)
             packageManager.getLaunchIntentForPackage("net.metaquotes.metatrader5")?.let { startActivity(it) }
