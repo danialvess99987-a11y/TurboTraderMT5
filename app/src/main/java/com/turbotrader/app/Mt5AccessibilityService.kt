@@ -333,7 +333,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                         return@addOnCompleteListener
                     }
                     lastScanAliveMs = System.currentTimeMillis()
-                    val pkg = findActiveAppRoot()?.packageName?.toString().orEmpty()
+                    val (pkg, visibleNodes) = collectVisibleNodes(frame.width, frame.height)
                     if (!VisionGuard.isMt5Package(pkg)) {
                         currentScreen = Mt5Screen.OTHER_APP
                         screenContextLabel = "Boshqa ilova"
@@ -341,7 +341,6 @@ class Mt5AccessibilityService : AccessibilityService() {
                         return@addOnCompleteListener
                     }
                     val values = tasks.map { if (it.isSuccessful) it.result.text else "" }
-                    val (_, visibleNodes) = collectVisibleNodes(frame.width, frame.height)
                     val headerNodes = visibleNodes.filter { n ->
                         n.rect.centerY() in (frame.height * 0.165).toInt()..(frame.height * 0.205).toInt() &&
                         n.rect.centerX() < frame.width * 0.36
@@ -371,8 +370,11 @@ class Mt5AccessibilityService : AccessibilityService() {
                         lastStatusMsg = "VISION QA: M5 tanlang"
                         return@addOnCompleteListener
                     }
-                    latestSignal = TurboEngine.onExnessTick(header.symbol, header.timeframe, quote.lot, quote.bid, quote.ask)
-                    lastStatusMsg = "VISION QA: ${elapsed}ms | savdo bloklangan"
+                    val signal = TurboEngine.onExnessTick(header.symbol, header.timeframe, quote.lot, quote.bid, quote.ask)
+                    // Keep the current frame's observed prices even if the strategy is warming up.
+                    latestSignal = signal.copy(symbol = header.symbol, timeframe = header.timeframe,
+                        detectedLot = quote.lot, bid = quote.bid, ask = quote.ask, spread = quote.ask - quote.bid)
+                    lastStatusMsg = "VISION QA: ${elapsed}ms | ${signal.reasoning}"
                 } catch (e: Exception) {
                     latestSignal = null
                     screenContextLabel = "MT5: OCR xatosi"

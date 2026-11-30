@@ -50,4 +50,16 @@ class VisionGuardTest {
         assertNull(VisionGuard.header(listOf("XAGUSDmM5"), listOf("M15")))
         assertNull(VisionGuard.header(listOf("XAGUSDm", "USOILm"), listOf("M5")))
     }
+    @Test fun sameBaseWithMissingOcrSuffix() {
+        assertEquals(VisionGuard.Header("XAUUSDm", "M5"),
+            VisionGuard.header(listOf("XAUUSD M5", "XAUUSDm"), listOf("M5")))
+        assertEquals(VisionGuard.Header("XAGUSDm", "M5"),
+            VisionGuard.header(listOf("XAGUSD M5", "XAGUSDm M5"), listOf("M5")))
+        assertEquals(VisionGuard.Header("XAUUSD", "M5"),
+            VisionGuard.header(listOf("XAUUSD M5"), listOf("M5")))
+        assertNull(VisionGuard.header(listOf("XAUUSD M5", "XAGUSDm"), listOf("M5")))
+        assertNull(VisionGuard.header(listOf("XAUUSD M5", "XAUUSDm M1"), listOf("M5")))
+        assertTrue(VisionGuard.sameInstrument(VisionGuard.Header("XAUUSD", "M5"), VisionGuard.Header("XAUUSDm", "M5")))
+        assertFalse(VisionGuard.sameInstrument(VisionGuard.Header("XAGUSD", "M5"), VisionGuard.Header("XAUUSDm", "M5")))
+    }
 }

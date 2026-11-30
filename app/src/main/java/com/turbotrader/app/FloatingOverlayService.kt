@@ -45,6 +45,9 @@ class FloatingOverlayService : Service() {
     private var uiJob: Job? = null
     private var minimized = false
     private var pulseTick = false
+    private var lastBorderColor = ""
+    private var lastStartAppearance: Boolean? = null
+    private var lastTpAppearance: Boolean? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -195,14 +198,17 @@ class FloatingOverlayService : Service() {
                     run -> "#00E676"
                     else -> "#475569"
                 }
-                rootView.background = boxBg("#EE090D16", 24f, borderColor)
+                if (lastBorderColor != borderColor) {
+                    rootView.background = boxBg("#EE090D16", 24f, borderColor)
+                    lastBorderColor = borderColor
+                }
                 titleTv.setTextColor(Color.parseColor(if (run) "#00E676" else "#94A3B8"))
 
                 val isChartCtx = ctx.contains("[X3]") || ctx.startsWith("Grafik")
                 if (sig != null && isChartCtx && alive) {
                     val lotS = if (sig.detectedLot > 0.0) " | L:${sig.detectedLot}" else ""
                     val pnlS = if (pnl.isNotEmpty()) " | $pnl" else ""
-                    priceTv.text = "${TurboEngine.formatPrice(sig.bid)} / ${TurboEngine.formatPrice(sig.ask)}$lotS$pnlS"
+                    priceTv.text = "${sig.bid} / ${sig.ask}$lotS$pnlS"
                     val tagS = if (sig.strategyTag.isNotEmpty()) " ${sig.strategyTag}" else ""
                     val adxS = if (sig.adx > 0.0) " | ADX:${sig.adx.toInt()}" else ""
                     indTv.text = String.format(Locale.US, "%s%s | Ball:%d/100%s | RSI:%.0f", sig.regime.shortLabel, tagS, sig.confidence, adxS, sig.rsi)
@@ -232,9 +238,12 @@ class FloatingOverlayService : Service() {
                 radarTv.text = TurboEngine.getBestRecommendation()
                 msgTv.text = if (!VisionGuard.AUTOMATED_EXECUTION) "QA • " + Mt5AccessibilityService.lastStatusMsg else Mt5AccessibilityService.lastStatusMsg
 
-                startBtn.text = if (run) "■ STOP" else "▶ START"
-                startBtn.setTextColor(if (run) Color.WHITE else Color.BLACK)
-                startBtn.background = boxBg(if (run) "#FF1744" else "#00E676", 18f)
+                if (lastStartAppearance != run) {
+                    startBtn.text = if (run) "■ STOP" else "▶ START"
+                    startBtn.setTextColor(if (run) Color.WHITE else Color.BLACK)
+                    startBtn.background = boxBg(if (run) "#FF1744" else "#00E676", 18f)
+                    lastStartAppearance = run
+                }
 
                 modeBtn.text = when (TurboEngine.brainMode) {
                     BrainMode.AUTONOMOUS -> "QUANT"; BrainMode.TREND_HUNTER -> "TREND"
@@ -242,9 +251,12 @@ class FloatingOverlayService : Service() {
                 }
 
                 val tpOn = Mt5AccessibilityService.autoCloseEnabled
-                tpBtn.text = if (tpOn) "TP:ON" else "TP:OFF"
-                tpBtn.setTextColor(Color.parseColor(if (tpOn) "#00E676" else "#94A3B8"))
-                tpBtn.background = boxBg(if (tpOn) "#0F291E" else "#1E293B", 18f)
+                if (lastTpAppearance != tpOn) {
+                    tpBtn.text = if (tpOn) "TP:ON" else "TP:OFF"
+                    tpBtn.setTextColor(Color.parseColor(if (tpOn) "#00E676" else "#94A3B8"))
+                    tpBtn.background = boxBg(if (tpOn) "#0F291E" else "#1E293B", 18f)
+                    lastTpAppearance = tpOn
+                }
 
                 if (!isXRayHidden) updateBounds()
                 delay(400)

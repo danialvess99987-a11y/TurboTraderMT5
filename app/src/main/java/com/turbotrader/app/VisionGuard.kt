@@ -42,9 +42,13 @@ object VisionGuard {
         val frames = (upper + toolbar.map { it.uppercase(Locale.US) }).flatMap { line ->
             tf.findAll(line).map { it.value }.toList()
         }.distinct()
-        if (found.size != 1 || frames.size != 1) return null
-        val s = found.single()
-        return Header(if (s.endsWith("M")) s.dropLast(1) + "m" else s, frames.single())
+        // OCR may omit the small broker suffix while Accessibility reads it.
+        // Deduplicate by base, not spelling. A different base remains a conflict.
+        val bases = found.map { it.removeSuffix("M") }.distinct()
+        if (bases.size != 1 || frames.size != 1) return null
+        val base = bases.single()
+        val symbol = if (found.contains(base + "M")) base + "m" else base
+        return Header(symbol, frames.single())
     }
     fun price(raw: String): Double? {
         val normalized = raw.trim().uppercase(Locale.US).replace("SELL", "").replace("BUY", "")
@@ -58,5 +62,7 @@ object VisionGuard {
         return Quote(bid, ask, lot)
     }
     fun frameFresh(captured: Long, now: Long): Boolean = now >= captured && now - captured <= FRAME_MAX_AGE_MS
-    fun sameInstrument(a: Header, b: Header) = a == b
+    fun sameInstrument(a: Header, b: Header) =
+        a.symbol.uppercase(Locale.US).removeSuffix("M") == b.symbol.uppercase(Locale.US).removeSuffix("M") &&
+            a.timeframe == b.timeframe
 }
