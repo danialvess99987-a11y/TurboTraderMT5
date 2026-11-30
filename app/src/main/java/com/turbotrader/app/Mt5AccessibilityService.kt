@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
@@ -58,6 +59,8 @@ class Mt5AccessibilityService : AccessibilityService() {
     private var scannerJob: Job? = null
     private val isCapturing = AtomicBoolean(false)
     @Volatile private var needXRayNextScan = false
+    @Volatile private var positionsLockedInMemory = false
+    private var noPositionScansCount = 0
     private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     private val uiHandler = Handler(Looper.getMainLooper())
 
@@ -80,12 +83,12 @@ class Mt5AccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        lastStatusMsg = "APEX v7.7 ulandi (TP: +$${fmt2(takeProfitUsd)} / SL: -$${fmt2(stopLossUsd)})"
+        lastStatusMsg = "APEX v8.0 ulandi (TP: +$${fmt2(takeProfitUsd)} / SL: -$${fmt2(stopLossUsd)})"
         scannerJob?.cancel()
         scannerJob = CoroutineScope(Dispatchers.Default).launch {
             while (isActive) {
                 try { captureScreen() } catch (_: Exception) { isCapturing.set(false) }
-                delay(if (closeStage != CloseStage.IDLE) 580L else 1020L)
+                delay(if (closeStage != CloseStage.IDLE) 550L else 1000L)
             }
         }
     }
@@ -106,7 +109,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         val useXRay = needXRayNextScan || closeStage != CloseStage.IDLE
         if (useXRay) {
             FloatingOverlayService.setXRayMode(true)
-            Thread.sleep(45L)
+            Thread.sleep(50L)
         }
 
         takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
@@ -121,7 +124,9 @@ class Mt5AccessibilityService : AccessibilityService() {
                 } catch (_: Exception) {
                 } finally {
                     try { hb.close() } catch (_: Exception) {}
-                    if (useXRay) FloatingOverlayService.setXRayMode(false)
+                    if (useXRay && closeStage == CloseStage.IDLE) {
+                        FloatingOverlayService.setXRayMode(false)
+                    }
                 }
 
                 val raw = softBmp ?: run { isCapturing.set(false); return }
@@ -155,6 +160,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         closeStage = CloseStage.IDLE
         closeStartedAt = 0L
         closeRetries = 0
+        FloatingOverlayService.setXRayMode(false)
     }
 
     private fun isTradeScreenDetected(boxes: List<OcrBox>, full: String, h: Int, hasTopBtns: Boolean, symCount: Int): Boolean {
@@ -198,7 +204,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        if (closeStage != CloseStage.IDLE && System.currentTimeMillis() - closeStartedAt > 10_000L) resetClose()
+        if (closeStage != CloseStage.IDLE && System.currentTimeMillis() - closeStartedAt > 9_000L) resetClose()
         if (closeStage != CloseStage.IDLE) {
             needXRayNextScan = true
             runBulkCloseFlow(boxes, full, w, h, symMatches.size)
@@ -216,13 +222,14 @@ class Mt5AccessibilityService : AccessibilityService() {
             it.rect.top in (h * 0.08).toInt()..(h * 0.17).toInt() && (it.upper.contains("SELL") || it.upper.contains("BUY"))
         }
 
-        // 1. TORGOVLYA OYNASI (Ochiq bitimlar nazorati va Guruhli Yopish)
+        // 1. TORGOVLYA OYNASI: Nechta bitim bo'lishidan qat'iy nazar umumiy PnL chegaradan oshsa hammasini yopish
         if (isTradeScreenDetected(boxes, full, h, hasTopBtns, symMatches.size)) {
             needXRayNextScan = true
             screenContextLabel = "TORGOVLYA (TP/SL)"
 
+            // Faqat "Баланс:" qatoridagi (y = 12.5%..16.0%) balansni eslab qolish
             for (b in boxes) {
-                if (b.rect.top in (h * 0.11).toInt()..(h * 0.25).toInt() && b.rect.centerX() > w * 0.50) {
+                if (b.rect.top in (h * 0.125).toInt()..(h * 0.160).toInt() && b.rect.centerX() > w * 0.50) {
                     val balVal = parsePnl(b.upper)
                     if (balVal != null && balVal > 50.0) {
                         knownAccountBalance = balVal
@@ -232,22 +239,22 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
 
             val positions = scanPositions(boxes, w, h)
-            val topPnl = boxes.firstOrNull { it.rect.top < (h * 0.16).toInt() && it.upper.contains("USD") }?.let { parsePnl(it.upper) }
+            positionsLockedInMemory = positions.isNotEmpty()
+            val topPnl = boxes.firstOrNull { it.rect.top < (h * 0.15).toInt() && it.upper.contains("USD") }?.let { parsePnl(it.upper) }
                 ?: positions.sumOf { it.pnl }.takeIf { positions.isNotEmpty() }
 
             liveFloatingPnlValue = topPnl
             liveFloatingPnl = topPnl?.let { fmtUsd(it) } ?: ""
 
-            if (autoCloseEnabled && positions.isNotEmpty()) {
-                pickTargetPos(positions)?.let { target ->
-                    val totalPnl = topPnl ?: positions.sumOf { it.pnl }
-                    startClose(if (target.pnl >= takeProfitUsd) "TP" else "SL", totalPnl, CloseStage.TAP_BULK_DOTS)
+            if (autoCloseEnabled && topPnl != null && (positions.isNotEmpty() || posRowRegex.containsMatchIn(full))) {
+                if (topPnl >= takeProfitUsd || topPnl <= -stopLossUsd) {
+                    startClose(if (topPnl >= takeProfitUsd) "TP" else "SL", topPnl, CloseStage.TAP_BULK_DOTS)
                     runBulkCloseFlow(boxes, full, w, h, symMatches.size)
                     return
                 }
             }
             lastStatusMsg = if (positions.isEmpty()) "Ochiq bitim yo‘q — Чарты ga o‘ting"
-            else "${positions.size} ta bitim kuzatilmoqda (TP:+${fmt2(takeProfitUsd)}$ SL:-${fmt2(stopLossUsd)}$)"
+            else "${positions.size} ta bitim (${liveFloatingPnl}) | TP:+${fmt2(takeProfitUsd)}$ SL:-${fmt2(stopLossUsd)}$"
             return
         }
 
@@ -264,17 +271,26 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        // 3. GRAFIK OYNASI: Haqiqiy suzuvchi PnL ni tekshirish
-        val (triggerPnl, displayPnl) = extractChartPnl(boxes, full, w, h)
-        liveFloatingPnlValue = displayPnl
-        liveFloatingPnl = displayPnl?.let { fmtUsd(it) } ?: ""
+        // 3. GRAFIK OYNASI: Nechta bitim ochilishidan qat'iy nazar umumiy PnL chegaradan oshsa darhol yopish
+        val totalChartPnl = extractTotalChartPnl(boxes, full, w, h)
+        liveFloatingPnlValue = totalChartPnl
+        liveFloatingPnl = totalChartPnl?.let { fmtUsd(it) } ?: ""
 
-        if (autoCloseEnabled && triggerPnl != null && (triggerPnl >= takeProfitUsd || triggerPnl <= -stopLossUsd)) {
+        if (totalChartPnl != null) {
+            positionsLockedInMemory = true
+            noPositionScansCount = 0
+        } else {
+            if (++noPositionScansCount >= 3) {
+                positionsLockedInMemory = false
+            }
+        }
+
+        if (autoCloseEnabled && totalChartPnl != null && (totalChartPnl >= takeProfitUsd || totalChartPnl <= -stopLossUsd)) {
             val now = System.currentTimeMillis()
-            if (now - lastTabSwitchTime > 4000L) {
+            if (now - lastTabSwitchTime > 3000L) {
                 lastTabSwitchTime = now
                 needXRayNextScan = true
-                startClose(if (triggerPnl >= takeProfitUsd) "TP" else "SL", displayPnl ?: triggerPnl, CloseStage.TO_TRADE)
+                startClose(if (totalChartPnl >= takeProfitUsd) "TP" else "SL", totalChartPnl, CloseStage.TO_TRADE)
                 runBulkCloseFlow(boxes, full, w, h, symMatches.size)
                 return
             }
@@ -334,8 +350,9 @@ class Mt5AccessibilityService : AccessibilityService() {
         if (!isTurboRunning) { lastStatusMsg = "Tayyor (X$ordersPerSignal)! START bosing"; return }
         if (sig.action in listOf("WARMING", "SPREAD_HIGH", "LOT_BLOCKED")) { lastStatusMsg = sig.reasoning; return }
 
-        if (waitUntilPositionsClosed && displayPnl != null) {
-            lastStatusMsg = "Faol bitim (${fmtUsd(displayPnl)}) yopilishi kutilmoqda..."
+        if (waitUntilPositionsClosed && (totalChartPnl != null || positionsLockedInMemory)) {
+            val pnlTxt = totalChartPnl?.let { " (${fmtUsd(it)})" } ?: ""
+            lastStatusMsg = "Faol bitim$pnlTxt yopilishi kutilmoqda..."
             return
         }
 
@@ -349,12 +366,21 @@ class Mt5AccessibilityService : AccessibilityService() {
                 beep(true)
                 lastStatusMsg = "SIGNAL -> ${sig.reasoning}"
             } else {
+                if (lot <= 0.0) {
+                    needXRayNextScan = true
+                    lastStatusMsg = "Himoya: MT5 lot hajmi tekshirilmoqda..."
+                    return
+                }
                 val cnt = ordersPerSignal.coerceIn(1, 5)
-                if (lot > 0.0 && lot * cnt > TurboEngine.maxAllowedLot + 0.0001) {
+                if (lot * cnt > TurboEngine.maxAllowedLot + 0.0001) {
                     lastStatusMsg = "XAVF: Jami lot ${fmt2(lot * cnt)} limitdan (${fmt2(TurboEngine.maxAllowedLot)}) katta!"
                     return
                 }
+
                 lastTradeTime = now
+                positionsLockedInMemory = true
+                noPositionScansCount = 0
+
                 val rect = if (sig.action == "BUY") buyRect else sellRect
                 val cx = if (sig.action == "BUY") max(rect.centerX().toFloat(), w * 0.83f) else min(rect.centerX().toFloat(), w * 0.17f)
                 val cy = rect.centerY().toFloat()
@@ -386,25 +412,19 @@ class Mt5AccessibilityService : AccessibilityService() {
         closeRetries = 0
         closeReason = reason
         closePnl = pnl
+        FloatingOverlayService.setXRayMode(true)
     }
 
-    // Позиции -> ... -> Закрыть все позиции (Lotin va Kirill OCR ga 100% mos)
+    // Позиции (x=93.3%, y=31.2%) -> Закрыть все позиции (x=40%, y=82.8%)
     private fun runBulkCloseFlow(boxes: List<OcrBox>, full: String, w: Int, h: Int, symCount: Int) {
-        screenContextLabel = "GURUHLI YOPISH ($closeReason)"
         val label = if (closeReason == "TP") "TP (${fmtUsd(closePnl)})" else "SL (${fmtUsd(closePnl)})"
 
-        // Lotin OCR ruscha "Закрыть все позиции" ni "3AKPblTb BCE..." deb o'qiydi
-        val closeAllBtn = boxes.firstOrNull {
-            it.rect.top in (h * 0.77).toInt()..(h * 0.87).toInt() &&
-            it.rect.centerX() < w * 0.65 &&
-            (listOf("ЗАКРЫТЬ ВСЕ", "CLOSE ALL", "BCE", "3AKP").any { k -> it.upper.contains(k) } || it.text.length >= 10)
-        }
-        if (closeAllBtn != null && closeStage != CloseStage.TO_TRADE && closeStage != CloseStage.TO_CHART) {
-            lastStatusMsg = "$label -> 'Закрыть все позиции' bosilmoqda..."
-            if (tap(closeAllBtn.rect.centerX().toFloat(), closeAllBtn.rect.centerY().toFloat())) {
-                closeStage = CloseStage.VERIFY_CLOSED
-                closeStartedAt = System.currentTimeMillis()
-            }
+        // Agar "Закрыть все позиции" menyusi ochiq turgan bo'lsa — darhol bosish
+        if (clickCloseAllNode() || boxes.any { it.rect.top in (h * 0.78).toInt()..(h * 0.86).toInt() && it.rect.centerX() < w * 0.65 && it.text.length >= 10 }) {
+            tap(w * 0.40f, h * 0.828f)
+            lastStatusMsg = "$label -> 'Закрыть все позиции' bosildi!"
+            closeStage = CloseStage.VERIFY_CLOSED
+            closeStartedAt = System.currentTimeMillis()
             return
         }
 
@@ -424,45 +444,38 @@ class Mt5AccessibilityService : AccessibilityService() {
 
             CloseStage.TAP_BULK_DOTS -> {
                 val positions = scanPositions(boxes, w, h)
-                if (positions.isEmpty()) {
+                if (positions.isEmpty() && !posRowRegex.containsMatchIn(full)) {
+                    positionsLockedInMemory = false
                     closeStage = CloseStage.TO_CHART
                     return
                 }
-                closePnl = positions.sumOf { it.pnl }
 
-                // Позиции satri o'ngidagi "..." tugmasi (x = 93.3%, y = 32.9%)
-                val dotsBox = boxes.firstOrNull {
-                    it.rect.centerX() > w * 0.84 && it.rect.top in (h * 0.29).toInt()..(h * 0.36).toInt()
+                // 1-usul: Android tizim daraxtida "Позиции" / "Positions" qatoridagi "..." tugmasini bosish
+                val clickedDotsNode = clickPositionsDotsNode(w)
+                if (!clickedDotsNode) {
+                    // 2-usul: Kulrang "Позиции" satri o'ngidagi "..." tugmasining aniq markazi: x = 93.3%, y = 31.2%
+                    tap(w * 0.933f, h * 0.312f)
                 }
-                val dotsX = dotsBox?.rect?.centerX()?.toFloat() ?: (w * 0.933f)
-                val dotsY = dotsBox?.rect?.centerY()?.toFloat() ?: (h * 0.329f)
 
-                lastStatusMsg = "$label -> Позиции (...) ochilmoqda..."
-                tap(dotsX, dotsY)
+                lastStatusMsg = "$label -> Позиции (...) bosildi"
                 closeStage = CloseStage.TAP_CLOSE_ALL
                 closeStartedAt = System.currentTimeMillis()
             }
 
             CloseStage.TAP_CLOSE_ALL -> {
-                // Hech qachon orqaga qaytmasdan to'g'ridan-to'g'ri "Закрыть все позиции" (y = 82.8%) ni bosish!
+                if (!clickCloseAllNode()) {
+                    // Menyu 1-bandi ("Закрыть все позиции") aniq markazi: x = 40%, y = 82.8%
+                    tap(w * 0.40f, h * 0.828f)
+                }
                 lastStatusMsg = "$label -> Barcha bitimlar yopilmoqda..."
-                tap(w * 0.35f, h * 0.828f)
                 closeStage = CloseStage.VERIFY_CLOSED
                 closeStartedAt = System.currentTimeMillis()
             }
 
             CloseStage.VERIFY_CLOSED -> {
-                val confirmDialogBtn = boxes.firstOrNull {
-                    it.rect.top in (h * 0.45).toInt()..(h * 0.82).toInt() &&
-                    listOf("OK", "YES", "CLOSE", "3AKP", "NPNH").any { k -> it.upper.contains(k) }
-                }
-                if (confirmDialogBtn != null) {
-                    tap(confirmDialogBtn.rect.centerX().toFloat(), confirmDialogBtn.rect.centerY().toFloat())
-                    return
-                }
-
                 val remaining = scanPositions(boxes, w, h)
-                if (remaining.isEmpty()) {
+                if (remaining.isEmpty() && !posRowRegex.containsMatchIn(full)) {
+                    positionsLockedInMemory = false
                     if (closeReason == "TP") tpClosedCount++ else slClosedCount++
                     sessionNetPnlUsd += closePnl
                     beep(closeReason == "TP")
@@ -488,8 +501,63 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun pickTargetPos(list: List<PosRow>): PosRow? =
-        list.firstOrNull { it.pnl <= -stopLossUsd } ?: list.firstOrNull { it.pnl >= takeProfitUsd }
+    private fun clickPositionsDotsNode(screenW: Int): Boolean {
+        val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return false
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            val txt = node.text?.toString() ?: ""
+            if (txt.equals("Позиции", ignoreCase = true) || txt.equals("Positions", ignoreCase = true)) {
+                val parent = node.parent
+                if (parent != null) {
+                    for (i in 0 until parent.childCount) {
+                        val sibling = parent.getChild(i) ?: continue
+                        val r = Rect()
+                        sibling.getBoundsInScreen(r)
+                        if (r.centerX() > screenW * 0.80) {
+                            if (sibling.isClickable && sibling.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+                            return tap(r.centerX().toFloat(), r.centerY().toFloat())
+                        }
+                    }
+                }
+                val rowRect = Rect()
+                node.getBoundsInScreen(rowRect)
+                if (!rowRect.isEmpty) {
+                    return tap(screenW * 0.933f, rowRect.centerY().toFloat())
+                }
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return false
+    }
+
+    private fun clickCloseAllNode(): Boolean {
+        val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return false
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            val txt = node.text?.toString() ?: ""
+            if (txt.contains("Закрыть все", ignoreCase = true) || txt.contains("Close all", ignoreCase = true)) {
+                if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+                var p = node.parent
+                while (p != null) {
+                    if (p.isClickable && p.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+                    p = p.parent
+                }
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                if (!r.isEmpty) return tap(r.centerX().toFloat(), r.centerY().toFloat())
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return false
+    }
 
     private fun scanPositions(boxes: List<OcrBox>, w: Int, h: Int): List<PosRow> {
         val tol = (h * 0.035).toInt()
@@ -502,27 +570,25 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
     }
 
-    private fun extractChartPnl(boxes: List<OcrBox>, full: String, w: Int, h: Int): Pair<Double?, Double?> {
-        val orderPnls = chartPnlRegex.findAll(full).mapNotNull { parsePnl(it.groupValues[1]) }.toList()
-        if (orderPnls.isNotEmpty()) {
-            val hit = orderPnls.firstOrNull { it <= -stopLossUsd } ?: orderPnls.firstOrNull { it >= takeProfitUsd }
-            val sum = orderPnls.sum()
-            return Pair(hit ?: sum, sum)
-        }
-
+    // Nechta bitim ochilishidan qat'iy nazar (1, 10, 30, 100) jami suzuvchi PnL ni qaytaradi
+    private fun extractTotalChartPnl(boxes: List<OcrBox>, full: String, w: Int, h: Int): Double? {
         val tabBox = boxes.firstOrNull {
             it.rect.centerX() in (w * 0.39).toInt()..(w * 0.61).toInt() && it.rect.top >= (h * 0.84).toInt()
         }
         val tabVal = tabBox?.let { parsePnl(it.upper) }
         if (tabVal != null) {
-            if (knownAccountBalance > 0.0 && abs(tabVal - knownAccountBalance) < 5.0) return Pair(null, null)
-            if (tabVal > 150.0) { knownAccountBalance = tabVal; return Pair(null, null) }
-            val divisor = ordersPerSignal.coerceIn(1, 5)
-            val perOrderEst = tabVal / divisor
-            return Pair(perOrderEst, tabVal)
+            if (knownAccountBalance > 0.0 && abs(tabVal - knownAccountBalance) < 1.5) return null
+            if (knownAccountBalance <= 0.0 && tabVal > 500.0) {
+                knownAccountBalance = tabVal
+                return null
+            }
+            return tabVal
         }
 
-        return Pair(null, null)
+        val orderPnls = chartPnlRegex.findAll(full).mapNotNull { parsePnl(it.groupValues[1]) }.toList()
+        if (orderPnls.isNotEmpty()) return orderPnls.sum()
+
+        return null
     }
 
     private fun scanQuotes(boxes: List<OcrBox>, w: Int, h: Int): List<QuoteRawItem> {
@@ -577,7 +643,9 @@ class Mt5AccessibilityService : AccessibilityService() {
         if (passThrough) {
             FloatingOverlayService.setXRayMode(true)
             uiHandler.postDelayed({ dispatchGesture(g, null, null) }, 35L)
-            uiHandler.postDelayed({ FloatingOverlayService.setXRayMode(false) }, dur + 125L)
+            if (closeStage == CloseStage.IDLE) {
+                uiHandler.postDelayed({ FloatingOverlayService.setXRayMode(false) }, dur + 125L)
+            }
             return true
         }
         return dispatchGesture(g, null, null)
