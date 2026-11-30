@@ -36,6 +36,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var takeProfitUsd = 0.50
         @Volatile var stopLossUsd = 2.00
         @Volatile var autoReturnToChart = true
+        @Volatile var waitUntilPositionsClosed = true
         @Volatile var knownAccountBalance = 0.0
 
         @Volatile var tradesExecutedCount = 0
@@ -50,7 +51,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var lastStatusMsg = "MT5 grafik (Chart) oynasini oching"
     }
 
-    private enum class CloseStage { IDLE, TO_TRADE, OPEN_MENU, CLICK_MENU, CONFIRM, TO_CHART }
+    private enum class CloseStage { IDLE, TO_TRADE, TAP_BULK_DOTS, TAP_CLOSE_ALL, VERIFY_CLOSED, TO_CHART }
     private data class PosRow(val sym: String, val pnl: Double, val rect: Rect)
     private data class OcrBox(val text: String, val upper: String, val rect: Rect)
 
@@ -79,12 +80,12 @@ class Mt5AccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        lastStatusMsg = "APEX v7.4 ulandi (TP: +$${fmt2(takeProfitUsd)} / SL: -$${fmt2(stopLossUsd)})"
+        lastStatusMsg = "APEX v7.6 ulandi (TP: +$${fmt2(takeProfitUsd)} / SL: -$${fmt2(stopLossUsd)})"
         scannerJob?.cancel()
         scannerJob = CoroutineScope(Dispatchers.Default).launch {
             while (isActive) {
                 try { captureScreen() } catch (_: Exception) { isCapturing.set(false) }
-                delay(if (closeStage != CloseStage.IDLE) 720L else 1020L)
+                delay(if (closeStage != CloseStage.IDLE) 600L else 1020L)
             }
         }
     }
@@ -156,7 +157,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         closeRetries = 0
     }
 
-    private fun isTradeScreenDetected(boxes: List<OcrBox>, full: String, w: Int, h: Int, hasTopBtns: Boolean, symCount: Int): Boolean {
+    private fun isTradeScreenDetected(boxes: List<OcrBox>, full: String, h: Int, hasTopBtns: Boolean, symCount: Int): Boolean {
         if (hasTopBtns) return false
         if (posRowRegex.containsMatchIn(full)) return true
         val hasTopUsd = boxes.any { it.rect.top < (h * 0.16).toInt() && it.upper.contains("USD") }
@@ -197,10 +198,10 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        if (closeStage != CloseStage.IDLE && System.currentTimeMillis() - closeStartedAt > 11_000L) resetClose()
+        if (closeStage != CloseStage.IDLE && System.currentTimeMillis() - closeStartedAt > 10_000L) resetClose()
         if (closeStage != CloseStage.IDLE) {
             needXRayNextScan = true
-            runCloseFlow(boxes, full, w, h, symMatches.size)
+            runBulkCloseFlow(boxes, full, w, h, symMatches.size)
             return
         }
 
@@ -215,8 +216,8 @@ class Mt5AccessibilityService : AccessibilityService() {
             it.rect.top in (h * 0.08).toInt()..(h * 0.17).toInt() && (it.upper.contains("SELL") || it.upper.contains("BUY"))
         }
 
-        // 1. TORGOVLYA OYNASI (Ochiq bitimlar yoki balans ekrani)
-        if (isTradeScreenDetected(boxes, full, w, h, hasTopBtns, symMatches.size)) {
+        // 1. TORGOVLYA OYNASI (Ochiq bitimlar nazorati va Guruhli Yopish)
+        if (isTradeScreenDetected(boxes, full, h, hasTopBtns, symMatches.size)) {
             needXRayNextScan = true
             screenContextLabel = "TORGOVLYA (TP/SL)"
 
@@ -239,8 +240,9 @@ class Mt5AccessibilityService : AccessibilityService() {
 
             if (autoCloseEnabled && positions.isNotEmpty()) {
                 pickTargetPos(positions)?.let { target ->
-                    startClose(if (target.pnl >= takeProfitUsd) "TP" else "SL", target.pnl, CloseStage.OPEN_MENU)
-                    runCloseFlow(boxes, full, w, h, symMatches.size)
+                    val totalPnl = topPnl ?: positions.sumOf { it.pnl }
+                    startClose(if (target.pnl >= takeProfitUsd) "TP" else "SL", totalPnl, CloseStage.TAP_BULK_DOTS)
+                    runBulkCloseFlow(boxes, full, w, h, symMatches.size)
                     return
                 }
             }
@@ -262,18 +264,18 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        // 3. GRAFIK OYNASI: Haqiqiy suzuvchi PnL ni Balansdan ajratib tekshirish
+        // 3. GRAFIK OYNASI: Haqiqiy suzuvchi PnL ni tekshirish
         val (triggerPnl, displayPnl) = extractChartPnl(boxes, full, w, h)
         liveFloatingPnlValue = displayPnl
         liveFloatingPnl = displayPnl?.let { fmtUsd(it) } ?: ""
 
         if (autoCloseEnabled && triggerPnl != null && (triggerPnl >= takeProfitUsd || triggerPnl <= -stopLossUsd)) {
             val now = System.currentTimeMillis()
-            if (now - lastTabSwitchTime > 4500L) {
+            if (now - lastTabSwitchTime > 4000L) {
                 lastTabSwitchTime = now
                 needXRayNextScan = true
-                startClose(if (triggerPnl >= takeProfitUsd) "TP" else "SL", triggerPnl, CloseStage.TO_TRADE)
-                runCloseFlow(boxes, full, w, h, symMatches.size)
+                startClose(if (triggerPnl >= takeProfitUsd) "TP" else "SL", displayPnl ?: triggerPnl, CloseStage.TO_TRADE)
+                runBulkCloseFlow(boxes, full, w, h, symMatches.size)
                 return
             }
         }
@@ -332,6 +334,11 @@ class Mt5AccessibilityService : AccessibilityService() {
         if (!isTurboRunning) { lastStatusMsg = "Tayyor (X$ordersPerSignal)! START bosing"; return }
         if (sig.action in listOf("WARMING", "SPREAD_HIGH", "LOT_BLOCKED")) { lastStatusMsg = sig.reasoning; return }
 
+        if (waitUntilPositionsClosed && displayPnl != null) {
+            lastStatusMsg = "Faol bitim (${fmtUsd(displayPnl)}) yopilishi kutilmoqda..."
+            return
+        }
+
         if (sig.action == "BUY" || sig.action == "SELL") {
             val now = System.currentTimeMillis()
             val left = (cooldownMs - (now - lastTradeTime)) / 1000
@@ -381,88 +388,115 @@ class Mt5AccessibilityService : AccessibilityService() {
         closePnl = pnl
     }
 
-    private fun runCloseFlow(boxes: List<OcrBox>, full: String, w: Int, h: Int, symCount: Int) {
-        screenContextLabel = "AVTO YOPISH ($closeReason)"
+    // Позиции -> ... -> Закрыть все позиции orqali barchasini tezkor yopish
+    private fun runBulkCloseFlow(boxes: List<OcrBox>, full: String, w: Int, h: Int, symCount: Int) {
+        screenContextLabel = "GURUHLI YOPISH ($closeReason)"
         val label = if (closeReason == "TP") "TP (${fmtUsd(closePnl)})" else "SL (${fmtUsd(closePnl)})"
 
-        // 1. Yakuniy tasdiqlash tugmasi ("ЗАКРЫТЬ С ПРИБЫЛЬЮ / УБЫТКОМ" yoki pastki katta yopish tugmasi)
-        val confirmBtn = boxes.firstOrNull {
-            (it.upper.contains("ЗАКРЫТЬ С") || it.upper.contains("CLOSE WITH") ||
-            (it.rect.top > (h * 0.70).toInt() && (it.upper.contains("ЗАКРЫТЬ") || it.upper.contains("CLOSE") || it.upper.contains("USD")))) &&
-            !it.upper.contains("ТОЛЬКО ЗАКРЫВАТЬ") && it.rect.top < (h * 0.85).toInt()
+        // 1. "Закрыть все позиции" / "Close all positions" tugmasi ko'rinsa — darhol bosish
+        val closeAllBtn = boxes.firstOrNull {
+            listOf("ЗАКРЫТЬ ВСЕ", "CLOSE ALL").any { k -> it.upper.contains(k) }
         }
-        if (confirmBtn != null) {
-            if (tap(confirmBtn.rect.centerX().toFloat(), confirmBtn.rect.centerY().toFloat())) {
-                if (closeReason == "TP") tpClosedCount++ else slClosedCount++
-                sessionNetPnlUsd += closePnl
-                beep(closeReason == "TP")
-                lastStatusMsg = "YOPILDI ($closeReason): ${fmtUsd(closePnl)}"
-                closeStage = CloseStage.TO_CHART
+        if (closeAllBtn != null) {
+            lastStatusMsg = "$label -> 'Закрыть все позиции' bosilmoqda..."
+            if (tap(closeAllBtn.rect.centerX().toFloat(), closeAllBtn.rect.centerY().toFloat())) {
+                closeStage = CloseStage.VERIFY_CLOSED
                 closeStartedAt = System.currentTimeMillis()
             }
             return
         }
 
-        // 2. Kontekst menyudagi "Закрыть позицию" / "Close position" bandi
-        val menuItem = boxes.firstOrNull {
-            listOf("ЗАКРЫТЬ ПОЗ", "CLOSE POS", "ЗАКРЫТЬ ОРД", "CLOSE ORD").any { k -> it.upper.contains(k) }
-        }
-        if (menuItem != null) {
-            lastStatusMsg = "$label -> 'Закрыть позицию' bosilmoqda..."
-            tap(menuItem.rect.centerX().toFloat(), menuItem.rect.centerY().toFloat())
-            closeStage = CloseStage.CONFIRM
+        // 2. Agar "Групповые операции" oynasi ochilgan bo'lsa — birinchi bandni (y = 82.8%) bosish
+        if (full.contains("ГРУППОВЫЕ") || full.contains("BULK OPERATIONS") || full.contains("GROUP OPERATIONS")) {
+            lastStatusMsg = "$label -> Barcha bitimlar yopilmoqda..."
+            tap(w * 0.38f, h * 0.828f)
+            closeStage = CloseStage.VERIFY_CLOSED
             closeStartedAt = System.currentTimeMillis()
             return
         }
 
-        val onTradeScreen = isTradeScreenDetected(boxes, full, w, h, false, symCount)
+        val onTradeScreen = isTradeScreenDetected(boxes, full, h, false, symCount)
 
         when (closeStage) {
             CloseStage.TO_TRADE -> {
                 if (onTradeScreen) {
-                    closeStage = CloseStage.OPEN_MENU
-                    runCloseFlow(boxes, full, w, h, symCount)
+                    closeStage = CloseStage.TAP_BULK_DOTS
+                    runBulkCloseFlow(boxes, full, w, h, symCount)
                 } else {
                     lastStatusMsg = "$label -> Торговля oynasiga o‘tilmoqda..."
                     tap(w * 0.50f, h * 0.89f)
                     if (++closeRetries >= 3) resetClose()
                 }
             }
-            CloseStage.OPEN_MENU -> {
+
+            CloseStage.TAP_BULK_DOTS -> {
                 val positions = scanPositions(boxes, w, h)
-                val target = pickTargetPos(positions)
-                if (target == null) {
+                if (positions.isEmpty()) {
                     closeStage = CloseStage.TO_CHART
                     return
                 }
-                closePnl = target.pnl
-                closeReason = if (target.pnl >= takeProfitUsd) "TP" else "SL"
-                val y = target.rect.centerY().toFloat()
-                if (closeRetries < 2) {
-                    lastStatusMsg = "$label -> ${target.sym} (${fmtUsd(target.pnl)}) menyusi ochilmoqda..."
-                    longPress(w * 0.35f, y)
-                    closeRetries++
-                    closeStage = CloseStage.CLICK_MENU
+                closePnl = positions.sumOf { it.pnl }
+
+                // "Позиции" sarlavha qatorini topib, o'ng chetidagi "..." tugmasini (x = 93.3%) bosish
+                val posHeader = boxes.firstOrNull {
+                    it.rect.top in (h * 0.25).toInt()..(h * 0.38).toInt() &&
+                    it.rect.centerX() < w * 0.45 &&
+                    (it.upper.contains("ПОЗИЦ") || it.upper.contains("POSITIONS"))
+                }
+                val headerY = posHeader?.rect?.centerY()?.toFloat() ?: (h * 0.312f)
+                val dotsBox = boxes.firstOrNull {
+                    it.rect.centerX() > w * 0.84 && abs(it.rect.centerY() - headerY) <= (h * 0.03f)
+                }
+                val dotsX = dotsBox?.rect?.centerX()?.toFloat() ?: (w * 0.933f)
+
+                lastStatusMsg = "$label -> Позиции (...) ochilmoqda..."
+                tap(dotsX, headerY)
+                closeStage = CloseStage.TAP_CLOSE_ALL
+                closeStartedAt = System.currentTimeMillis()
+            }
+
+            CloseStage.TAP_CLOSE_ALL -> {
+                if (++closeRetries <= 3) {
+                    closeStage = CloseStage.TAP_BULK_DOTS
+                    runBulkCloseFlow(boxes, full, w, h, symCount)
                 } else {
-                    lastStatusMsg = "$label -> ${target.sym} surib yopilmoqda..."
-                    swipeLeft(w * 0.85f, w * 0.25f, y)
-                    if (++closeRetries >= 4) resetClose()
+                    resetClose()
                 }
             }
-            CloseStage.CLICK_MENU -> closeStage = CloseStage.OPEN_MENU
-            CloseStage.CONFIRM -> if (++closeRetries >= 4) resetClose()
-            CloseStage.TO_CHART -> {
-                if (autoCloseEnabled && pickTargetPos(scanPositions(boxes, w, h)) != null) {
-                    closeRetries = 0
-                    closeStage = CloseStage.OPEN_MENU
+
+            CloseStage.VERIFY_CLOSED -> {
+                val confirmDialogBtn = boxes.firstOrNull {
+                    it.rect.top in (h * 0.45).toInt()..(h * 0.82).toInt() &&
+                    listOf("ОК", "OK", "ДА", "YES", "ЗАКРЫТЬ", "CLOSE").contains(it.upper.trim())
+                }
+                if (confirmDialogBtn != null) {
+                    tap(confirmDialogBtn.rect.centerX().toFloat(), confirmDialogBtn.rect.centerY().toFloat())
                     return
                 }
+
+                val remaining = scanPositions(boxes, w, h)
+                if (remaining.isEmpty()) {
+                    if (closeReason == "TP") tpClosedCount++ else slClosedCount++
+                    sessionNetPnlUsd += closePnl
+                    beep(closeReason == "TP")
+                    lastStatusMsg = "YOPILDI ($closeReason): ${fmtUsd(closePnl)}"
+                    closeStage = CloseStage.TO_CHART
+                    closeStartedAt = System.currentTimeMillis()
+                } else if (++closeRetries <= 4) {
+                    closeStage = CloseStage.TAP_BULK_DOTS
+                } else {
+                    resetClose()
+                }
+            }
+
+            CloseStage.TO_CHART -> {
                 if (autoReturnToChart && isTurboRunning) {
-                    lastStatusMsg = "Grafikga qaytilmoqda..."
+                    lastStatusMsg = "Barchasi yopildi! Grafikga qaytilmoqda..."
                     tap(w * 0.30f, h * 0.89f)
                 }
                 resetClose()
             }
+
             CloseStage.IDLE -> {}
         }
     }
@@ -496,7 +530,6 @@ class Mt5AccessibilityService : AccessibilityService() {
         if (tabVal != null) {
             if (knownAccountBalance > 0.0 && abs(tabVal - knownAccountBalance) < 5.0) return Pair(null, null)
             if (tabVal > 150.0) { knownAccountBalance = tabVal; return Pair(null, null) }
-            // X3 rejimida pastki tab umumiy yig'indini ko'rsatadi, shuning uchun bitta bitim ulushini hisoblaymiz
             val divisor = ordersPerSignal.coerceIn(1, 5)
             val perOrderEst = tabVal / divisor
             return Pair(perOrderEst, tabVal)
@@ -548,18 +581,19 @@ class Mt5AccessibilityService : AccessibilityService() {
     private fun fmtUsd(v: Double) = String.format(Locale.US, "%s%.2f$", if (v > 0.0001) "+" else "", v)
 
     private fun tap(x: Float, y: Float): Boolean = gesture(Path().apply { moveTo(x, y) }, 65L, x.toInt(), y.toInt())
-    private fun longPress(x: Float, y: Float): Boolean = gesture(Path().apply { moveTo(x, y) }, 650L, x.toInt(), y.toInt())
-    private fun swipeLeft(x1: Float, x2: Float, y: Float): Boolean = gesture(Path().apply { moveTo(x1, y); lineTo(x2, y) }, 260L, x1.toInt(), y.toInt())
 
     private fun gesture(path: Path, dur: Long, tx: Int, ty: Int): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
         val ob = FloatingOverlayService.overlayBounds
         val passThrough = !ob.isEmpty && ob.contains(tx, ty)
+        val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, dur)).build()
         if (passThrough) {
             FloatingOverlayService.setXRayMode(true)
-            uiHandler.postDelayed({ FloatingOverlayService.setXRayMode(false) }, dur + 90L)
+            uiHandler.postDelayed({ dispatchGesture(g, null, null) }, 35L)
+            uiHandler.postDelayed({ FloatingOverlayService.setXRayMode(false) }, dur + 125L)
+            return true
         }
-        return dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, dur)).build(), null, null)
+        return dispatchGesture(g, null, null)
     }
 
     private fun beep(ok: Boolean) {
