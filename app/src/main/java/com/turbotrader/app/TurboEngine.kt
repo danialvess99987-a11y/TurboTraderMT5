@@ -1,11 +1,17 @@
 package com.turbotrader.app
 
+import kotlinx.coroutines.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.*
 
 enum class BrainMode(val title: String) {
-    AUTONOMOUS("🧠 ONGLI AVTO (Quant v13)"),
+    AUTONOMOUS("🧠 ONGLI AVTO (Quant v15)"),
     TREND_HUNTER("⚡ TREND HUNTER (Impuls)"),
     SNIPER_REVERSAL("🎯 SNIPER (Ekstremum qaytish)"),
     SIGNAL_ONLY("👁 FAQAT SIGNAL (Qo‘lda bosish)")
@@ -23,6 +29,7 @@ data class MicroBar(val startMs: Long, val open: Double, var high: Double, var l
 data class HistPattern(val regime: MarketRegime, val rsiZ: Int, val bbZ: Int, val macdD: Int, val entry: Double, var ticks: Int = 0, var done: Boolean = false, var up: Boolean = false)
 data class QuoteRawItem(val symbol: String, val bid: Double, val ask: Double, val dayLow: Double, val dayHigh: Double)
 data class AssetScanResult(val symbol: String, val bid: Double, val ask: Double, val score: Int, val summary: String)
+data class WebAssetPick(val mt5Symbol: String, val score: Int, val direction: String, val atrPct: Double, val rsi: Double, val source: String)
 
 data class ExnessSignal(
     val symbol: String, val timeframe: String, val detectedLot: Double,
@@ -35,6 +42,264 @@ data class ExnessSignal(
     val confidence: Int, val reasoning: String,
     val tickCount: Int, val minTicksRequired: Int, val action: String
 )
+
+object MarketIntelEngine {
+    private val started = AtomicBoolean(false)
+    private var job: Job? = null
+
+    @Volatile var liveRecommendation = "🌐 Internet bozor tahlili yuklanmoqda..."
+    @Volatile var topWebSymbol = ""
+    @Volatile var topWebScore = 0
+    @Volatile var lastUpdateMs = 0L
+
+    private val binancePairs = listOf(
+        "BTCUSDT" to "BTCUSDm",
+        "ETHUSDT" to "ETHUSDm",
+        "SOLUSDT" to "SOLUSDm",
+        "BCHUSDT" to "BCHUSDm",
+        "XRPUSDT" to "XRPUSDm",
+        "PAXGUSDT" to "XAUUSDm"
+    )
+
+    private val yahooPairs = listOf(
+        "GC=F" to "XAUUSDm",
+        "EURUSD=X" to "EURUSDm",
+        "GBPUSD=X" to "GBPUSDm",
+        "USDJPY=X" to "USDJPYm"
+    )
+
+    fun start() {
+        if (!started.compareAndSet(false, true)) return
+        job = CoroutineScope(Dispatchers.IO).launch {
+            while (isActive) {
+                try {
+                    refreshLiveMarket()
+                } catch (_: SecurityException) {
+                    liveRecommendation = "🌐 AndroidManifest da INTERNET ruxsati yo‘q!"
+                } catch (_: Exception) {
+                    if (lastUpdateMs == 0L) liveRecommendation = "🌐 Internet aloqasi kutilmoqda..."
+                }
+                delay(35_000L)
+            }
+        }
+    }
+
+    private suspend fun refreshLiveMarket() = coroutineScope {
+        val binanceDeferred = binancePairs.map { (bSym, mt5Sym) ->
+            async(Dispatchers.IO) { fetchBinance5m(bSym, mt5Sym) }
+        }
+        val yahooDeferred = yahooPairs.map { (ySym, mt5Sym) ->
+            async(Dispatchers.IO) { fetchYahoo5m(ySym, mt5Sym) }
+        }
+
+        val results = mutableMapOf<String, WebAssetPick>()
+        for (item in binanceDeferred.awaitAll().filterNotNull()) {
+            results[item.mt5Symbol] = item
+        }
+        // Agar haqiqiy Oltin (GC=F) va Forex bozori ochiq bo'lsa, natijalarga qo'shish/yangilash
+        for (item in yahooDeferred.awaitAll().filterNotNull()) {
+            results[item.mt5Symbol] = item
+        }
+
+        val ranked = results.values.sortedByDescending { it.score }
+        if (ranked.isNotEmpty()) {
+            val top1 = ranked[0]
+            val top2 = ranked.getOrNull(1)
+            topWebSymbol = top1.mt5Symbol
+            topWebScore = top1.score
+            lastUpdateMs = System.currentTimeMillis()
+
+            liveRecommendation = if (top2 != null) {
+                "🌐 ${top1.mt5Symbol} (${top1.score}% ${top1.direction}) | ${top2.mt5Symbol} (${top2.score}%)"
+            } else {
+                "🌐 ${top1.mt5Symbol} (${top1.score}% ${top1.direction} | RSI:${top1.rsi.toInt()})"
+            }
+            TurboEngine.bestAssetSummary = liveRecommendation
+        }
+    }
+
+    private fun fetchBinance5m(binanceSym: String, mt5Sym: String): WebAssetPick? {
+        val urls = listOf(
+            "https://api.binance.com/api/v3/klines?symbol=$binanceSym&interval=5m&limit=20",
+            "https://data-api.binance.vision/api/v3/klines?symbol=$binanceSym&interval=5m&limit=20"
+        )
+        for (u in urls) {
+            val body = httpGet(u) ?: continue
+            try {
+                val arr = JSONArray(body)
+                if (arr.length() < 15) continue
+                val closes = mutableListOf<Double>()
+                val highs = mutableListOf<Double>()
+                val lows = mutableListOf<Double>()
+                val vols = mutableListOf<Double>()
+                for (i in 0 until arr.length()) {
+                    val row = arr.getJSONArray(i)
+                    val h = row.optString(2).toDoubleOrNull() ?: continue
+                    val l = row.optString(3).toDoubleOrNull() ?: continue
+                    val c = row.optString(4).toDoubleOrNull() ?: continue
+                    val v = row.optString(5).toDoubleOrNull() ?: 0.0
+                    highs.add(h); lows.add(l); closes.add(c); vols.add(v)
+                }
+                return scoreCandles(mt5Sym, highs, lows, closes, vols, "BINANCE")
+            } catch (_: Exception) {}
+        }
+        return null
+    }
+
+    private fun fetchYahoo5m(yahooSym: String, mt5Sym: String): WebAssetPick? {
+        val url = "https://query1.finance.yahoo.com/v8/finance/chart/$yahooSym?interval=5m&range=1d"
+        val body = httpGet(url) ?: return null
+        return try {
+            val result = JSONObject(body).optJSONObject("chart")?.optJSONArray("result")?.optJSONObject(0) ?: return null
+            val tsArr = result.optJSONArray("timestamp") ?: return null
+            if (tsArr.length() < 15) return null
+            // Bozor hozir ochiq ekanini tekshirish (oxirgi shamcha 45 daqiqadan eski bo'lmasligi kerak)
+            val lastTs = tsArr.optLong(tsArr.length() - 1, 0L)
+            val nowSec = System.currentTimeMillis() / 1000L
+            if (lastTs == 0L || nowSec - lastTs > 2700L) return null
+
+            val quote = result.optJSONObject("indicators")?.optJSONArray("quote")?.optJSONObject(0) ?: return null
+            val hArr = quote.optJSONArray("high") ?: return null
+            val lArr = quote.optJSONArray("low") ?: return null
+            val cArr = quote.optJSONArray("close") ?: return null
+            val vArr = quote.optJSONArray("volume")
+
+            val highs = mutableListOf<Double>()
+            val lows = mutableListOf<Double>()
+            val closes = mutableListOf<Double>()
+            val vols = mutableListOf<Double>()
+            val start = max(0, cArr.length() - 22)
+            for (i in start until cArr.length()) {
+                if (cArr.isNull(i) || hArr.isNull(i) || lArr.isNull(i)) continue
+                val c = cArr.optDouble(i, 0.0)
+                val h = hArr.optDouble(i, 0.0)
+                val l = lArr.optDouble(i, 0.0)
+                val v = if (vArr != null && !vArr.isNull(i)) vArr.optDouble(i, 0.0) else 0.0
+                if (c > 0.0 && h >= l) {
+                    highs.add(h); lows.add(l); closes.add(c); vols.add(v)
+                }
+            }
+            if (closes.size < 14) return null
+            scoreCandles(mt5Sym, highs, lows, closes, vols, "YAHOO")
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun scoreCandles(
+        mt5Sym: String,
+        highs: List<Double>,
+        lows: List<Double>,
+        closes: List<Double>,
+        vols: List<Double>,
+        src: String
+    ): WebAssetPick? {
+        val n = closes.size
+        if (n < 14) return null
+        val last = closes.last()
+        if (last <= 0.0) return null
+
+        val ema5 = ema(closes, 5)
+        val ema13 = ema(closes, 13)
+        val rsi = rsi(closes, 14)
+
+        var atrSum = 0.0
+        val atrN = min(10, n - 1)
+        for (i in n - atrN until n) {
+            val tr = max(highs[i] - lows[i], max(abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1])))
+            atrSum += tr
+        }
+        val atr = atrSum / atrN
+        val atrPct = (atr / last) * 100.0
+
+        val trendUp = ema5 > ema13 && last > ema5
+        val trendDn = ema5 < ema13 && last < ema5
+        val trendStrength = if (atr > 0.0) abs(ema5 - ema13) / atr else 0.0
+
+        val avgVol = vols.dropLast(2).takeLast(10).average()
+        val curVol = vols.takeLast(2).average()
+        val volRatio = if (avgVol > 0.0) curVol / avgVol else 1.0
+
+        val last3Up = closes[n - 1] > closes[n - 2] && closes[n - 2] > closes[n - 3]
+        val last3Dn = closes[n - 1] < closes[n - 2] && closes[n - 2] < closes[n - 3]
+
+        var sc = 42
+        // 1. Trend kuchi (+24 ballgacha)
+        if (trendUp || trendDn) {
+            sc += when {
+                trendStrength >= 0.85 -> 24
+                trendStrength >= 0.45 -> 18
+                else -> 11
+            }
+        }
+        // 2. Skalping uchun qulay volatillik (+18 ballgacha)
+        val isForex = mt5Sym.startsWith("EUR") || mt5Sym.startsWith("GBP") || mt5Sym.startsWith("USD")
+        val idealLow = if (isForex) 0.025 else 0.07
+        val idealHigh = if (isForex) 0.25 else 0.75
+        sc += when {
+            atrPct in idealLow..idealHigh -> 18
+            atrPct > idealHigh -> 12
+            atrPct > idealLow * 0.5 -> 8
+            else -> -6
+        }
+        // 3. Impuls va RSI uyg'unligi (+12 ball)
+        if ((trendUp && rsi in 54.0..73.0) || (trendDn && rsi in 27.0..46.0)) sc += 12
+        else if (rsi <= 25.0 || rsi >= 75.0) sc += 9
+        if ((trendUp && last3Up) || (trendDn && last3Dn)) sc += 6
+
+        // 4. Hajm (Volume) o'sishi (+8 ball)
+        if (volRatio >= 1.35) sc += 8 else if (volRatio >= 1.05) sc += 4
+
+        val dir = when {
+            trendUp || (rsi <= 25.0 && closes[n - 1] > closes[n - 2]) -> "BUY ▲"
+            trendDn || (rsi >= 75.0 && closes[n - 1] < closes[n - 2]) -> "SELL ▼"
+            else -> "FLET ↔"
+        }
+
+        return WebAssetPick(mt5Sym, sc.coerceIn(20, 98), dir, atrPct, rsi, src)
+    }
+
+    private fun httpGet(urlStr: String): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4500
+                readTimeout = 4500
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13)")
+                setRequestProperty("Accept", "application/json")
+            }
+            if (conn.responseCode == 200) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else null
+        } catch (se: SecurityException) {
+            throw se
+        } catch (_: Exception) {
+            null
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    private fun ema(p: List<Double>, per: Int): Double {
+        val n = max(1, min(per, p.size))
+        val k = 2.0 / (n + 1)
+        var e = p.take(n).average()
+        for (i in n until p.size) e = p[i] * k + e * (1 - k)
+        return e
+    }
+
+    private fun rsi(p: List<Double>, per: Int): Double {
+        if (p.size < 3) return 50.0
+        val n = max(2, min(per, p.size - 1))
+        var g = 0.0; var l = 0.0
+        for (i in p.size - n until p.size) {
+            val d = p[i] - p[i - 1]
+            if (d > 0) g += d else l += abs(d)
+        }
+        return if (l == 0.0) (if (g > 0.0) 95.0 else 50.0) else 100.0 - (100.0 / (1.0 + (g / n) / (l / n)))
+    }
+}
 
 object TurboEngine {
 
@@ -57,9 +322,17 @@ object TurboEngine {
     var minConfidenceThreshold = 80
     var minTicks = 12
 
-    @Volatile var bestAssetSummary = "Kotirovki oynasini oching"
+    @Volatile var bestAssetSummary = "🌐 Internet bozor tahlili yuklanmoqda..."
     @Volatile var bestAssetSymbol = ""
     @Volatile var bestAssetScore = 0
+
+    fun getBestRecommendation(): String {
+        return if (MarketIntelEngine.lastUpdateMs > 0L) {
+            MarketIntelEngine.liveRecommendation
+        } else {
+            bestAssetSummary
+        }
+    }
 
     fun reset() {
         memMap[curSym]?.let {
@@ -106,7 +379,9 @@ object TurboEngine {
         sorted.firstOrNull()?.let {
             bestAssetSymbol = it.symbol
             bestAssetScore = it.score
-            bestAssetSummary = "${it.symbol} (${it.score}% - ${it.summary})"
+            if (MarketIntelEngine.lastUpdateMs == 0L) {
+                bestAssetSummary = "${it.symbol} (${it.score}% - ${it.summary})"
+            }
         }
         return sorted
     }
@@ -122,7 +397,6 @@ object TurboEngine {
         val nowMs = System.currentTimeMillis()
 
         synchronized(m) {
-            // 1. OCR sakrashlaridan himoya (outlier + 3-nuqtali median filtr)
             if (m.prices.size >= 3) {
                 val prev = m.prices.last()
                 if (abs(rawMid - prev) / prev > 0.025) {
@@ -140,7 +414,6 @@ object TurboEngine {
             if (m.rawWindow.size > 3) m.rawWindow.removeAt(0)
             val mid = if (m.rawWindow.size == 3) m.rawWindow.sorted()[1] else rawMid
 
-            // 2. Haqiqiy vaqtli 10-soniyalik mikro-shamchalar (soxta 3-soniyalik shovqin yo'q)
             val barDurationMs = when (curTf) { "M1" -> 8_000L; "M5" -> 10_000L; else -> 15_000L }
             if (m.prices.isEmpty() || m.prices.last() != mid) {
                 m.prices.add(mid)
@@ -175,7 +448,6 @@ object TurboEngine {
                 )
             }
 
-            // 3. Ikki gorizontli indikatorlar (tik + 10s shamcha)
             val barCloses = if (m.bars.size >= 6) m.bars.map { it.close } else m.prices
             val ema9 = calcEma(m.prices, 9)
             val ema21 = calcEma(m.prices, min(21, cnt))
@@ -194,18 +466,16 @@ object TurboEngine {
             val sup = look.minOrNull() ?: mid
             val res = look.maxOrNull() ?: mid
 
-            // Lot xavfsizlik tekshiruvi
-            if (lot > 0.0 && lot > maxAllowedLot + 0.0001) {
+            if (lot > 0.0 && lot * 3.0 > maxAllowedLot + 0.0001) {
                 return ExnessSignal(
                     curSym, curTf, lot, cBid, cAsk, spread, ema9, ema21, ema50,
                     rsi, stK, stD, bbPct, macd, atr, sup, res, 50,
                     MarketRegime.VOLATILE_DANGER, 0,
-                    "XAVF: MT5 lot ($lot) limitdan ($maxAllowedLot) katta! 0.01 qo‘ying",
+                    "XAVF: 3x${lot} = ${String.format(Locale.US, "%.2f", lot * 3)} lot limitdan ($maxAllowedLot) katta!",
                     cnt, minTicks, "LOT_BLOCKED"
                 )
             }
 
-            // Spred / Harakat samaradorligi filtri (o'lik bozorda spred kuydirmaslik)
             val recentRange = (m.prices.takeLast(min(15, cnt)).maxOrNull() ?: mid) - (m.prices.takeLast(min(15, cnt)).minOrNull() ?: mid)
             val effectiveMove = max(atr, recentRange)
             if (spread > 0.0 && m.bars.size >= 4 && effectiveMove < spread * 0.85) {
@@ -228,7 +498,6 @@ object TurboEngine {
                 else -> MarketRegime.STRONG_DOWN
             }
 
-            // Tarixiy naqsh statistikasi
             val rZ = if (rsi < 35.0) 0 else if (rsi > 65.0) 2 else 1
             val bZ = if (bbPct < 0.25) 0 else if (bbPct > 0.75) 2 else 1
             val mD = if (macd >= 0.0) 1 else -1
@@ -240,7 +509,6 @@ object TurboEngine {
             val upProb = if (matched.size >= 3) ((matched.count { it.up }.toDouble() / matched.size) * 100.0).toInt() else 55
             val dnProb = if (matched.size >= 3) 100 - upProb else 55
 
-            // Buyurtma oqimi bosimi (Order-Flow proxy: oxirgi 10 tikning yo'nalish ustunligi)
             val flowN = min(10, cnt - 1)
             var upMoves = 0; var dnMoves = 0
             for (i in cnt - flowN until cnt) {
@@ -256,11 +524,9 @@ object TurboEngine {
             val turnUp = lastDelta > 0.0 && prevDelta <= 0.0
             val turnDn = lastDelta < 0.0 && prevDelta >= 0.0
 
-            // 4. Qarama-qarshiliksiz ball hisoblash (Trend Impuls va Tasdiqlangan Qaytish ajratilgan)
             var bSc = 0; var sSc = 0
             val bWhy = mutableListOf<String>(); val sWhy = mutableListOf<String>()
 
-            // A) EMA tuzilmasi (26 ball)
             if (ema9 > ema21) {
                 bSc += if (ema21 >= ema50 && mid >= ema9) 26 else 20
                 bWhy.add("EMA▲")
@@ -269,26 +535,21 @@ object TurboEngine {
                 sWhy.add("EMA▼")
             }
 
-            // B) MACD yo'nalishi va tezlashishi (20 ball)
             if (macd > 0.0 && macd >= prevMacd * 0.90) { bSc += 20; bWhy.add("MACD+") }
             else if (macd < 0.0 && macd <= prevMacd * 0.90) { sSc += 20; sWhy.add("MACD-") }
 
-            // C) Buyurtma oqimi bosimi (18 ball)
             if (buyFlowPct >= 62) { bSc += 18; bWhy.add("Oqim:$buyFlowPct%") }
             else if (sellFlowPct >= 62) { sSc += 18; sWhy.add("Oqim:$sellFlowPct%") }
 
-            // D) RSI + Stochastic (o'zaro to'qnashmaydigan zonalar: 20 ball)
             val overboughtReversal = rsi >= 78.0 && bbPct >= 0.88 && (turnDn || stK < stD)
             val oversoldReversal = rsi <= 22.0 && bbPct <= 0.12 && (turnUp || stK > stD)
 
             when {
                 oversoldReversal -> {
-                    // Tasdiqlangan pastdan qaytish (pichoqqa qo'l cho'zmasdan, burilish tiki bilan!)
                     bSc += 42; sSc = (sSc - 25).coerceAtLeast(0)
                     bWhy.add("SNIPER-PAST(RSI${rsi.toInt()})")
                 }
                 overboughtReversal -> {
-                    // Tasdiqlangan yuqoridan qaytish
                     sSc += 42; bSc = (bSc - 25).coerceAtLeast(0)
                     sWhy.add("SNIPER-TEPA(RSI${rsi.toInt()})")
                 }
@@ -301,7 +562,6 @@ object TurboEngine {
                 }
             }
 
-            // E) Tarixiy ustunlik (16 ball)
             if (upProb >= 70) { bSc += 16; bWhy.add("Tarix:$upProb%") }
             else if (upProb >= 58) { bSc += 10; bWhy.add("Tarix:$upProb%") }
 
@@ -331,15 +591,15 @@ object TurboEngine {
 
             val topSc = max(bSc, sSc)
             val edge = if (bSc >= sSc) upProb else dnProb
-            if (topSc > bestAssetScore || bestAssetSymbol == curSym) {
+            if (MarketIntelEngine.lastUpdateMs == 0L && (topSc > bestAssetScore || bestAssetSymbol == curSym)) {
                 bestAssetSymbol = curSym
                 bestAssetScore = max(topSc, 65)
                 bestAssetSummary = "$curSym ($bestAssetScore% - ${reg.shortLabel})"
             }
 
             val why = when {
-                act == "BUY" -> "BUY ($topSc%): ${bWhy.joinToString("+")}"
-                act == "SELL" -> "SELL ($topSc%): ${sWhy.joinToString("+")}"
+                act == "BUY" -> "BUY X3 ($topSc%): ${bWhy.joinToString("+")}"
+                act == "SELL" -> "SELL X3 ($topSc%): ${sWhy.joinToString("+")}"
                 bSc >= sSc -> "Kuzatuv ▲ ($bSc%/$minConfidenceThreshold%): ${bWhy.joinToString("+")}"
                 else -> "Kuzatuv ▼ ($sSc%/$minConfidenceThreshold%): ${sWhy.joinToString("+")}"
             }
