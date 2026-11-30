@@ -230,7 +230,7 @@ class FloatingOverlayService : Service() {
 
                 tpSlTv.text = when {
                     !run -> String.format(Locale.US, "⏸ TO‘XTATILGAN (TP:+$%.2f / SL:-$%.2f) [%dx]", totTp, totSl, cnt)
-                    Mt5AccessibilityService.autoCloseEnabled -> String.format(Locale.US, "🎯 TP: +$%.2f (%dx%.2f) | 🛡 SL: -$%.2f", totTp, cnt, Mt5AccessibilityService.takeProfitUsd, totSl)
+                    Mt5AccessibilityService.autoCloseEnabled -> String.format(Locale.US, "🎯 TP: +$%.2f (%dx%.2f) | 🛡 SL: -$%.2f", totTp, Mt5AccessibilityService.ordersPerSignal, Mt5AccessibilityService.takeProfitUsd, totSl)
                     else -> "🎯 TP / 🛡 SL: O‘chirilgan [X3]"
                 }
                 tpSlTv.setTextColor(Color.parseColor(if (run && Mt5AccessibilityService.autoCloseEnabled) "#4ADE80" else "#94A3B8"))

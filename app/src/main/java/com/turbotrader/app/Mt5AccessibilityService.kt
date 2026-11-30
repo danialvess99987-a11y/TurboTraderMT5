@@ -92,6 +92,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         set(value) { field = value; demoAccountStatus = value }
 
     private var closeConfirmStreak = 0
+    private var closeThresholdVerified = false
     private var lastCloseDir = ""
     private var openSignalStreak = 0
     private var lastOpenSignalAction = ""
@@ -371,6 +372,7 @@ class Mt5AccessibilityService : AccessibilityService() {
 
     private fun resetClose() {
         closeStage = CloseStage.IDLE
+        closeThresholdVerified = false
         closeStartedAt = 0L
         closeRetries = 0
         closeConfirmStreak = 0
@@ -1311,6 +1313,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     private fun startClose(reason: String, pnl: Double, stage: CloseStage) {
         if (!isTurboRunning || !demoAccountVerified) return
         closeStage = stage
+        closeThresholdVerified = stage == CloseStage.TAP_BULK_DOTS
         closeStartedAt = System.currentTimeMillis()
         closeRetries = 0
         closeReason = reason
@@ -1327,7 +1330,7 @@ class Mt5AccessibilityService : AccessibilityService() {
 
         if (screen == Mt5Screen.BULK_MENU) {
             if (closeStage == CloseStage.VERIFY_CLOSED) return
-            if (closeStage != CloseStage.WAIT_BULK_MENU) { resetClose(); return }
+            if (closeStage != CloseStage.WAIT_BULK_MENU || !closeThresholdVerified) { resetClose(); return }
             val clicked = clickCloseAllNode() || clickCloseAllByOcr(boxes, w, h)
             if (clicked) {
                 lastStatusMsg = "$label -> 'Закрыть все позиции' bosildi"
@@ -1371,7 +1374,16 @@ class Mt5AccessibilityService : AccessibilityService() {
                     lastStatusMsg = "Umumiy PnL o'qilmoqda"; return
                 }
                 val confirmedReason = VisionGuard.threshold(realPnl, realTp, realSl)
-                // Once a Trade-header threshold is confirmed, do not cancel on price fluctuations.
+                // Chart P/L starts navigation; the Trade header confirms the basket before the close request.
+                if (!closeThresholdVerified) {
+                    if (confirmedReason == null) {
+                        resetClose()
+                        lastStatusMsg = "Umumiy PnL chegaraga yetmagan"
+                        return
+                    }
+                    closeThresholdVerified = true
+                    closeReason = confirmedReason
+                }
                 if (closeReason == "TP" && confirmedReason == "SL") closeReason = "SL"
                 closePnl = realPnl
 
