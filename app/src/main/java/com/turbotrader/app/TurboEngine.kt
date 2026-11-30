@@ -20,7 +20,8 @@ enum class BrainMode(val title: String) {
     AUTONOMOUS("🧠 QUANT v19 (VWAP+ST+MEM)"),
     TREND_HUNTER("⚡ TREND + SQUEEZE (Impuls)"),
     SNIPER_REVERSAL("🎯 SNIPER (Pin-Bar + Kanal)"),
-    SIGNAL_ONLY("👁 FAQAT SIGNAL (Qo‘lda bosish)")
+    SIGNAL_ONLY("👁 FAQAT SIGNAL (Qo‘lda bosish)"),
+    PROFIT_VALIDATED("📊 PROFIT v7 (tarixiy tekshiruv + xarajat)")
 }
 
 enum class MarketRegime(val shortLabel: String) {
@@ -56,7 +57,12 @@ data class WebAssetPick(
     val aboveVwap: Boolean,
     val squeezeBreak: Int,
     val patternTag: String,
-    val source: String
+    val source: String,
+    val observedAtMs: Long = 0L,
+    val researchSummary: String = "",
+    val forecastSummary: String = "",
+    val validatedEdge: ProfitResearch.Evidence? = null,
+    val validationSummary: String = "PROFIT: namuna yetarli emas"
 )
 
 data class ExnessSignal(
@@ -117,18 +123,30 @@ object MarketIntelEngine {
 
     fun getPickFor(rawSym: String?): WebAssetPick? {
         val base = normalizeBase(rawSym)
-        return if (base.isNotEmpty()) latestPicks[base] else null
+        return if (base.isNotEmpty()) latestPicks[base]?.takeIf { isFresh(it) } else null
     }
+
+    private fun isFresh(pick: WebAssetPick): Boolean {
+        val age = System.currentTimeMillis() - pick.observedAtMs
+        return age in 0L..360_000L
+    }
+
+    fun validatedCandidate(pick: WebAssetPick): Boolean =
+        pick.score >= 74 && pick.validatedEdge?.let { ProfitResearch.agrees(it, QuantCoordinator.side(pick.direction), 0.0) } == true
 
     fun getTopPick(excludedBases: Set<String> = emptySet()): WebAssetPick? {
         val now = System.currentTimeMillis()
         return latestPicks.values
             .filter {
-                it.baseSymbol in ALLOWED_BASES &&
+                isFresh(it) && (it.direction.startsWith("BUY") || it.direction.startsWith("SELL")) && it.baseSymbol in ALLOWED_BASES &&
                     it.baseSymbol !in excludedBases &&
-                    !TurboEngine.isAssetInCooldown(it.baseSymbol, now)
+                    !TurboEngine.isAssetInCooldown(it.baseSymbol, now) &&
+                    (TurboEngine.brainMode != BrainMode.PROFIT_VALIDATED || validatedCandidate(it))
             }
-            .maxByOrNull { it.score + TurboEngine.getMemoryBonus(it.baseSymbol) }
+            .sortedWith(compareByDescending<WebAssetPick> {
+                if (TurboEngine.brainMode == BrainMode.PROFIT_VALIDATED) it.validatedEdge?.stressMeanBps ?: Double.NEGATIVE_INFINITY
+                else (it.score + TurboEngine.getMemoryBonus(it.baseSymbol)).toDouble()
+            }.thenBy { it.baseSymbol }).firstOrNull()
     }
 
     fun bindNetworkMonitor(context: Context) {
@@ -174,7 +192,7 @@ object MarketIntelEngine {
         wakeChannel.trySend(Unit)
     }
 
-    fun start() {
+    @Synchronized fun start() {
         if (job?.isActive == true) return
         job = scope.launch {
             while (isActive) {
@@ -209,50 +227,71 @@ object MarketIntelEngine {
     }
 
     private suspend fun refreshLiveMarket(): Boolean = coroutineScope {
-        val binanceDeferred = binancePairs.map { (bSym, base, mt5Sym) ->
-            async(Dispatchers.IO) { withTimeoutOrNull(5_500L) { fetchBinance5m(bSym, base, mt5Sym) } }
+        // Independent requests publish as soon as they complete; no clear/putAll gap.
+        val requests = binancePairs.map { (s,b,m) ->
+            async(Dispatchers.IO) { fetchBinance5m(s,b,m)?.also { publishPick(it) } }
+        } + yahooPairs.map { (s,b,m) ->
+            async(Dispatchers.IO) { fetchYahoo5m(s,b,m)?.also { publishPick(it) } }
         }
-        val yahooDeferred = yahooPairs.map { (ySym, base, mt5Sym) ->
-            async(Dispatchers.IO) { withTimeoutOrNull(5_500L) { fetchYahoo5m(ySym, base, mt5Sym) } }
-        }
+        requests.awaitAll().any { it != null }
+    }
 
-        val fresh = mutableMapOf<String, WebAssetPick>()
-        for (item in binanceDeferred.awaitAll().filterNotNull()) fresh[item.baseSymbol] = item
-        for (item in yahooDeferred.awaitAll().filterNotNull()) fresh[item.baseSymbol] = item
-
-        if (fresh.isEmpty()) return@coroutineScope false
-
-        latestPicks.clear()
-        latestPicks.putAll(fresh)
-
-        val ranked = fresh.values.sortedByDescending { it.score + TurboEngine.getMemoryBonus(it.baseSymbol) }
-        val top1 = ranked[0]
-        val top2 = ranked.getOrNull(1)
-        topWebBase = top1.baseSymbol
-        topWebSymbol = top1.mt5Symbol
-        topWebScore = top1.score
+    @Synchronized private fun publishPick(pick: WebAssetPick) {
+        if (!isFresh(pick)) return
+        latestPicks[pick.baseSymbol] = pick
+        latestPicks.entries.removeIf { !isFresh(it.value) }
+        val ranked = latestPicks.values.filter {
+            isFresh(it) && QuantCoordinator.side(it.direction) != null &&
+                !TurboEngine.isAssetInCooldown(it.baseSymbol)
+        }.sortedWith(compareByDescending<WebAssetPick> { it.score + TurboEngine.getMemoryBonus(it.baseSymbol) }.thenBy { it.baseSymbol })
+        val top = ranked.firstOrNull()
+        val next = ranked.getOrNull(1)
+        topWebBase = top?.baseSymbol.orEmpty()
+        topWebSymbol = top?.mt5Symbol.orEmpty()
+        topWebScore = top?.score ?: 0
         lastUpdateMs = System.currentTimeMillis()
-
-        val tag1 = if (top1.patternTag.isNotEmpty()) " ${top1.patternTag}" else ""
-        liveRecommendation = if (top2 != null) {
-            "🌐 ${top1.mt5Symbol} (${top1.score}% ${top1.direction}$tag1) | ${top2.mt5Symbol} (${top2.score}%)"
-        } else {
-            "🌐 ${top1.mt5Symbol} (${top1.score}% ${top1.direction} ADX:${top1.adx.toInt()})"
-        }
+        liveRecommendation = if (top == null) "8 aktiv | mos signal yo'q" else
+            "🌐 ${top.mt5Symbol} (${top.score}/100 ${top.direction})" +
+            (next?.let { " | ${it.mt5Symbol} (${it.score}/100)" } ?: "")
         TurboEngine.bestAssetSummary = liveRecommendation
-        true
+    }
+
+    private fun forecastSummary(bars: List<AdaptiveResearch.Bar>): String {
+        val f = PredictiveEngine.estimate(bars, 5.0) ?: return "M5 prognoz: namuna yetarli emas"
+        return "M5 reference ${if(f.side>0) "BUY" else "SELL"} | n=${f.samples} | tarixiy ${(f.posterior*100).toInt()}% | pastki 95% ${(f.lower95*100).toInt()}% (5bp model)"
+    }
+
+    private fun researchSummary(bars: List<AdaptiveResearch.Bar>): String {
+        // A deliberately short, illustrative sample; never used to claim live edge.
+        if (bars.size < 24 || !AdaptiveResearch.valid(bars)) return "M5 research: yetarli uzluksiz tarix yo'q"
+        val results = AdaptiveResearch.Strategy.values().mapNotNull { s ->
+            AdaptiveResearch.backtest(bars, s, 5.0, max(20, bars.size * 2 / 3))?.let { s to it }
+        }
+        val best = results.filter { it.second.trades > 0 }.maxByOrNull { it.second.netBps }
+        return if (best == null) "M5 research: bitim yo'q" else
+            "M5 reference sample: ${best.first} n=${best.second.trades} net=${String.format(Locale.US,"%.1f",best.second.netBps)}bp; cost=5bp"
+    }
+
+    private fun validatedPick(pick:WebAssetPick, bars:List<AdaptiveResearch.Bar>, observed:Long):WebAssetPick {
+        val evidence = ProfitResearch.evaluate(bars, observed)
+        return pick.copy(observedAtMs=observed, researchSummary=researchSummary(bars.takeLast(42)),
+            forecastSummary=forecastSummary(bars.takeLast(42)), validatedEdge=evidence,
+            validationSummary=evidence?.summary() ?: "PROFIT: dalil yetarli emas yoki xarajatdan keyin manfiy")
     }
 
     private fun fetchBinance5m(binanceSym: String, base: String, mt5Sym: String): WebAssetPick? {
         val urls = listOf(
-            "https://api.binance.com/api/v3/klines?symbol=$binanceSym&interval=5m&limit=40",
-            "https://data-api.binance.vision/api/v3/klines?symbol=$binanceSym&interval=5m&limit=40"
+            "https://api.binance.com/api/v3/klines?symbol=$binanceSym&interval=5m&limit=1000",
+            "https://data-api.binance.vision/api/v3/klines?symbol=$binanceSym&interval=5m&limit=1000"
         )
         for (u in urls) {
             val body = httpGet(u) ?: continue
             try {
                 val arr = JSONArray(body)
                 if (arr.length() < 22) continue
+                val observed = arr.getJSONArray(arr.length() - 1).optLong(0, 0L)
+                if (System.currentTimeMillis() - observed !in 0L..360_000L) continue
+                val research = mutableListOf<AdaptiveResearch.Bar>()
                 val opens = mutableListOf<Double>()
                 val highs = mutableListOf<Double>()
                 val lows = mutableListOf<Double>()
@@ -266,15 +305,17 @@ object MarketIntelEngine {
                     val c = row.optString(4).toDoubleOrNull() ?: continue
                     val v = row.optString(5).toDoubleOrNull() ?: 0.0
                     opens.add(o); highs.add(h); lows.add(l); closes.add(c); vols.add(v)
+                    val ts = row.optLong(0, 0L)
+                    if (ts > 0 && ts + 300_000L <= System.currentTimeMillis()) research.add(AdaptiveResearch.Bar(ts,o,h,l,c))
                 }
-                return analyzeInstitutionalM5(base, mt5Sym, opens, highs, lows, closes, vols, "BINANCE")
+                return analyzeInstitutionalM5(base, mt5Sym, opens.takeLast(40), highs.takeLast(40), lows.takeLast(40), closes.takeLast(40), vols.takeLast(40), "BINANCE")?.let { validatedPick(it,research,observed) }
             } catch (_: Exception) {}
         }
         return null
     }
 
     private fun fetchYahoo5m(yahooSym: String, base: String, mt5Sym: String): WebAssetPick? {
-        val url = "https://query1.finance.yahoo.com/v8/finance/chart/$yahooSym?interval=5m&range=1d"
+        val url = "https://query1.finance.yahoo.com/v8/finance/chart/$yahooSym?interval=5m&range=5d"
         val body = httpGet(url) ?: return null
         return try {
             val result = JSONObject(body).optJSONObject("chart")?.optJSONArray("result")?.optJSONObject(0) ?: return null
@@ -282,7 +323,7 @@ object MarketIntelEngine {
             if (tsArr.length() < 22) return null
             val lastTs = tsArr.optLong(tsArr.length() - 1, 0L)
             val nowSec = System.currentTimeMillis() / 1000L
-            if (lastTs == 0L || nowSec - lastTs > 2400L) return null
+            if (lastTs == 0L || nowSec - lastTs !in 0L..360L) return null
 
             val quote = result.optJSONObject("indicators")?.optJSONArray("quote")?.optJSONObject(0) ?: return null
             val oArr = quote.optJSONArray("open") ?: return null
@@ -291,12 +332,13 @@ object MarketIntelEngine {
             val cArr = quote.optJSONArray("close") ?: return null
             val vArr = quote.optJSONArray("volume")
 
+            val research = mutableListOf<AdaptiveResearch.Bar>()
             val opens = mutableListOf<Double>()
             val highs = mutableListOf<Double>()
             val lows = mutableListOf<Double>()
             val closes = mutableListOf<Double>()
             val vols = mutableListOf<Double>()
-            val start = max(0, cArr.length() - 42)
+            val start = max(0, cArr.length() - 1500)
             for (i in start until cArr.length()) {
                 if (cArr.isNull(i) || hArr.isNull(i) || lArr.isNull(i) || oArr.isNull(i)) continue
                 val o = oArr.optDouble(i, 0.0)
@@ -306,10 +348,12 @@ object MarketIntelEngine {
                 val v = if (vArr != null && !vArr.isNull(i)) vArr.optDouble(i, 0.0) else 0.0
                 if (c > 0.0 && o > 0.0 && h >= l) {
                     opens.add(o); highs.add(h); lows.add(l); closes.add(c); vols.add(v)
+                    val ts = tsArr.optLong(i,0L)*1000L
+                    if (ts > 0 && ts + 300_000L <= System.currentTimeMillis()) research.add(AdaptiveResearch.Bar(ts,o,h,l,c))
                 }
             }
             if (closes.size < 20) return null
-            analyzeInstitutionalM5(base, mt5Sym, opens, highs, lows, closes, vols, "YAHOO")
+            analyzeInstitutionalM5(base, mt5Sym, opens.takeLast(42), highs.takeLast(42), lows.takeLast(42), closes.takeLast(42), vols.takeLast(42), "YAHOO")?.let { validatedPick(it,research,lastTs*1000L) }
         } catch (_: Exception) {
             null
         }
@@ -537,7 +581,7 @@ object TurboEngine {
     private var curSym = "EXNESS MT5"
     private var curTf = "M5"
 
-    var brainMode = BrainMode.AUTONOMOUS
+    @Volatile var brainMode = BrainMode.AUTONOMOUS
     var maxAllowedLot = 0.05
     var minConfidenceThreshold = 80
     var minTicks = 4
@@ -584,8 +628,15 @@ object TurboEngine {
     }
 
     fun getBestRecommendation(): String {
+        if (brainMode == BrainMode.PROFIT_VALIDATED && MarketIntelEngine.isNetworkOnline) {
+            val pick = MarketIntelEngine.getTopPick()
+            return pick?.let { "PROFIT: ${it.mt5Symbol} ${it.direction} | ${it.validationSummary}" }
+                ?: "PROFIT: xarajatdan keyin tasdiqlangan signal yo‘q"
+        }
         return if (MarketIntelEngine.lastUpdateMs > 0L || !MarketIntelEngine.isNetworkOnline) {
-            MarketIntelEngine.liveRecommendation
+            if (MarketIntelEngine.isNetworkOnline && MarketIntelEngine.getTopPick() == null)
+                "8 aktiv | yangi mos signal yo‘q"
+            else MarketIntelEngine.liveRecommendation
         } else {
             bestAssetSummary
         }
@@ -693,7 +744,7 @@ object TurboEngine {
             if (m.rawWindow.size > 3) m.rawWindow.removeAt(0)
             val mid = if (m.rawWindow.size == 3) m.rawWindow.sorted()[1] else rawMid
 
-            val barDurationMs = when (curTf) { "M1" -> 8_000L; "M5" -> 10_000L; else -> 15_000L }
+            val barDurationMs = when (curTf) { "M1" -> 60_000L; "M5" -> 300_000L; else -> 900_000L }
             if (m.prices.isEmpty() || m.prices.last() != mid) {
                 m.prices.add(mid)
                 if (m.prices.size > 500) m.prices.removeAt(0)
@@ -706,8 +757,9 @@ object TurboEngine {
                 }
 
                 val lastBar = m.bars.lastOrNull()
-                if (lastBar == null || nowMs - lastBar.startMs >= barDurationMs) {
-                    m.bars.add(MicroBar(nowMs, mid, mid, mid, mid, 1))
+                val barStart = nowMs / barDurationMs * barDurationMs
+                if (lastBar == null || lastBar.startMs != barStart) {
+                    m.bars.add(MicroBar(barStart, mid, mid, mid, mid, 1))
                     if (m.bars.size > 150) m.bars.removeAt(0)
                 } else {
                     lastBar.high = max(lastBar.high, mid)
@@ -746,7 +798,7 @@ object TurboEngine {
             val sup = look.minOrNull() ?: mid
             val res = look.maxOrNull() ?: mid
 
-            if (lot > 0.0 && lot * 3.0 > maxAllowedLot + 0.0001) {
+            if (lot > 0.0 && !RiskEngine.withinLot(lot, 3, maxAllowedLot)) {
                 return ExnessSignal(
                     curSym, curTf, lot, cBid, cAsk, spread, ema9, ema21, ema50,
                     rsi, stK, stD, bbPct, macd, atr, sup, res, 50,
@@ -895,6 +947,13 @@ object TurboEngine {
             val allowSell = m5St <= 0 || overboughtReversal || sSc >= 90
 
             val act = when (brainMode) {
+                BrainMode.PROFIT_VALIDATED -> {
+                    val direction = if (allowBuy && bSc >= minConfidenceThreshold && bSc >= sSc + 12) "BUY"
+                        else if (allowSell && sSc >= minConfidenceThreshold && sSc >= bSc + 12) "SELL" else "WAIT"
+                    val spreadBps = if(rawMid > 0.0) spread/rawMid*10_000.0 else Double.POSITIVE_INFINITY
+                    if(webPick != null && MarketIntelEngine.validatedCandidate(webPick) &&
+                        ProfitResearch.agrees(webPick.validatedEdge, direction, spreadBps)) direction else "WAIT"
+                }
                 BrainMode.SNIPER_REVERSAL -> when {
                     oversoldReversal || (allowBuy && bSc >= minConfidenceThreshold && bSc >= sSc + 15) -> "BUY"
                     overboughtReversal || (allowSell && sSc >= minConfidenceThreshold && sSc >= bSc + 15) -> "SELL"
@@ -923,6 +982,7 @@ object TurboEngine {
             val why = when {
                 act == "BUY" -> "BUY X3 ($topSc%): ${bWhy.take(4).joinToString("+")}"
                 act == "SELL" -> "SELL X3 ($topSc%): ${sWhy.take(4).joinToString("+")}"
+                brainMode == BrainMode.PROFIT_VALIDATED -> "PROFIT: ${webPick?.validationSummary ?: "yangi tarix yo‘q"} | lokal signal/xarajat tekshiruvi"
                 bSc >= sSc -> "Kuzatuv ▲ ($bSc%/$minConfidenceThreshold%): ${bWhy.take(3).joinToString("+")}"
                 else -> "Kuzatuv ▼ ($sSc%/$minConfidenceThreshold%): ${sWhy.take(3).joinToString("+")}"
             }

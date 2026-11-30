@@ -21,10 +21,41 @@ class FloatingOverlayService : Service() {
         @Volatile var isXRayHidden = false
         @Volatile private var activeInstance: FloatingOverlayService? = null
         private val mainHandler = Handler(Looper.getMainLooper())
+        private var cleanCaptureToken: Long? = null
 
         fun setXRayMode(hidden: Boolean) {
+            if (isXRayHidden == hidden) return
             isXRayHidden = hidden
-            mainHandler.post { activeInstance?.applyXRay(hidden) }
+            mainHandler.post { activeInstance?.applyXRay(isXRayHidden || cleanCaptureToken != null) }
+        }
+        // Legacy / separate dialog fallback only. A lease keeps capture hiding independent
+        // of gesture pass-through, and waits for the compositor before taking the screenshot.
+        fun withCleanCapture(token:Long, ready:((()->Unit)->Unit)) {
+            mainHandler.post {
+                val overlay=activeInstance
+                if(overlay==null) { ready({}); return@post }
+                cleanCaptureToken=token
+                if(!overlay.applyXRay(true)) {
+                    cleanCaptureToken=null
+                    overlay.applyXRay(isXRayHidden)
+                    return@post
+                }
+                android.view.Choreographer.getInstance().postFrameCallback {
+                    android.view.Choreographer.getInstance().postFrameCallback {
+                        if(cleanCaptureToken==token) ready { cancelCleanCapture(token) }
+                    }
+                }
+                mainHandler.postDelayed({ cancelCleanCapture(token) }, 1800L)
+            }
+        }
+
+        fun cancelCleanCapture(token:Long) {
+            mainHandler.post {
+                if(cleanCaptureToken==token) {
+                    cleanCaptureToken=null
+                    activeInstance?.applyXRay(isXRayHidden)
+                }
+            }
         }
     }
 
@@ -44,6 +75,9 @@ class FloatingOverlayService : Service() {
     private var uiJob: Job? = null
     private var minimized = false
     private var pulseTick = false
+    private var lastBorderColor = ""
+    private var lastStartAppearance: Boolean? = null
+    private var lastTpAppearance: Boolean? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -57,8 +91,8 @@ class FloatingOverlayService : Service() {
         startLoop()
     }
 
-    private fun applyXRay(hidden: Boolean) {
-        val p = layoutParams ?: return
+    private fun applyXRay(hidden: Boolean): Boolean {
+        val p = layoutParams ?: return false
         try {
             p.alpha = if (hidden) 0f else 1f
             p.flags = if (hidden) {
@@ -70,7 +104,8 @@ class FloatingOverlayService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
             }
             wm.updateViewLayout(rootView, p)
-        } catch (_: Exception) {}
+            return true
+        } catch (_: Exception) { return false }
     }
 
     private fun startNotif() {
@@ -187,24 +222,27 @@ class FloatingOverlayService : Service() {
                 val totTp = Mt5AccessibilityService.totalTargetTp(cnt)
                 val totSl = Mt5AccessibilityService.totalTargetSl(cnt)
                 val alive = System.currentTimeMillis() - Mt5AccessibilityService.lastScanAliveMs < 3_500L
-                val dot = if (!alive) "◌" else if (pulseTick) "●" else "○"
+                val dot = if (!alive) "◌" else "●"
 
                 val borderColor = when {
                     !MarketIntelEngine.isNetworkOnline -> "#F59E0B"
                     run -> "#00E676"
                     else -> "#475569"
                 }
-                rootView.background = boxBg("#EE090D16", 24f, borderColor)
+                if (lastBorderColor != borderColor) {
+                    rootView.background = boxBg("#EE090D16", 24f, borderColor)
+                    lastBorderColor = borderColor
+                }
                 titleTv.setTextColor(Color.parseColor(if (run) "#00E676" else "#94A3B8"))
 
                 val isChartCtx = ctx.contains("[X3]") || ctx.startsWith("Grafik")
-                if (sig != null && isChartCtx) {
+                if (sig != null && isChartCtx && alive) {
                     val lotS = if (sig.detectedLot > 0.0) " | L:${sig.detectedLot}" else ""
                     val pnlS = if (pnl.isNotEmpty()) " | $pnl" else ""
-                    priceTv.text = "${TurboEngine.formatPrice(sig.bid)} / ${TurboEngine.formatPrice(sig.ask)}$lotS$pnlS"
+                    priceTv.text = "${sig.bid} / ${sig.ask}$lotS$pnlS"
                     val tagS = if (sig.strategyTag.isNotEmpty()) " ${sig.strategyTag}" else ""
                     val adxS = if (sig.adx > 0.0) " | ADX:${sig.adx.toInt()}" else ""
-                    indTv.text = String.format(Locale.US, "%s%s | Kuch:%d%%%s | RSI:%.0f", sig.regime.shortLabel, tagS, sig.confidence, adxS, sig.rsi)
+                    indTv.text = String.format(Locale.US, "%s%s | Ball:%d/100%s | RSI:%.0f", sig.regime.shortLabel, tagS, sig.confidence, adxS, sig.rsi)
                     titleTv.text = if (minimized) "$dot ${sig.symbol} $pnl" else if (run) "$dot $ctx" else "$dot $ctx [KUZATUV]"
                 } else {
                     priceTv.text = if (pnl.isNotEmpty() && ctx == "TORGOVLYA") "Oyna: $ctx | $pnl" else "Oyna: $ctx"
@@ -223,7 +261,7 @@ class FloatingOverlayService : Service() {
 
                 tpSlTv.text = when {
                     !run -> String.format(Locale.US, "⏸ TO‘XTATILGAN (TP:+$%.2f / SL:-$%.2f) [%dx]", totTp, totSl, cnt)
-                    Mt5AccessibilityService.autoCloseEnabled -> String.format(Locale.US, "🎯 TP: +$%.2f (%dx%.2f) | 🛡 SL: -$%.2f", totTp, cnt, Mt5AccessibilityService.takeProfitUsd, totSl)
+                    Mt5AccessibilityService.autoCloseEnabled -> String.format(Locale.US, "🎯 TP: +$%.2f (%dx%.2f) | 🛡 SL: -$%.2f", totTp, Mt5AccessibilityService.ordersPerSignal, Mt5AccessibilityService.takeProfitUsd, totSl)
                     else -> "🎯 TP / 🛡 SL: O‘chirilgan [X3]"
                 }
                 tpSlTv.setTextColor(Color.parseColor(if (run && Mt5AccessibilityService.autoCloseEnabled) "#4ADE80" else "#94A3B8"))
@@ -231,19 +269,26 @@ class FloatingOverlayService : Service() {
                 radarTv.text = TurboEngine.getBestRecommendation()
                 msgTv.text = Mt5AccessibilityService.lastStatusMsg
 
-                startBtn.text = if (run) "■ STOP" else "▶ START"
-                startBtn.setTextColor(if (run) Color.WHITE else Color.BLACK)
-                startBtn.background = boxBg(if (run) "#FF1744" else "#00E676", 18f)
+                if (lastStartAppearance != run) {
+                    startBtn.text = if (run) "■ STOP" else "▶ START"
+                    startBtn.setTextColor(if (run) Color.WHITE else Color.BLACK)
+                    startBtn.background = boxBg(if (run) "#FF1744" else "#00E676", 18f)
+                    lastStartAppearance = run
+                }
 
                 modeBtn.text = when (TurboEngine.brainMode) {
                     BrainMode.AUTONOMOUS -> "QUANT"; BrainMode.TREND_HUNTER -> "TREND"
                     BrainMode.SNIPER_REVERSAL -> "SNIPER"; BrainMode.SIGNAL_ONLY -> "SIGNAL"
+                    BrainMode.PROFIT_VALIDATED -> "PROFIT"
                 }
 
                 val tpOn = Mt5AccessibilityService.autoCloseEnabled
-                tpBtn.text = if (tpOn) "TP:ON" else "TP:OFF"
-                tpBtn.setTextColor(Color.parseColor(if (tpOn) "#00E676" else "#94A3B8"))
-                tpBtn.background = boxBg(if (tpOn) "#0F291E" else "#1E293B", 18f)
+                if (lastTpAppearance != tpOn) {
+                    tpBtn.text = if (tpOn) "TP:ON" else "TP:OFF"
+                    tpBtn.setTextColor(Color.parseColor(if (tpOn) "#00E676" else "#94A3B8"))
+                    tpBtn.background = boxBg(if (tpOn) "#0F291E" else "#1E293B", 18f)
+                    lastTpAppearance = tpOn
+                }
 
                 if (!isXRayHidden) updateBounds()
                 delay(400)
@@ -278,7 +323,7 @@ class FloatingOverlayService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
-        if (activeInstance === this) activeInstance = null
+        if (activeInstance === this) { activeInstance = null; cleanCaptureToken = null }
         isXRayHidden = false
         uiJob?.cancel()
         overlayBounds = Rect()

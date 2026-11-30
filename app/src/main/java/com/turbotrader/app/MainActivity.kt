@@ -32,7 +32,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("APEX QUANT v18.0 PRO", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("TurboTrader v7.0 Research RC1", 22f, "#00E676", true, Gravity.CENTER))
         root.addView(label("VWAP + SUPERTREND + ADX + ANTI-FREEZE", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
@@ -72,7 +72,7 @@ class MainActivity : AppCompatActivity() {
             "TP: +$1.00 / bitim (3 ta = +$3.00)",
             "TP: +$2.00 / bitim (3 ta = +$6.00)",
             "TP: +$5.00 / bitim (3 ta = +$15.00)"
-        ), 1) {
+        ), tpVals.indexOfFirst { it == Mt5AccessibilityService.takeProfitUsd }.coerceAtLeast(0)) {
             Mt5AccessibilityService.takeProfitUsd = tpVals[it]
         })
 
@@ -84,30 +84,30 @@ class MainActivity : AppCompatActivity() {
             "SL: -$3.00 / bitim (3 ta = -$9.00)",
             "SL: -$5.00 / bitim (3 ta = -$15.00)",
             "SL: -$10.00 / bitim (3 ta = -$30.00)"
-        ), 1) {
+        ), slVals.indexOfFirst { it == Mt5AccessibilityService.stopLossUsd }.coerceAtLeast(0)) {
             Mt5AccessibilityService.stopLossUsd = slVals[it]
         })
 
         card.addView(label("🧠 QUANT STRATEGIYA VA LOT HIMOYASI (X3)", 11.5f, "#38BDF8", true).apply { setPadding(0, 14, 0, 8) })
 
         val modes = BrainMode.values()
-        card.addView(spinner(modes.map { it.title }, 0) { TurboEngine.brainMode = modes[it]; TurboEngine.reset() })
+        card.addView(spinner(modes.map { it.title }, TurboEngine.brainMode.ordinal) { if (TurboEngine.brainMode != modes[it]) { TurboEngine.brainMode = modes[it]; TurboEngine.reset() } })
 
         val confVals = intArrayOf(75, 80, 85)
         card.addView(gap())
-        card.addView(spinner(listOf("Aniqlik: 75% (Tezkor)", "Aniqlik: 80% (Yuqori FIK)", "Aniqlik: 85% (Sniper)"), 1) {
+        card.addView(spinner(listOf("Aniqlik: 75% (Tezkor)", "Aniqlik: 80% (Yuqori FIK)", "Aniqlik: 85% (Sniper)"), confVals.indexOf(TurboEngine.minConfidenceThreshold).coerceAtLeast(0)) {
             TurboEngine.minConfidenceThreshold = confVals[it]
         })
 
         val lotVals = doubleArrayOf(0.03, 0.05, 0.30, 1.50)
         card.addView(gap())
-        card.addView(spinner(listOf("Maksimal Jami Lot: 0.03 (3 x 0.01)", "Maksimal Jami Lot: 0.05", "Maksimal Jami Lot: 0.30 (3 x 0.10)", "Maksimal Jami Lot: 1.50 (3 x 0.50)"), 1) {
+        card.addView(spinner(listOf("Maksimal Jami Lot: 0.03 (3 x 0.01)", "Maksimal Jami Lot: 0.05", "Maksimal Jami Lot: 0.30 (3 x 0.10)", "Maksimal Jami Lot: 1.50 (3 x 0.50)"), lotVals.indexOfFirst { it == TurboEngine.maxAllowedLot }.coerceAtLeast(0)) {
             TurboEngine.maxAllowedLot = lotVals[it]
         })
 
         val cdVals = longArrayOf(5_000L, 15_000L, 30_000L, 60_000L)
         card.addView(gap())
-        card.addView(spinner(listOf("Tanaffus: 5 soniya", "Tanaffus: 15 soniya", "Tanaffus: 30 soniya", "Tanaffus: 60 soniya"), 1) {
+        card.addView(spinner(listOf("Tanaffus: 5 soniya", "Tanaffus: 15 soniya", "Tanaffus: 30 soniya", "Tanaffus: 60 soniya"), cdVals.indexOf(Mt5AccessibilityService.cooldownMs).coerceAtLeast(0)) {
             Mt5AccessibilityService.cooldownMs = cdVals[it]
         })
 
@@ -157,14 +157,18 @@ class MainActivity : AppCompatActivity() {
                     ov, ac, net, Mt5AccessibilityService.tradesExecutedCount, Mt5AccessibilityService.tpClosedCount,
                     Mt5AccessibilityService.slClosedCount, Mt5AccessibilityService.sessionNetPnlUsd, TurboEngine.getBestRecommendation(), cur
                 )
+                val risk = RiskEngine.basket(Mt5AccessibilityService.totalTargetTp(),Mt5AccessibilityService.totalTargetSl(),Mt5AccessibilityService.knownAccountBalance)
+                metricsTv.append("\n" + Mt5AccessibilityService.executionSummary + "\n" + Mt5AccessibilityService.visionMetrics + "\n" + Mt5AccessibilityService.closeLatency + "\n" + LocalLearningJournal.summary() +
+                    (risk?.let { "\nRisk: break-even ${(it.breakEven*100).toInt()}% (xarajatsiz)" +
+                        (it.lossPct?.let { pct -> " | SL/balans ${String.format(Locale.US,"%.1f",pct)}%" } ?: "") } ?: ""))
                 if (sig != null) {
                     indTv.text = String.format(
                         Locale.US,
-                        "Rejim: %s %s | Kuch: %d%% | ADX: %.0f\nLot: %.2f | RSI: %.1f | ST: %.0f\nIzoh: %s",
+                        "Rejim: %s %s | Ball: %d/100 | ADX: %.0f\nLot: %.2f | RSI: %.1f | ST: %.0f\nIzoh: %s",
                         sig.regime.shortLabel, sig.strategyTag, sig.confidence, sig.adx,
                         sig.detectedLot, sig.rsi, sig.stochK, sig.reasoning
-                    )
-                }
+                    ) + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.researchSummary ?: "Reference research: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.forecastSummary ?: "M5 prognoz: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.validationSummary ?: "PROFIT: ma’lumot yo‘q")
+                } else { indTv.text = Mt5AccessibilityService.screenContextLabel }
                 delay(600)
             }
         }
