@@ -13,3 +13,6 @@ Next acceptance milestones:
 
 ## Stage 2 / 6.1
 PredictiveEngine: fixed consensus, earlier completed M5 reference samples, Bayesian smoothing and Wilson interval; descriptive only, not calibrated live win probability. ExecutionEngine: tracks requested gestures and matching visible exposure on Trade; no broker ticket ID or ownership confirmation. LearningEngine: bounded local deduplication of timestamped closed-history observations on selected Positions tab; no verified account/strategy attribution, no automatic weight/lot updates. RiskEngine: existing thresholds centralized; break-even and balance-relative configured loss diagnostics. No account gating. Device and real-data testing still needed; actual execution time and native SL/TP unqualified.
+
+## 6.2 isolated window vision
+Android 14+ uses AccessibilityService.takeScreenshotOfWindow for a single foreground MT5 application window. The panel remains visible during ordinary scans. Full-display coordinates are restored without scaling, and the obsolete overlay-region OCR exclusion is removed. Older Android and separate dialog surfaces use a short clean-display capture lease, which can briefly hide the panel. Gesture pass-through retains the existing behavior. Device validation is required for OEM screenshot geometry, dialog coverage, and latency. No trading settings or strategy logic changed.

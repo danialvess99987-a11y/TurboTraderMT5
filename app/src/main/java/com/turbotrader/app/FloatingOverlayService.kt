@@ -21,11 +21,41 @@ class FloatingOverlayService : Service() {
         @Volatile var isXRayHidden = false
         @Volatile private var activeInstance: FloatingOverlayService? = null
         private val mainHandler = Handler(Looper.getMainLooper())
+        private var cleanCaptureToken: Long? = null
 
         fun setXRayMode(hidden: Boolean) {
             if (isXRayHidden == hidden) return
             isXRayHidden = hidden
-            mainHandler.post { activeInstance?.applyXRay(hidden) }
+            mainHandler.post { activeInstance?.applyXRay(isXRayHidden || cleanCaptureToken != null) }
+        }
+        // Legacy / separate dialog fallback only. A lease keeps capture hiding independent
+        // of gesture pass-through, and waits for the compositor before taking the screenshot.
+        fun withCleanCapture(token:Long, ready:((()->Unit)->Unit)) {
+            mainHandler.post {
+                val overlay=activeInstance
+                if(overlay==null) { ready({}); return@post }
+                cleanCaptureToken=token
+                if(!overlay.applyXRay(true)) {
+                    cleanCaptureToken=null
+                    overlay.applyXRay(isXRayHidden)
+                    return@post
+                }
+                android.view.Choreographer.getInstance().postFrameCallback {
+                    android.view.Choreographer.getInstance().postFrameCallback {
+                        if(cleanCaptureToken==token) ready { cancelCleanCapture(token) }
+                    }
+                }
+                mainHandler.postDelayed({ cancelCleanCapture(token) }, 1800L)
+            }
+        }
+
+        fun cancelCleanCapture(token:Long) {
+            mainHandler.post {
+                if(cleanCaptureToken==token) {
+                    cleanCaptureToken=null
+                    activeInstance?.applyXRay(isXRayHidden)
+                }
+            }
         }
     }
 
@@ -61,8 +91,8 @@ class FloatingOverlayService : Service() {
         startLoop()
     }
 
-    private fun applyXRay(hidden: Boolean) {
-        val p = layoutParams ?: return
+    private fun applyXRay(hidden: Boolean): Boolean {
+        val p = layoutParams ?: return false
         try {
             p.alpha = if (hidden) 0f else 1f
             p.flags = if (hidden) {
@@ -74,7 +104,8 @@ class FloatingOverlayService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
             }
             wm.updateViewLayout(rootView, p)
-        } catch (_: Exception) {}
+            return true
+        } catch (_: Exception) { return false }
     }
 
     private fun startNotif() {
@@ -291,7 +322,7 @@ class FloatingOverlayService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
-        if (activeInstance === this) activeInstance = null
+        if (activeInstance === this) { activeInstance = null; cleanCaptureToken = null }
         isXRayHidden = false
         uiJob?.cancel()
         overlayBounds = Rect()

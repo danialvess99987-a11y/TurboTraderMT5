@@ -3,6 +3,9 @@ package com.turbotrader.app
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.hardware.display.DisplayManager
+import android.util.DisplayMetrics
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.Rect
@@ -60,6 +63,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var liveFloatingPnlValue: Double? = null
         @Volatile var lastStatusMsg = "APEX v19.0 QUANT — ▶ START bosing"
         @Volatile var lastScanAliveMs = 0L
+        @Volatile var captureMode = "MT5 vision"
         @Volatile var executionSummary = "Ijro: so‘rov yo‘q"
 
         // Basket limits follow the configured batch, not the number of open positions.
@@ -162,6 +166,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 val now = System.currentTimeMillis()
                 if (isCapturing.get() && now - captureStartedAt > 3_500L) {
                     isCapturing.set(false)
+                    FloatingOverlayService.cancelCleanCapture(captureStartedAt)
                     if (closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE) {
                         FloatingOverlayService.setXRayMode(false)
                     }
@@ -194,81 +199,138 @@ class Mt5AccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         super.onDestroy()
         scannerJob?.cancel()
+        FloatingOverlayService.cancelCleanCapture(captureStartedAt)
         serviceScope.cancel()
         try { recognizer.close() } catch (_: Exception) {}
         instance = null
     }
 
+    private data class CaptureTarget(val id: Int, val bounds: Rect, val displayWidth: Int, val displayHeight: Int, val multiple: Boolean)
+
+    @Suppress("DEPRECATION")
+    private fun captureTarget(): CaptureTarget? {
+        val display = (getSystemService(DISPLAY_SERVICE) as DisplayManager).getDisplay(Display.DEFAULT_DISPLAY) ?: return null
+        val metrics = DisplayMetrics()
+        display.getRealMetrics(metrics)
+        val appWindows = (windows ?: emptyList()).filter {
+            it.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                (Build.VERSION.SDK_INT < 33 || it.displayId == Display.DEFAULT_DISPLAY)
+        }.sortedByDescending { it.layer }
+        val top = appWindows.firstOrNull { it.root != null } ?: return null
+        if (!isMetaTraderPkg(top.root?.packageName?.toString().orEmpty())) return null
+        val bounds = Rect()
+        top.getBoundsInScreen(bounds)
+        if (bounds.isEmpty || metrics.widthPixels <= 0 || metrics.heightPixels <= 0) return null
+        val multiple = appWindows.count { isMetaTraderPkg(it.root?.packageName?.toString().orEmpty()) } > 1
+        return CaptureTarget(top.id,bounds,metrics.widthPixels,metrics.heightPixels,multiple)
+    }
+
     private fun captureScreen() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isCapturing.compareAndSet(false, true)) return
         captureStartedAt = System.currentTimeMillis()
-        val frameStartedAt = captureStartedAt
-
-        if (!isTurboRunning) {
-            if (closeStage != CloseStage.IDLE) resetClose()
-            if (switchStage != SwitchStage.IDLE) resetSwitch()
-        }
-
-        val useXRay = isTurboRunning && (closeStage != CloseStage.IDLE || switchStage != SwitchStage.IDLE)
-        if (useXRay) {
-            FloatingOverlayService.setXRayMode(true)
-            Thread.sleep(70L)
-        }
-
-        try {
-            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
-                override fun onSuccess(res: ScreenshotResult) {
-                    val hb = res.hardwareBuffer
-                    var softBmp: Bitmap? = null
+        val token = captureStartedAt
+        uiHandler.post {
+            if (token != captureStartedAt || !isCapturing.get()) return@post
+            val target = try { captureTarget() } catch (_:Exception) { null }
+            if (target == null) {
+                latestSignal = null
+                liveFloatingPnlValue = null
+                liveFloatingPnl = ""
+                currentScreen = Mt5Screen.OTHER_APP
+                resetClose()
+                resetSwitch()
+                screenContextLabel = "MT5 kutilmoqda"
+                lastStatusMsg = "MetaTrader 5 oynasiga o‘ting"
+                isCapturing.set(false)
+                return@post
+            }
+            // On Android 14+ the MT5 window itself is captured, not the composed display.
+            // Dialogs with separate surfaces use the clean-display path to retain their context.
+            val isolated = WindowCaptureGeometry.useWindowCapture(Build.VERSION.SDK_INT,target.multiple,
+                target.bounds.width(),target.bounds.height(),target.displayWidth,target.displayHeight)
+            if (isolated) {
+                captureMode = "MT5 WINDOW"
+                try {
+                    takeScreenshotOfWindow(target.id, mainExecutor, screenshotCallback(target,token,true,null))
+                } catch (_:Exception) { captureFailed(token,"MT5 oynasi tasviri olinmadi") }
+            } else {
+                captureMode = "CLEAN DISPLAY"
+                FloatingOverlayService.withCleanCapture(token) { release ->
+                    if (token != captureStartedAt || !isCapturing.get()) { release(); return@withCleanCapture }
                     try {
-                        Bitmap.wrapHardwareBuffer(hb, res.colorSpace)?.let { hw ->
-                            softBmp = hw.copy(Bitmap.Config.ARGB_8888, false)
-                            hw.recycle()
-                        }
-                    } catch (_: Exception) {
-                    } finally {
-                        try { hb.close() } catch (_: Exception) {}
-                        if (useXRay && closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE && System.currentTimeMillis() >= xrayHoldUntilMs) {
-                            FloatingOverlayService.setXRayMode(false)
-                        }
-                    }
-
-                    val raw = softBmp ?: run { isCapturing.set(false); return }
-                    serviceScope.launch {
-                        var bmp: Bitmap? = null
-                        try {
-                            val ow = raw.width
-                            val oh = raw.height
-                            val scale = 1f
-                            bmp = if (scale < 1f) {
-                                Bitmap.createScaledBitmap(raw, (ow * scale).toInt(), (oh * scale).toInt(), true).also { raw.recycle() }
-                            } else raw
-
-                            val finalBmp = bmp!!
-                            recognizeQaRegions(finalBmp, frameStartedAt, useXRay)
-                        } catch (_: Exception) {
-                            try { bmp?.recycle() } catch (_: Exception) {}
-                            try { if (!raw.isRecycled) raw.recycle() } catch (_: Exception) {}
-                            isCapturing.set(false)
-                        }
-                    }
+                        takeScreenshot(Display.DEFAULT_DISPLAY,mainExecutor,screenshotCallback(target,token,false,release))
+                    } catch (_:Exception) { release(); captureFailed(token,"Toza ekran tasviri olinmadi") }
                 }
-
-                override fun onFailure(code: Int) {
-                    if (useXRay && System.currentTimeMillis() >= xrayHoldUntilMs) {
-                        FloatingOverlayService.setXRayMode(false)
-                    }
-                    isCapturing.set(false)
-                    if (code == ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS) {
-                        lastStatusMsg = "Maxsus imkoniyatlardan ilovani qayta yoqing!"
-                    }
-                }
-            })
-        } catch (_: Exception) {
-            if (useXRay) FloatingOverlayService.setXRayMode(false)
-            isCapturing.set(false)
+            }
         }
     }
+
+    private fun captureFailed(token:Long, message:String) {
+        if (token != captureStartedAt) return
+        latestSignal = null
+        liveFloatingPnl = ""
+        liveFloatingPnlValue = null
+        screenContextLabel = "MT5: tasvir kutilmoqda"
+        lastStatusMsg = message
+        isCapturing.set(false)
+    }
+
+    private fun screenshotCallback(target:CaptureTarget,token:Long,isolated:Boolean,release:(()->Unit)?):TakeScreenshotCallback =
+        object:TakeScreenshotCallback {
+            override fun onSuccess(res:ScreenshotResult) {
+                val hb=res.hardwareBuffer
+                var raw:Bitmap?=null
+                try {
+                    Bitmap.wrapHardwareBuffer(hb,res.colorSpace)?.let { hw ->
+                        raw=hw.copy(Bitmap.Config.ARGB_8888,false)
+                        hw.recycle()
+                    }
+                } catch (_:Exception) {} finally {
+                    try { hb.close() } catch (_:Exception) {}
+                    release?.invoke()
+                }
+                val bitmap=raw ?: run { captureFailed(token,"MT5 tasviri bo‘sh"); return }
+                val current=try { captureTarget() } catch (_:Exception) { null }
+                if (token!=captureStartedAt || current==null || current.id!=target.id ||
+                    current.bounds!=target.bounds || current.multiple!=target.multiple ||
+                    current.displayWidth!=target.displayWidth || current.displayHeight!=target.displayHeight) {
+                    bitmap.recycle()
+                    captureFailed(token,"MT5 oynasi o‘zgardi; yangi kadr kutilmoqda")
+                    return
+                }
+                serviceScope.launch {
+                    var frame:Bitmap?=null
+                    try {
+                        val placement=WindowCaptureGeometry.placement(isolated,bitmap.width,bitmap.height,
+                            target.displayWidth,target.displayHeight,target.bounds.left,target.bounds.top,
+                            target.bounds.width(),target.bounds.height())
+                        if(placement==null) {
+                            bitmap.recycle()
+                            captureFailed(token,"MT5 kadr o‘lchami mos emas")
+                            return@launch
+                        }
+                        frame=if(placement.fullDisplay) bitmap else {
+                            Bitmap.createBitmap(target.displayWidth,target.displayHeight,Bitmap.Config.ARGB_8888).also {
+                                it.eraseColor(Color.BLACK)
+                                Canvas(it).drawBitmap(bitmap,placement.x.toFloat(),placement.y.toFloat(),null)
+                                bitmap.recycle()
+                            }
+                        }
+                        // Both routes now contain actual MT5 pixels, never a masked overlay region.
+                        recognizeQaRegions(frame!!,token,true,target.id)
+                    } catch (_:Exception) {
+                        frame?.takeIf { !it.isRecycled }?.recycle()
+                        if(!bitmap.isRecycled) bitmap.recycle()
+                        captureFailed(token,"MT5 kadr tahlili xatosi")
+                    }
+                }
+            }
+            override fun onFailure(code:Int) {
+                release?.invoke()
+                captureFailed(token,if(code==ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS)
+                    "Accessibility ruxsatini tekshiring" else "MT5 tasvir xatosi ($code)")
+            }
+        }
 
     // Independent OCR crops prevent merging of the three quote cards.
     private fun enhanceHeaderContrast(source: Bitmap): Bitmap {
@@ -285,7 +347,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         return Bitmap.createBitmap(pixels, source.width, source.height, Bitmap.Config.ARGB_8888)
     }
 
-    private fun recognizeQaRegions(frame: Bitmap, frameStartedAt: Long, wasXRay: Boolean) {
+    private fun recognizeQaRegions(frame: Bitmap, frameStartedAt: Long, wasXRay: Boolean, targetWindowId: Int) {
         val crops = mutableListOf<Bitmap>()
         try {
             for ((index, r) in VisionGuard.chartRegions.withIndex()) {
@@ -306,6 +368,10 @@ class Mt5AccessibilityService : AccessibilityService() {
             Tasks.whenAllComplete(tasks).addOnCompleteListener {
                 try {
                     if (frameStartedAt != captureStartedAt) return@addOnCompleteListener
+                    if (captureTarget()?.id != targetWindowId) {
+                        captureFailed(frameStartedAt,"MT5 oynasi o‘zgardi; yangi kadr kutilmoqda")
+                        return@addOnCompleteListener
+                    }
                     latestSignal = null
                     liveFloatingPnl = ""
                     liveFloatingPnlValue = null
@@ -349,7 +415,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                     }
                     analyzeVision(fullTask.result, frame, frame.width, frame.height, 1f, wasXRay, header, quote, values[5])
                     if (header != null && quote != null && currentScreen == Mt5Screen.CHART) {
-                        screenInsightLine = "${header.symbol} ${header.timeframe} | ${elapsed}ms"
+                        screenInsightLine = "${header.symbol} ${header.timeframe} | ${elapsed}ms | $captureMode"
                     }
                 } catch (e: Exception) {
                     latestSignal = null
@@ -633,14 +699,12 @@ class Mt5AccessibilityService : AccessibilityService() {
         val (pkg, nodes) = collectVisibleNodes(w, h)
 
         val boxes = mutableListOf<OcrBox>()
-        val overlay = FloatingOverlayService.overlayBounds
         val inv = if (scale > 0f) 1f / scale else 1f
 
         for (block in vision.textBlocks) {
             for (line in block.lines) {
                 val r = line.boundingBox ?: continue
                 val rr = Rect((r.left * inv).toInt(), (r.top * inv).toInt(), (r.right * inv).toInt(), (r.bottom * inv).toInt())
-                if (!wasXRay && !overlay.isEmpty && overlay.contains(rr.centerX(), rr.centerY())) continue
                 val t = line.text.trim()
                 if (t.isNotEmpty()) boxes.add(OcrBox(t, t.uppercase(Locale.US), rr))
             }
