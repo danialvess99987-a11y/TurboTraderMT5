@@ -338,7 +338,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                     }
                     currentScreen = Mt5Screen.CHART
                     consecutiveCaptureFailures = 0
-                    screenContextLabel = "${header.symbol} (${header.timeframe})"
+                    screenContextLabel = "Grafik: ${header.symbol} (${header.timeframe})"
                     if (header.timeframe != "M5") {
                         lastStatusMsg = "VISION QA: M5 tanlang"
                         return@addOnCompleteListener
