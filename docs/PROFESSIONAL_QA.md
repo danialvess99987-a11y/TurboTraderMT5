@@ -13,3 +13,6 @@ No personal VPS required at runtime; public feeds have independent availability 
 
 ## 5.5 integration
 Automatic navigation has been restored independently of order permission. The original order and close routes are reachable only with visible active Exness demo-account evidence. Existing user controls are retained. The old bulk-close and burst submission implementation is not production qualified; native SL/TP and broker order verification remain unresolved. No real-account readiness is claimed. Device tests are still required.
+
+## 5.6 basket and screen regression fixes
+Basket TP/SL use configured batch size, not observed number of open positions. Exact group action label, priority for explicit page evidence, account header P/L instead of a partial visible sum. Automatic close-all remains limited to verified demo account and enabled auto-close; user explicitly requested all positions including manually opened demo positions. The UI flow is not a guaranteed stop-loss; no real-account readiness, realized-P/L confirmation or profitability claim. On-device testing is still required.

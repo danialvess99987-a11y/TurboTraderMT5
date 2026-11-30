@@ -73,4 +73,22 @@ class VisionGuardTest {
         assertFalse(VisionGuard.isDemoAccountHeader(listOf("Exness", "DEMO", "REAL")))
         assertFalse(VisionGuard.isDemoAccountHeader(listOf("DEMO")))
     }
+    @Test fun fixedBasketLimitAndScreenPriority() {
+        assertEquals(6.0, VisionGuard.basketLimit(2.0, 3), 0.0)
+        assertEquals(1.5, VisionGuard.basketLimit(0.5, 3), 0.0)
+        assertEquals("SL", VisionGuard.threshold(-6.0, 1.5, 6.0))
+        assertEquals("TP", VisionGuard.threshold(1.5, 1.5, 6.0))
+        assertNull(VisionGuard.threshold(-5.99, 1.5, 6.0))
+        assertEquals("QUOTES", VisionGuard.explicitPage("Котировки", "BTCUSDm XAUUSDm USDJPYm"))
+        assertEquals("MESSAGES", VisionGuard.explicitPage("KaMol7775 MQID", "Algo Trading"))
+        assertEquals("HISTORY", VisionGuard.explicitPage("История", "Прибыль"))
+        assertEquals("TRADE", VisionGuard.explicitPage("Торговля", "USDJPYm"))
+        assertNull(VisionGuard.explicitPage("M5", "XAUUSDm"))
+        assertEquals(-6.23, VisionGuard.accountPnl(listOf("−6.23 USD"))!!, 0.00001)
+        assertEquals(-1340.34, VisionGuard.accountPnl(listOf("-1 340.34 USD"))!!, 0.00001)
+        assertNull(VisionGuard.accountPnl(listOf("52.22", "USDJPYm")))
+        assertNull(VisionGuard.accountPnl(listOf("-6.23 USD", "-6.20 USD")))
+        assertTrue(VisionGuard.isCloseAllLabel("Закрыть все позиции"))
+        assertFalse(VisionGuard.isCloseAllLabel("Закрыть убыточные позиции"))
+    }
 }

@@ -77,4 +77,40 @@ object VisionGuard {
     fun sameInstrument(a: Header, b: Header) =
         a.symbol.uppercase(Locale.US).removeSuffix("M") == b.symbol.uppercase(Locale.US).removeSuffix("M") &&
             a.timeframe == b.timeframe
+    fun basketLimit(perOrder: Double, configuredBatch: Int): Double = perOrder * configuredBatch.coerceAtLeast(1)
+
+    fun threshold(pnl: Double, tp: Double, sl: Double): String? = when {
+        !pnl.isFinite() || !tp.isFinite() || !sl.isFinite() || tp <= 0 || sl <= 0 -> null
+        pnl <= -sl -> "SL"
+        pnl >= tp -> "TP"
+        else -> null
+    }
+
+    fun explicitPage(header: String, text: String): String? {
+        val h = header.uppercase(Locale.US)
+        val t = text.uppercase(Locale.US)
+        return when {
+            h.contains("ИСТОРИЯ") || h.contains("HISTORY") -> "HISTORY"
+            h.contains("MQID") || h.contains("СООБЩЕНИЯ") || h.contains("MESSAGES") -> "MESSAGES"
+            h.contains("КОТИРОВКИ") || h.contains("QUOTES") -> "QUOTES"
+            h.contains("ТОРГОВЛЯ") || h.contains("TRADE") -> "TRADE"
+            (t.contains("MQID") && (t.contains("MQL5") || t.contains("ALGO TRADING"))) -> "MESSAGES"
+            else -> null
+        }
+    }
+
+    fun accountPnl(lines: List<String>): Double? {
+        val rx = Regex("""^\s*([+\-−–]?\s*\d{1,3}(?:[ \u00a0\u202f]\d{3})*|[+\-−–]?\s*\d{1,9})[.,](\d{2})\s*USD\s*$""", RegexOption.IGNORE_CASE)
+        val values = lines.mapNotNull { line ->
+            val m = rx.matchEntire(line.trim()) ?: return@mapNotNull null
+            val integer = m.groupValues[1].replace('−', '-').replace('–', '-').filterNot { it.isWhitespace() || it == '\u00a0' || it == '\u202f' }
+            (integer + "." + m.groupValues[2]).toDoubleOrNull()?.takeIf { it.isFinite() }
+        }.distinct()
+        return values.singleOrNull()
+    }
+
+    fun isCloseAllLabel(raw: String): Boolean {
+        val s = raw.trim().uppercase(Locale.US).replace(Regex("""\s+"""), " ")
+        return s == "ЗАКРЫТЬ ВСЕ ПОЗИЦИИ" || s == "CLOSE ALL POSITIONS"
+    }
 }
