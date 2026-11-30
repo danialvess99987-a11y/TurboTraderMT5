@@ -612,7 +612,9 @@ object TurboEngine {
 
     fun getBestRecommendation(): String {
         return if (MarketIntelEngine.lastUpdateMs > 0L || !MarketIntelEngine.isNetworkOnline) {
-            MarketIntelEngine.liveRecommendation
+            if (MarketIntelEngine.isNetworkOnline && MarketIntelEngine.getTopPick() == null)
+                "8 aktiv | yangi mos signal yo‘q"
+            else MarketIntelEngine.liveRecommendation
         } else {
             bestAssetSummary
         }

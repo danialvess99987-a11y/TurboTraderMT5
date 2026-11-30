@@ -33,7 +33,7 @@ object AdaptiveResearch {
                       val profitFactor: Double?)
     fun valid(bars: List<Bar>): Boolean = bars.isNotEmpty() && bars.all {
         it.timeMs > 0 && listOf(it.open,it.high,it.low,it.close).all { p -> p.isFinite() && p > 0 } &&
-        it.high >= max(it.open,it.close) && it.low <= minOf(it.open,it.close)
+        it.high >= max(it.open,it.close) && it.low <= minOf(it.open,it.close) && it.high >= it.low
     } && bars.zipWithNext().all { (a,b) -> b.timeMs - a.timeMs == 300_000L }
 
     // For index i, all inputs stop at the close of i. Entry occurs at i+1 open.
