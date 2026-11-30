@@ -42,8 +42,8 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("TurboTrader X v8.2 Structure Lab", 22f, "#00E676", true, Gravity.CENTER))
-        root.addView(label("M5/M15 | STRUCTURE | RANGE LAB", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
+        root.addView(label("TurboTrader X v9.0 Fusion Lab", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("M5/M15/H1 | 9 STRATEGIYA | FUSION LAB", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -186,7 +186,7 @@ class MainActivity : AppCompatActivity() {
                         "Rejim: %s %s | Ball: %d/100 | ADX: %.0f\nLot: %.2f | RSI: %.1f | ST: %.0f\nIzoh: %s",
                         sig.regime.shortLabel, sig.strategyTag, sig.confidence, sig.adx,
                         sig.detectedLot, sig.rsi, sig.stochK, sig.reasoning
-                    ) + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.researchSummary ?: "Reference research: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.forecastSummary ?: "M5 prognoz: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.validationSummary ?: "PROFIT: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.institutionalSummary ?: "X LAB: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.modelSummary ?: "ONNX: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.structure?.summary() ?: "STRUCTURE: tarix yetarli emas")
+                    ) + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.researchSummary ?: "Reference research: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.forecastSummary ?: "M5 prognoz: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.validationSummary ?: "PROFIT: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.institutionalSummary ?: "X LAB: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.modelSummary ?: "ONNX: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.structure?.summary() ?: "STRUCTURE: tarix yetarli emas") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.fusionSummary ?: "FUSION: ma’lumot yo‘q")
                 } else { indTv.text = Mt5AccessibilityService.screenContextLabel }
                 delay(600)
             }

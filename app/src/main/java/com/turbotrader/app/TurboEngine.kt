@@ -67,7 +67,8 @@ data class WebAssetPick(
     val institutionalSummary: String = "X LAB: tarix kutilmoqda",
     val modelSummary: String = "ONNX: tasdiqlangan model yo‘q",
     val scalpEvidence: ScalpResearch.Evidence? = null,
-    val structure: MarketStructure.Report? = null
+    val structure: MarketStructure.Report? = null,
+    val fusionSummary: String = "FUSION: tarix kutilmoqda"
 )
 
 data class ExnessSignal(
@@ -286,8 +287,9 @@ object MarketIntelEngine {
             validationSummary=evidence?.summary() ?: "PROFIT: dalil yetarli emas yoki xarajatdan keyin manfiy",
             institutionalSummary=InstitutionalLab.cachedReport(pick.baseSymbol,bars,observed),
             modelSummary=OnDeviceModel.report(pick.baseSymbol,bars,observed),
-            scalpEvidence=ScalpResearch.cached(pick.baseSymbol+":"+pick.source,bars,observed),
-            structure=MarketStructure.analyze(bars,System.currentTimeMillis()))
+            scalpEvidence=ScalpResearch.cached(pick.baseSymbol+":"+pick.source,bars,System.currentTimeMillis()),
+            structure=MarketStructure.analyze(bars,System.currentTimeMillis()),
+            fusionSummary=StrategyFusion.summary(bars,System.currentTimeMillis()))
     }
 
     private fun fetchBinance5m(binanceSym: String, base: String, mt5Sym: String): WebAssetPick? {

@@ -14,7 +14,7 @@ object ScalpResearch {
     const val MIN_BARS=600
     const val MIN_BLOCK_TRADES=20
     private const val STEP=300_000L
-    enum class Setup { TREND_PULLBACK, BREAKOUT, RANGE_REVERSION }
+    enum class Setup { TREND_PULLBACK, BREAKOUT, RANGE_REVERSION, EFFICIENT_TREND, STRICT_BREAKOUT, VOLATILITY_BREAKOUT, SESSION_BREAKOUT, MACD_MOMENTUM, RSI_RECOVERY }
     data class Stats(val n:Int,val mean:Double,val lower:Double,val pf:Double,val drawdown:Double)
     data class Evidence(val setup:Setup,val side:Int,val train:Stats,val validation:Stats,val holdout:Stats,val at:Long){
         val worstLower get()=min(validation.lower,holdout.lower)
@@ -113,7 +113,8 @@ object ScalpResearch {
             dx<20&&abs(e9-e21)<atr*.3&&abs(hiFast-hiSlow)<atr*.5&&sd>0&&last.high>mean+2*sd&&c<mean+2*sd&&c<prev&&rsi>55->-1
             else->0
         }
-        return mapOf(Setup.TREND_PULLBACK to pull,Setup.BREAKOUT to breakout,Setup.RANGE_REVERSION to rev)
+        val old=mapOf(Setup.TREND_PULLBACK to pull,Setup.BREAKOUT to breakout,Setup.RANGE_REVERSION to rev)
+        return old + StrategyFusion.signals(b,i)
     }
     private data class Key(val setup:Setup,val side:Int)
     fun evaluate(input:List<AdaptiveResearch.Bar>,observed:Long):Evidence?{
