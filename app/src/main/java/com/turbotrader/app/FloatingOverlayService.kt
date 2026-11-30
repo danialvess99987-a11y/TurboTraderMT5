@@ -247,8 +247,8 @@ class FloatingOverlayService : Service() {
                 } else {
                     priceTv.text = if (pnl.isNotEmpty() && ctx == "TORGOVLYA") "Oyna: $ctx | $pnl" else "Oyna: $ctx"
                     indTv.text = if (insight.isNotEmpty()) insight else String.format(
-                        Locale.US, "Yopilgan: %d TP / %d SL | Sof: %+.2f$",
-                        Mt5AccessibilityService.tpClosedCount, Mt5AccessibilityService.slClosedCount, Mt5AccessibilityService.sessionNetPnlUsd
+                        Locale.US, "Yopish sababi: %d TP / %d SL | Sof: tasdiqlanmagan",
+                        Mt5AccessibilityService.tpClosedCount, Mt5AccessibilityService.slClosedCount
                     )
                     titleTv.text = if (run) "$dot $ctx" else "$dot $ctx [KUZATUV]"
                 }

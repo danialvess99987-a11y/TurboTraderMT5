@@ -153,13 +153,13 @@ class MainActivity : AppCompatActivity() {
 
                 metricsTv.text = String.format(
                     Locale.US,
-                    "Panel: %s | MT5: %s | Net: %s\nOchilgan: %d | Yopilgan: %d TP / %d SL\nSessiya sof natija: %+.2f USD\nTavsiya: %s\nOyna: %s",
+                    "Panel: %s | MT5: %s | Net: %s\nOchilgan: %d | Yopish sababi: %d TP / %d SL\nSessiya sof natija: broker tarixida tekshiriladi\nTavsiya: %s\nOyna: %s",
                     ov, ac, net, Mt5AccessibilityService.tradesExecutedCount, Mt5AccessibilityService.tpClosedCount,
-                    Mt5AccessibilityService.slClosedCount, Mt5AccessibilityService.sessionNetPnlUsd, TurboEngine.getBestRecommendation(), cur
+                    Mt5AccessibilityService.slClosedCount, TurboEngine.getBestRecommendation(), cur
                 )
                 val risk = RiskEngine.basket(Mt5AccessibilityService.totalTargetTp(),Mt5AccessibilityService.totalTargetSl(),Mt5AccessibilityService.knownAccountBalance)
                 metricsTv.append("\n" + FreeMarketMonitor.summary(sig?.symbol) + "\n" + Mt5AccessibilityService.executionSummary + "\n" + Mt5AccessibilityService.visionMetrics + "\n" + Mt5AccessibilityService.closeLatency + "\n" + LocalLearningJournal.summary() +
-                    (risk?.let { "\nRisk: break-even ${(it.breakEven*100).toInt()}% (xarajatsiz)" +
+                    (risk?.let { "\nRisk: break-even ${String.format(Locale.US,"%.2f",it.breakEven*100)}% (xarajatsiz) | TP/SL ${String.format(Locale.US,"%.2f",it.tp/it.sl)}" +
                         (it.lossPct?.let { pct -> " | SL/balans ${String.format(Locale.US,"%.1f",pct)}%" } ?: "") } ?: ""))
                 if (sig != null) {
                     indTv.text = String.format(
