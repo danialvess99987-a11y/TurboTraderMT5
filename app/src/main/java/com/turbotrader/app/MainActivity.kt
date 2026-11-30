@@ -30,8 +30,8 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("APEX QUANT v10.0 PRO", 22f, "#00E676", true, Gravity.CENTER))
-        root.addView(label("QAT’IY NAZORATLI AVTO-SKALPING TIZIMI", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
+        root.addView(label("APEX QUANT v13.0 PRO", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("PIKSEL-RANG + QUANT SKALPING TIZIMI", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -76,7 +76,7 @@ class MainActivity : AppCompatActivity() {
 
         val ordVals = intArrayOf(3, 2, 1)
         card.addView(gap())
-        card.addView(spinner(listOf("Signalda: 3 ta bitim (X3 Turbo)", "Signalda: 2 ta bitim (X2)", "Signalda: 1 ta bitim (X1)"), 0) {
+        card.addView(spinner(listOf("Signalda: 3 ta bitim (X3 Turbo)", "Signalda: 2 ta bitim (X2)", "Signalda: 1 ta bitim (X1 - Aniq TP/SL)"), 0) {
             Mt5AccessibilityService.ordersPerSignal = ordVals[it]
         })
 
@@ -111,7 +111,7 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
         card.addView(gap())
-        card.addView(actionBtn("3. APEX v10.0 YOQISH VA MT5 OCHISH", "#00E676", Color.BLACK, true) {
+        card.addView(actionBtn("3. APEX v13.0 YOQISH VA MT5 OCHISH", "#00E676", Color.BLACK, true) {
             if (!Settings.canDrawOverlays(this)) { Toast.makeText(this, "Avval 1-tugma ruxsatini bering!", Toast.LENGTH_LONG).show(); return@actionBtn }
             if (Mt5AccessibilityService.instance == null) { Toast.makeText(this, "Avval 2-tugma ruxsatini yoqing!", Toast.LENGTH_LONG).show(); return@actionBtn }
             Mt5AccessibilityService.isTurboRunning = false
@@ -144,10 +144,9 @@ class MainActivity : AppCompatActivity() {
                 if (sig != null) {
                     indTv.text = String.format(
                         Locale.US,
-                        "Rejim: %s | Kuch: %d%% | Tarix: %d%%\nS/R: %s / %s | RSI: %.1f | ST: %.0f\nIzoh: %s",
+                        "Rejim: %s | Kuch: %d%% | Tarix: %d%%\nLot: %.2f | RSI: %.1f | ST: %.0f\nIzoh: %s",
                         sig.regime.shortLabel, sig.confidence, sig.historicalEdgePct,
-                        TurboEngine.formatPrice(sig.supportLevel), TurboEngine.formatPrice(sig.resistanceLevel),
-                        sig.rsi, sig.stochK, sig.reasoning
+                        sig.detectedLot, sig.rsi, sig.stochK, sig.reasoning
                     )
                 }
                 delay(600)
