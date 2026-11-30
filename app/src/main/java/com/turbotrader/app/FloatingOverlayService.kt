@@ -72,11 +72,11 @@ class FloatingOverlayService : Service() {
 
     private fun startNotif() {
         try {
-            val chId = "apex_v10"
+            val chId = "apex_v13"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                    .createNotificationChannel(NotificationChannel(chId, "Apex v10.0 Pro", NotificationManager.IMPORTANCE_LOW))
-                startForeground(101, Notification.Builder(this, chId).setContentTitle("APEX v10.0 PRO").setSmallIcon(android.R.drawable.ic_media_play).build())
+                    .createNotificationChannel(NotificationChannel(chId, "Apex v13.0 Quant", NotificationManager.IMPORTANCE_LOW))
+                startForeground(101, Notification.Builder(this, chId).setContentTitle("APEX QUANT v13.0 PRO").setSmallIcon(android.R.drawable.ic_media_play).build())
             }
         } catch (_: Exception) {}
     }
@@ -98,7 +98,7 @@ class FloatingOverlayService : Service() {
         }
 
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        titleTv = tv("⠿ APEX v10.0 [KUZATUV]", 11f, "#94A3B8", true).apply { setPadding(0, 0, 16, 0) }
+        titleTv = tv("⠿ APEX v13.0 [KUZATUV]", 11f, "#94A3B8", true).apply { setPadding(0, 0, 16, 0) }
         val minTv = tv("  —  ", 14f, "#FFFFFF", true).apply {
             setOnClickListener {
                 minimized = !minimized
@@ -143,7 +143,7 @@ class FloatingOverlayService : Service() {
         tpSlTv = tv("⏸ Kutish rejimi (START bosing)", 10.5f, "#94A3B8", false, true)
         indTv = tv("Rejim: -- | Kuch: --% | Tarix: --%", 10.5f, "#38BDF8", false, true)
         radarTv = tv("🏆 Tavsiya: Kotirovki skanerlanmoqda", 10.5f, "#FACC15", true)
-        msgTv = tv("MT5 grafik oynasida START bosing", 10.5f, "#E2E8F0").apply { setPadding(0, 2, 0, 8) }
+        msgTv = tv("APEX v13.0 tayyor — START bosing", 10.5f, "#E2E8F0").apply { setPadding(0, 2, 0, 8) }
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         startBtn = miniBtn("▶ START", "#00E676", Color.BLACK) {
@@ -221,7 +221,7 @@ class FloatingOverlayService : Service() {
                 tpBtn.background = boxBg(if (tpOn) "#0F291E" else "#1E293B", 18f)
 
                 if (!isXRayHidden) updateBounds()
-                delay(400)
+                delay(350)
             }
         }
     }
