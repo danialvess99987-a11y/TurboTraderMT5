@@ -1126,6 +1126,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         screenContextLabel = "$sym ($tf) [X3]"
 
         val sig = TurboEngine.onExnessTick(sym, tf, lot, bid, ask)
+        BrokerObservationLog.offer(sym,tf,bid,ask,sig,TurboEngine.brainMode)
         latestSignal = sig.copy(symbol = sym, timeframe = tf, detectedLot = lot, bid = bid, ask = ask, spread = ask - bid)
 
         if (!isTurboRunning) {

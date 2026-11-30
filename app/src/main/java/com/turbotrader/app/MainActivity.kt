@@ -20,9 +20,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var metricsTv: TextView
     private lateinit var indTv: TextView
     private var monitorJob: Job? = null
+    private val exportQuotes = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if(uri != null) {
+            val app=applicationContext
+            CoroutineScope(Dispatchers.Main).launch {
+                val ok=withContext(Dispatchers.IO){ BrokerObservationLog.export(app,uri) }
+                Toast.makeText(this@MainActivity,if(ok) "Kuzatuv CSV saqlandi" else "CSV saqlanmadi",Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        BrokerObservationLog.bind(applicationContext)
         MarketIntelEngine.bindNetworkMonitor(applicationContext)
         MarketIntelEngine.start()
 
@@ -41,6 +51,15 @@ class MainActivity : AppCompatActivity() {
             background = bg("#131B2E", 24f)
         }
 
+        card.addView(Switch(this).apply {
+            text = "Broker kotirovkalari: mahalliy tadqiqot yozuvi"; textSize=13f; setTextColor(Color.WHITE)
+            isChecked=BrokerObservationLog.enabled
+            setOnCheckedChangeListener { _,c -> BrokerObservationLog.setEnabled(c) }
+        })
+        card.addView(actionBtn("TADQIQOT CSV SAQLASH", "#334155", Color.WHITE) {
+            exportQuotes.launch("turbotrader-broker-observations.csv")
+        })
+        card.addView(gap())
         card.addView(label("💰 AVTO-YOPISH (3x BITIM) VA AVTO-ALMASHUV", 11.5f, "#00E676", true).apply { setPadding(0, 0, 0, 8) })
 
         card.addView(Switch(this).apply {
@@ -158,7 +177,7 @@ class MainActivity : AppCompatActivity() {
                     Mt5AccessibilityService.slClosedCount, TurboEngine.getBestRecommendation(), cur
                 )
                 val risk = RiskEngine.basket(Mt5AccessibilityService.totalTargetTp(),Mt5AccessibilityService.totalTargetSl(),Mt5AccessibilityService.knownAccountBalance)
-                metricsTv.append("\n" + FreeMarketMonitor.summary(sig?.symbol) + "\n" + Mt5AccessibilityService.executionSummary + "\n" + Mt5AccessibilityService.visionMetrics + "\n" + Mt5AccessibilityService.closeLatency + "\n" + LocalLearningJournal.summary() +
+                metricsTv.append("\n" + BrokerObservationLog.summary() + "\n" + FreeMarketMonitor.summary(sig?.symbol) + "\n" + Mt5AccessibilityService.executionSummary + "\n" + Mt5AccessibilityService.visionMetrics + "\n" + Mt5AccessibilityService.closeLatency + "\n" + LocalLearningJournal.summary() +
                     (risk?.let { "\nRisk: break-even ${String.format(Locale.US,"%.2f",it.breakEven*100)}% (xarajatsiz) | TP/SL ${String.format(Locale.US,"%.2f",it.tp/it.sl)}" +
                         (it.lossPct?.let { pct -> " | SL/balans ${String.format(Locale.US,"%.1f",pct)}%" } ?: "") } ?: ""))
                 if (sig != null) {
