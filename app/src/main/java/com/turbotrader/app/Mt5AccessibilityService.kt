@@ -1176,7 +1176,14 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
             QuantCoordinator.Route.WAIT_SIGNAL -> {
                 openSignalStreak = 0
-                lastStatusMsg = "Radar: yangi mos signal kutilmoqda"
+                val global = MarketIntelEngine.getTopPick()
+                lastStatusMsg = when {
+                    sig.action == "LOT_BLOCKED" -> sig.reasoning
+                    global != null && (unavailableBases[global.baseSymbol] ?: 0L) > nowMs ->
+                        "Radar: ${global.mt5Symbol} vaqtincha topilmadi; qayta tekshiriladi"
+                    TurboEngine.brainMode == BrainMode.PROFIT_VALIDATED -> "PROFIT: tasdiqlangan mos signal kutilmoqda"
+                    else -> "Radar: yangi mos signal kutilmoqda"
+                }
                 return
             }
             QuantCoordinator.Route.WAIT_DIRECTION -> {

@@ -279,6 +279,7 @@ class FloatingOverlayService : Service() {
                 modeBtn.text = when (TurboEngine.brainMode) {
                     BrainMode.AUTONOMOUS -> "QUANT"; BrainMode.TREND_HUNTER -> "TREND"
                     BrainMode.SNIPER_REVERSAL -> "SNIPER"; BrainMode.SIGNAL_ONLY -> "SIGNAL"
+                    BrainMode.PROFIT_VALIDATED -> "PROFIT"
                 }
 
                 val tpOn = Mt5AccessibilityService.autoCloseEnabled
