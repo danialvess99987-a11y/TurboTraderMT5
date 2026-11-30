@@ -57,7 +57,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var screenInsightLine = ""
         @Volatile var liveFloatingPnl = ""
         @Volatile var liveFloatingPnlValue: Double? = null
-        @Volatile var lastStatusMsg = "APEX v18.0 QUANT — ▶ START bosing"
+        @Volatile var lastStatusMsg = "APEX v18.1 QUANT — ▶ START bosing"
         @Volatile var lastScanAliveMs = 0L
 
         fun totalTargetTp(count: Int = activeOrderCount): Double = takeProfitUsd * count.coerceAtLeast(1)
@@ -102,6 +102,8 @@ class Mt5AccessibilityService : AccessibilityService() {
     private var lastBotSwitchCompletedAt = 0L
     private var manualHoldUntilMs = 0L
     private var lastObservedChartSym = ""
+    private var lastObservedChartTf = "M5"
+    private var lastObservedChartPrice = 0.0
     private var lastSymRect: Rect? = null
     private val unavailableBases = ConcurrentHashMap<String, Long>()
 
@@ -122,7 +124,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     private val chartPnlRegex = Regex("""(?:BUY|SELL)\s+\d+(?:[.,]\d+)?\s*,\s*([+-−–]?\s*\d+[.,]\d{2})\s*USD""", RegexOption.IGNORE_CASE)
     private val posRowRegex = Regex("""\b([A-Z]{5,10}[a-z0-9]{0,3})\s*,\s*(BUY|SELL)\b""", RegexOption.IGNORE_CASE)
     private val pureSymRegex = Regex("""\b([A-Z]{5,10}[a-z0-9]{0,3})\b""")
-    private val symTfRegex = Regex("""\b([A-Z]{5,10}[a-z0-9]{0,3})\b(?:\s*[,.\-•v▼]?\s*(M1|M5|M15|M30|H1|H4|D1)\b)?""")
+    private val symTfRegex = Regex("""\b([A-Za-z0-9]{5,11})\b(?:\s*[,.\-•v▼]?\s*(M1|M5|M15|M30|H1|H4|D1)\b)?""")
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -131,12 +133,11 @@ class Mt5AccessibilityService : AccessibilityService() {
         activeOrderCount = 3
         MarketIntelEngine.bindNetworkMonitor(applicationContext)
         MarketIntelEngine.start()
-        lastStatusMsg = "APEX v18.0 QUANT — ▶ START bosing"
+        lastStatusMsg = "APEX v18.1 QUANT — ▶ START bosing"
         startScannerLoop()
     }
 
     fun onNetworkRestored() {
-        // Internet qaytganda qotib qolgan qulflarni darhol tozalash
         if (isCapturing.get() && System.currentTimeMillis() - captureStartedAt > 1_500L) {
             isCapturing.set(false)
         }
@@ -152,7 +153,6 @@ class Mt5AccessibilityService : AccessibilityService() {
         scannerJob = serviceScope.launch {
             while (isActive) {
                 val now = System.currentTimeMillis()
-                // ANTI-FREEZE WATCHDOG: Agar capture 3.5s dan ortiq qotib qolsa, majburiy tiklash!
                 if (isCapturing.get() && now - captureStartedAt > 3_500L) {
                     isCapturing.set(false)
                     if (closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE) {
@@ -307,7 +307,6 @@ class Mt5AccessibilityService : AccessibilityService() {
         return p.contains("metatrader5") || p.contains("metaquotes")
     }
 
-    // Light Mode va Dark Mode (qora fon) da ham 100% aniq rang skaneri
     private fun detectRectTextColor(bmp: Bitmap, origRect: Rect, scale: Float): PillColor {
         if (bmp.isRecycled || origRect.isEmpty) return PillColor.UNKNOWN
         val x1 = (origRect.left * scale).toInt().coerceIn(0, bmp.width - 1)
@@ -333,7 +332,6 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
     }
 
-    // MIUI / HyperOS da suzuvchi panel yoki tizim xabari chiqqanda ham MT5 oynasini aniq topish
     private fun findActiveAppRoot(): AccessibilityNodeInfo? {
         val active = try { rootInActiveWindow } catch (_: Exception) { null }
         val activePkg = active?.packageName?.toString() ?: ""
@@ -342,9 +340,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         try {
             val appWindows = windows?.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root != null }
             val topApp = appWindows?.maxByOrNull { it.layer }
-            if (topApp?.root != null) {
-                return topApp.root
-            }
+            if (topApp?.root != null) return topApp.root
         } catch (_: Exception) {}
         return active
     }
@@ -374,7 +370,6 @@ class Mt5AccessibilityService : AccessibilityService() {
         return Pair(pkg, list)
     }
 
-    // Qat'iy top-bar chegarasi (o'ng Y-o'qi raqami 84.011 hech qachon BUY tugmasiga qo'shilmaydi!)
     private fun hasChartTradeBar(boxes: List<OcrBox>, w: Int, h: Int): Boolean {
         val topBand = boxes.filter { it.rect.top in (h * 0.085).toInt()..(h * 0.156).toInt() && it.rect.bottom <= (h * 0.169).toInt() }
         val leftBoxes = topBand.filter { it.rect.centerX() <= w * 0.34 && !it.upper.contains("USD") }
@@ -417,20 +412,65 @@ class Mt5AccessibilityService : AccessibilityService() {
         return list.distinctBy { it.rect.centerY() / 32 }
     }
 
-    private fun extractChartHeaderSymbol(boxes: List<OcrBox>, w: Int, h: Int): Triple<String?, String?, Rect?> {
+    // Dark Mode va Light Mode da aktiv nomini 100% aniq o'qish (OCR + Nodes + Oq tavsif satri zaxirasi!)
+    private fun extractChartHeaderSymbol(nodes: List<NodeInfo>, boxes: List<OcrBox>, w: Int, h: Int): Triple<String?, String?, Rect?> {
+        val yMin = (h * 0.155).toInt()
+        val yMax = (h * 0.235).toInt()
+        val xMax = (w * 0.52).toInt()
+
+        val candidates = mutableListOf<OcrBox>()
+        for (n in nodes) {
+            if (n.rect.top in yMin..yMax && n.rect.centerX() < xMax) {
+                candidates.add(OcrBox(n.text, n.upper, n.rect))
+            }
+        }
         for (b in boxes) {
-            if (b.rect.top in (h * 0.162).toInt()..(h * 0.205).toInt() &&
-                b.rect.centerX() < w * 0.45 &&
-                !b.upper.contains("SELL") && !b.upper.contains("BUY")
-            ) {
-                symTfRegex.find(b.text)?.let {
-                    val s = it.groupValues[1]
-                    val tf = it.groupValues[2].takeIf { t -> t.isNotBlank() }
-                    return Triple(s, tf, b.rect)
+            if (b.rect.top in yMin..yMax && b.rect.centerX() < xMax) {
+                candidates.add(b)
+            }
+        }
+
+        var detectedTf: String? = null
+        for (c in candidates) {
+            if (c.upper.contains("SELL") || c.upper.contains("BUY")) continue
+            symTfRegex.find(c.text)?.let { m ->
+                val rawSym = m.groupValues[1]
+                val tf = m.groupValues[2].takeIf { t -> t.isNotBlank() }
+                if (tf != null) detectedTf = tf
+
+                // OCR xatolarini to'g'irlash (0->O, 1->I) va 8 aktivdan tekshirish
+                val fixed = rawSym.uppercase(Locale.US).replace('0', 'O').replace('1', 'I')
+                val allowedBase = MarketIntelEngine.normalizeBase(fixed)
+                if (allowedBase.isNotEmpty()) {
+                    return Triple("${allowedBase}m", tf ?: detectedTf, c.rect)
+                }
+                if (rawSym.length >= 6 && rawSym.take(5).all { it.isLetter() } &&
+                    rawSym.uppercase(Locale.US) !in listOf("CRUDE", "DOLLAR", "BITCOIN", "SILVER", "POUND", "JAPANESE")
+                ) {
+                    return Triple(rawSym, tf ?: detectedTf, c.rect)
                 }
             }
         }
-        return Triple(null, null, null)
+
+        // ZAXIRA (Dark Mode da ko'k aktiv nomi o'qilmay qolsa, tagidagi oq tavsif satridan aniqlash!)
+        val descText = candidates.joinToString(" ") { it.upper }
+        val fallbackSym = when {
+            descText.contains("CRUDE OIL") || descText.contains("WTI") -> "USOILm"
+            descText.contains("GOLD") -> "XAUUSDm"
+            descText.contains("SILVER") -> "XAGUSDm"
+            descText.contains("BITCOIN") -> "BTCUSDm"
+            descText.contains("ETHEREUM") && descText.contains("BITCOIN") -> "ETHBTCm"
+            descText.contains("EURO") && descText.contains("DOLLAR") -> "EURUSDm"
+            descText.contains("POUND") || descText.contains("BRITAIN") -> "GBPUSDm"
+            descText.contains("YEN") -> "USDJPYm"
+            else -> null
+        }
+        if (fallbackSym != null) {
+            val topRect = candidates.minByOrNull { it.rect.top }?.rect
+            return Triple(fallbackSym, detectedTf, topRect)
+        }
+
+        return Triple(null, detectedTf, null)
     }
 
     private fun detectMt5Screen(
@@ -516,7 +556,6 @@ class Mt5AccessibilityService : AccessibilityService() {
         val full = boxes.joinToString(" ") { it.upper }
         val hasTopBtns = hasChartTradeBar(boxes, w, h)
 
-        // Agar vaqtincha tizim/overlay fokusda bo'lsa, lekin MT5 top-bar ko'rinib tursa — kadrni tashlab yubormaslik!
         val effectivePkg = if ((pkg.isBlank() || pkg.contains("turbotrader", true) || pkg.contains("systemui", true)) && hasTopBtns) {
             "net.metaquotes.metatrader5"
         } else pkg
@@ -541,7 +580,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             openSignalStreak = 0
         }
 
-        // 1-USTUVORLIK: Guruhli yopish jarayoni
         if (closeStage != CloseStage.IDLE && System.currentTimeMillis() - closeStartedAt > 10_000L) {
             resetClose()
         }
@@ -552,7 +590,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        // 2-USTUVORLIK: Avtonom 8-aktiv almashish jarayoni
         if (switchStage != SwitchStage.IDLE && System.currentTimeMillis() - switchStartedAt > 10_000L) {
             if (targetSwitchBase.isNotEmpty()) unavailableBases[targetSwitchBase] = System.currentTimeMillis() + 300_000L
             lastSwitchAttemptTime = System.currentTimeMillis()
@@ -570,8 +607,8 @@ class Mt5AccessibilityService : AccessibilityService() {
             screenContextLabel = "Bozor yopiq"
             screenInsightLine = "Bu aktivda bozor yopiq"
             lastStatusMsg = "Faol 8 aktivdan biriga o‘tilmoqda..."
-            val (symClosed, _, _) = extractChartHeaderSymbol(boxes, w, h)
-            val closedBase = MarketIntelEngine.normalizeBase(symClosed)
+            val (symClosed, _, _) = extractChartHeaderSymbol(nodes, boxes, w, h)
+            val closedBase = MarketIntelEngine.normalizeBase(symClosed ?: lastObservedChartSym)
             if (closedBase.isNotEmpty()) unavailableBases[closedBase] = System.currentTimeMillis() + 300_000L
             if (isTurboRunning && autoSwitchAssetEnabled && screen == Mt5Screen.CHART && !positionsLockedInMemory) {
                 if (tryStartAutoSwitch(closedBase, 0, forceLeaveCurrent = true)) {
@@ -720,7 +757,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        // 3. GRAFIK (CHART) OYNASI: Dark & Light mode aniq PnL o'qish
+        // 3. GRAFIK (CHART) OYNASI
         val (totalChartPnl, hasOpenPosOnChart, inferredCount) = extractChartPnlStrict(bmp, scale, nodes, boxes, w, h)
         liveFloatingPnlValue = totalChartPnl
         liveFloatingPnl = totalChartPnl?.let { fmtUsd(it) } ?: ""
@@ -770,7 +807,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             lastCloseDir = ""
         }
 
-        // 4. SELL / BUY tugmalari (Y-o'qi aralashuvisiz aniq qirqib olish!)
+        // 4. SELL / BUY tugmalari
         var sellRect: Rect? = null
         var buyRect: Rect? = null
         val sellParts = mutableListOf<OcrBox>()
@@ -786,19 +823,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
         }
 
-        val (sym, tf, symRect) = extractChartHeaderSymbol(boxes, w, h)
-        if (symRect != null) lastSymRect = symRect
-
-        val nowMs = System.currentTimeMillis()
-        if (!sym.isNullOrBlank()) {
-            val symUpper = sym.uppercase(Locale.US)
-            if (lastObservedChartSym.isNotEmpty() && symUpper != lastObservedChartSym && nowMs - lastBotSwitchCompletedAt > 5_000L) {
-                manualHoldUntilMs = if (MarketIntelEngine.isAllowedAsset(sym)) nowMs + 90_000L else nowMs + 10_000L
-                openSignalStreak = 0
-            }
-            lastObservedChartSym = symUpper
-        }
-
         val sJoin = sellParts.sortedBy { it.rect.left }.joinToString("") { it.upper.replace("SELL", "") }
         val bJoin = buyParts.sortedBy { it.rect.left }.joinToString("") { it.upper.replace("BUY", "") }
         var bid = parsePrice(sJoin)
@@ -810,34 +834,57 @@ class Mt5AccessibilityService : AccessibilityService() {
             needXRayNextScan = isTurboRunning
             openSignalStreak = 0
             screenContextLabel = "Grafik (Tugmalar kutilmoqda)"
-            lastStatusMsg = if (isTurboRunning) "Tugmalar tekshirilmoqda..." else "APEX v18.0 QUANT — ▶ START bosing"
+            lastStatusMsg = if (isTurboRunning) "Tugmalar tekshirilmoqda..." else "APEX v18.1 QUANT — ▶ START bosing"
             return
         }
 
+        if (bid <= 0.0) bid = ask
+        if (ask <= 0.0) ask = bid
+        if (bid <= 0.0 || ask < bid || (ask - bid) / bid > 0.05) return
+
+        // Aktiv nomini o'qish + Narx mos kelsa xotiradan saqlab qolish (miltillashga 100% barham!)
+        val (readSym, readTf, symRect) = extractChartHeaderSymbol(nodes, boxes, w, h)
+        if (symRect != null) lastSymRect = symRect
+        if (!readTf.isNullOrBlank()) lastObservedChartTf = readTf
+
+        val nowMs = System.currentTimeMillis()
+        val samePriceBand = lastObservedChartPrice > 0.0 && abs(bid - lastObservedChartPrice) / lastObservedChartPrice < 0.05
+        val sym: String? = when {
+            !readSym.isNullOrBlank() -> readSym
+            lastObservedChartSym.isNotEmpty() && samePriceBand -> lastObservedChartSym
+            else -> null
+        }
+
         if (sym.isNullOrBlank()) {
-            needXRayNextScan = isTurboRunning
+            needXRayNextScan = false
             openSignalStreak = 0
             screenContextLabel = "Grafik (Aktiv o‘qilmoqda)"
-            lastStatusMsg = "Aktiv nomi aniqlanmoqda (panelni pastroqqa tushiring)..."
+            lastStatusMsg = "Aktiv nomi aniqlanmoqda..."
             return
         }
+
+        val symUpper = sym.uppercase(Locale.US)
+        if (lastObservedChartSym.isNotEmpty() && symUpper != lastObservedChartSym.uppercase(Locale.US) && nowMs - lastBotSwitchCompletedAt > 5_000L) {
+            manualHoldUntilMs = if (MarketIntelEngine.isAllowedAsset(sym)) nowMs + 90_000L else nowMs + 10_000L
+            openSignalStreak = 0
+        }
+        lastObservedChartSym = sym
+        lastObservedChartPrice = bid
 
         val barTop = min(sellRect.top, buyRect.top) - 18
         val barBot = max(sellRect.bottom, buyRect.bottom) + 18
         val lot = extractLotValue(nodes, boxes, w, barTop, barBot)
 
         needXRayNextScan = false
-        screenContextLabel = "$sym (${tf ?: "M5"}) [X3]"
-        if (bid <= 0.0) bid = ask
-        if (ask <= 0.0) ask = bid
-        if (bid <= 0.0 || ask < bid || (ask - bid) / bid > 0.05) return
+        val tf = readTf ?: lastObservedChartTf
+        screenContextLabel = "$sym ($tf) [X3]"
 
         val sig = TurboEngine.onExnessTick(sym, tf, lot, bid, ask)
         latestSignal = sig
 
         if (!isTurboRunning) {
             openSignalStreak = 0
-            lastStatusMsg = "APEX v18.0 (${sig.confidence}%) — ▶ START bosing"
+            lastStatusMsg = "APEX v18.1 (${sig.confidence}%) — ▶ START bosing"
             return
         }
 
@@ -849,7 +896,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        // Internet uzilgan bo'lsa — yangi bitim ochmasdan qayta ulanishni kutish
         if (!MarketIntelEngine.isNetworkOnline) {
             openSignalStreak = 0
             lastStatusMsg = "🌐 Internet uzildi — qayta ulanish kutilmoqda..."
@@ -1018,14 +1064,15 @@ class Mt5AccessibilityService : AccessibilityService() {
 
             SwitchStage.VERIFY_SWITCHED -> {
                 if (screen == Mt5Screen.CHART) {
-                    val (newSym, _, _) = extractChartHeaderSymbol(boxes, w, h)
+                    val (newSym, _, _) = extractChartHeaderSymbol(nodes, boxes, w, h)
                     val newBase = MarketIntelEngine.normalizeBase(newSym)
                     val now = System.currentTimeMillis()
                     lastSwitchTime = now
                     lastSwitchAttemptTime = now
                     lastBotSwitchCompletedAt = now
                     if (newBase == targetSwitchBase || newBase.isNotEmpty()) {
-                        if (!newSym.isNullOrBlank()) lastObservedChartSym = newSym.uppercase(Locale.US)
+                        if (!newSym.isNullOrBlank()) lastObservedChartSym = newSym
+                        lastObservedChartPrice = 0.0
                         openSignalStreak = 0
                         beep(true)
                         lastStatusMsg = "✅ O‘tildi: ${newSym ?: targetSwitchLabel} — Quant tahlil faol!"
@@ -1412,7 +1459,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
     }
 
-    // Light va Dark Mode da pastki o'rta PnL (`-0.15`) va grafik chizig'ini 100% aniq o'qish
     private fun extractChartPnlStrict(
         bmp: Bitmap, scale: Float, nodes: List<NodeInfo>, boxes: List<OcrBox>, w: Int, h: Int
     ): Triple<Double?, Boolean, Int> {
