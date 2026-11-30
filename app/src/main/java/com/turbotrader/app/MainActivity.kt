@@ -32,7 +32,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("TurboTrader v7.0 Research RC1", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("TurboTrader X v8.0 Lab RC1", 22f, "#00E676", true, Gravity.CENTER))
         root.addView(label("VWAP + SUPERTREND + ADX + ANTI-FREEZE", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
@@ -167,7 +167,7 @@ class MainActivity : AppCompatActivity() {
                         "Rejim: %s %s | Ball: %d/100 | ADX: %.0f\nLot: %.2f | RSI: %.1f | ST: %.0f\nIzoh: %s",
                         sig.regime.shortLabel, sig.strategyTag, sig.confidence, sig.adx,
                         sig.detectedLot, sig.rsi, sig.stochK, sig.reasoning
-                    ) + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.researchSummary ?: "Reference research: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.forecastSummary ?: "M5 prognoz: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.validationSummary ?: "PROFIT: ma’lumot yo‘q")
+                    ) + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.researchSummary ?: "Reference research: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.forecastSummary ?: "M5 prognoz: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.validationSummary ?: "PROFIT: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.institutionalSummary ?: "X LAB: ma’lumot yo‘q")
                 } else { indTv.text = Mt5AccessibilityService.screenContextLabel }
                 delay(600)
             }
