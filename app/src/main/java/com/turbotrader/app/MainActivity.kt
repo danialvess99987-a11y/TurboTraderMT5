@@ -23,6 +23,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        MarketIntelEngine.bindNetworkMonitor(applicationContext)
         MarketIntelEngine.start()
 
         val root = LinearLayout(this).apply {
@@ -31,8 +32,8 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("APEX QUANT v17.0 PRO", 22f, "#00E676", true, Gravity.CENTER))
-        root.addView(label("8 AKTIV AVTO-ALMASHUV + X3 (+$1.50 / -$6.00)", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
+        root.addView(label("APEX QUANT v18.0 PRO", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("VWAP + SUPERTREND + ADX + ANTI-FREEZE", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -87,7 +88,7 @@ class MainActivity : AppCompatActivity() {
             Mt5AccessibilityService.stopLossUsd = slVals[it]
         })
 
-        card.addView(label("🧠 STRATEGIYA VA LOT HIMOYASI (X3 DOIMIY)", 11.5f, "#38BDF8", true).apply { setPadding(0, 14, 0, 8) })
+        card.addView(label("🧠 QUANT STRATEGIYA VA LOT HIMOYASI (X3)", 11.5f, "#38BDF8", true).apply { setPadding(0, 14, 0, 8) })
 
         val modes = BrainMode.values()
         card.addView(spinner(modes.map { it.title }, 0) { TurboEngine.brainMode = modes[it]; TurboEngine.reset() })
@@ -123,11 +124,12 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
         card.addView(gap())
-        card.addView(actionBtn("3. APEX v17.0 YOQISH VA MT5 OCHISH", "#00E676", Color.BLACK, true) {
+        card.addView(actionBtn("3. APEX v18.0 YOQISH VA MT5 OCHISH", "#00E676", Color.BLACK, true) {
             if (!Settings.canDrawOverlays(this)) { Toast.makeText(this, "Avval 1-tugma ruxsatini bering!", Toast.LENGTH_LONG).show(); return@actionBtn }
             if (Mt5AccessibilityService.instance == null) { Toast.makeText(this, "Avval 2-tugma ruxsatini yoqing!", Toast.LENGTH_LONG).show(); return@actionBtn }
             Mt5AccessibilityService.isTurboRunning = false
             Mt5AccessibilityService.ordersPerSignal = 3
+            MarketIntelEngine.forceRefreshNow()
             val si = Intent(this, FloatingOverlayService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(si) else startService(si)
             packageManager.getLaunchIntentForPackage("net.metaquotes.metatrader5")?.let { startActivity(it) }
@@ -145,20 +147,21 @@ class MainActivity : AppCompatActivity() {
             while (isActive) {
                 val ov = if (Settings.canDrawOverlays(this@MainActivity)) "✓ YOQILGAN" else "✕ YO‘Q"
                 val ac = if (Mt5AccessibilityService.instance != null) "✓ YOQILGAN" else "✕ YO‘Q"
+                val net = if (MarketIntelEngine.isNetworkOnline) "✓ ONLAYN" else "⚠ UZILGAN"
                 val sig = Mt5AccessibilityService.latestSignal
                 val cur = if (sig != null) "${sig.symbol} (${sig.timeframe}): ${TurboEngine.formatPrice(sig.bid)} / ${TurboEngine.formatPrice(sig.ask)}" else Mt5AccessibilityService.screenContextLabel
 
                 metricsTv.text = String.format(
                     Locale.US,
-                    "Ekran paneli: %s | MT5: %s\nOchilgan: %d | Yopilgan: %d TP / %d SL\nSessiya sof natija: %+.2f USD\nTavsiya: %s\nOyna: %s",
-                    ov, ac, Mt5AccessibilityService.tradesExecutedCount, Mt5AccessibilityService.tpClosedCount,
+                    "Panel: %s | MT5: %s | Net: %s\nOchilgan: %d | Yopilgan: %d TP / %d SL\nSessiya sof natija: %+.2f USD\nTavsiya: %s\nOyna: %s",
+                    ov, ac, net, Mt5AccessibilityService.tradesExecutedCount, Mt5AccessibilityService.tpClosedCount,
                     Mt5AccessibilityService.slClosedCount, Mt5AccessibilityService.sessionNetPnlUsd, TurboEngine.getBestRecommendation(), cur
                 )
                 if (sig != null) {
                     indTv.text = String.format(
                         Locale.US,
-                        "Rejim: %s | Kuch: %d%% | Tarix: %d%%\nLot: %.2f | RSI: %.1f | ST: %.0f\nIzoh: %s",
-                        sig.regime.shortLabel, sig.confidence, sig.historicalEdgePct,
+                        "Rejim: %s %s | Kuch: %d%% | ADX: %.0f\nLot: %.2f | RSI: %.1f | ST: %.0f\nIzoh: %s",
+                        sig.regime.shortLabel, sig.strategyTag, sig.confidence, sig.adx,
                         sig.detectedLot, sig.rsi, sig.stochK, sig.reasoning
                     )
                 }
