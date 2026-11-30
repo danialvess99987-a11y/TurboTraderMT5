@@ -1,10 +1,8 @@
 package com.turbotrader.app
 
 import java.util.Locale
-import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.sqrt
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.*
 
 enum class BrainMode(val title: String) {
     AUTONOMOUS("🧠 ONGLI AVTO (AI Rejim)"),
@@ -21,458 +19,288 @@ enum class MarketRegime(val shortLabel: String) {
     WARMING("TAHLIL ⏳")
 }
 
-data class MicroBar(
-    val open: Double,
-    var high: Double,
-    var low: Double,
-    var close: Double,
-    var ticks: Int
-)
+data class MicroBar(val open: Double, var high: Double, var low: Double, var close: Double, var ticks: Int)
+data class HistPattern(val regime: MarketRegime, val rsiZ: Int, val bbZ: Int, val macdD: Int, val entry: Double, var ticks: Int = 0, var done: Boolean = false, var up: Boolean = false)
+data class QuoteRawItem(val symbol: String, val bid: Double, val ask: Double, val dayLow: Double, val dayHigh: Double)
+data class AssetScanResult(val symbol: String, val bid: Double, val ask: Double, val score: Int, val summary: String)
 
 data class ExnessSignal(
-    val symbol: String,
-    val timeframe: String,
-    val detectedLot: Double,
-    val bid: Double,
-    val ask: Double,
-    val spread: Double,
-    val ema9: Double,
-    val ema21: Double,
-    val ema50: Double,
-    val rsi: Double,
-    val stochK: Double,
-    val stochD: Double,
-    val bbPercent: Double,
-    val macdHist: Double,
-    val atr: Double,
-    val regime: MarketRegime,
-    val confidence: Int,
-    val reasoning: String,
-    val tickCount: Int,
-    val minTicksRequired: Int,
-    val action: String // "BUY", "SELL", "WAIT", "WARMING", "SPREAD_HIGH", "LOT_BLOCKED"
+    val symbol: String, val timeframe: String, val detectedLot: Double,
+    val bid: Double, val ask: Double, val spread: Double,
+    val ema9: Double, val ema21: Double, val ema50: Double,
+    val rsi: Double, val stochK: Double, val stochD: Double,
+    val bbPercent: Double, val macdHist: Double, val atr: Double,
+    val supportLevel: Double, val resistanceLevel: Double,
+    val historicalEdgePct: Int, val regime: MarketRegime,
+    val confidence: Int, val reasoning: String,
+    val tickCount: Int, val minTicksRequired: Int, val action: String
 )
 
 object TurboEngine {
 
-    private val tickPrices = mutableListOf<Double>()
-    private val bars = mutableListOf<MicroBar>()
-    private var currentSymbol = "EXNESS MT5"
-    private var currentTimeframe = "M5"
-    private var outlierStreak = 0
+    private class SymMem {
+        val prices = mutableListOf<Double>()
+        val bars = mutableListOf<MicroBar>()
+        val patterns = mutableListOf<HistPattern>()
+        var outliers = 0
+        var lastQuoteBid = 0.0
+        var quoteMom = 50
+    }
 
-    var brainMode: BrainMode = BrainMode.AUTONOMOUS
-    var maxAllowedLot: Double = 0.05
-    var minTicks: Int = 12
+    private val memMap = ConcurrentHashMap<String, SymMem>()
+    private var curSym = "EXNESS MT5"
+    private var curTf = "M5"
+
+    var brainMode = BrainMode.AUTONOMOUS
+    var maxAllowedLot = 0.05
+    var minConfidenceThreshold = 80
+    var minTicks = 12
+
+    @Volatile var bestAssetSummary = "Kotirovki oynasini oching"
+    @Volatile var bestAssetSymbol = ""
+    @Volatile var bestAssetScore = 0
 
     fun reset() {
-        synchronized(tickPrices) {
-            tickPrices.clear()
-            bars.clear()
-            outlierStreak = 0
-        }
+        memMap[curSym]?.let { synchronized(it) { it.prices.clear(); it.bars.clear(); it.outliers = 0 } }
     }
 
-    fun formatPrice(price: Double): String {
-        if (price <= 0.0) return "---"
+    fun formatPrice(p: Double): String {
+        if (p <= 0.0) return "---"
         return when {
-            price >= 10000.0 && price == price.toLong().toDouble() -> String.format(Locale.US, "%.0f", price)
-            price >= 100.0 -> String.format(Locale.US, "%.2f", price)
-            price >= 1.0 -> String.format(Locale.US, "%.5f", price)
-            else -> String.format(Locale.US, "%.6f", price)
+            p >= 10000.0 && p == p.toLong().toDouble() -> String.format(Locale.US, "%.0f", p)
+            p >= 100.0 -> String.format(Locale.US, "%.2f", p)
+            p >= 1.0 -> String.format(Locale.US, "%.5f", p)
+            else -> String.format(Locale.US, "%.6f", p)
         }
     }
 
-    fun onExnessTick(
-        symbol: String?,
-        timeframe: String?,
-        detectedLot: Double,
-        bid: Double,
-        ask: Double
-    ): ExnessSignal {
-        if (!symbol.isNullOrBlank() && symbol != currentSymbol) {
-            currentSymbol = symbol
-            reset()
+    fun updateQuotesScan(items: List<QuoteRawItem>): List<AssetScanResult> {
+        val out = mutableListOf<AssetScanResult>()
+        for (it in items) {
+            if (it.bid <= 0.0 || it.ask < it.bid) continue
+            val spPct = ((it.ask - it.bid) / it.bid) * 100.0
+            if (spPct > 0.35) continue
+            val m = memMap.getOrPut(it.symbol) { SymMem() }
+            var sc = 50 + when { spPct <= 0.02 -> 35; spPct <= 0.05 -> 26; spPct <= 0.12 -> 15; else -> 5 }
+            if (it.dayHigh > it.dayLow && it.dayLow > 0.0) {
+                if (((it.dayHigh - it.dayLow) / it.dayLow) * 100.0 >= 0.4) sc += 15
+                val pos = (it.bid - it.dayLow) / (it.dayHigh - it.dayLow)
+                sc += if (pos >= 0.80 || pos <= 0.20) 15 else 8
+            }
+            m.quoteMom = if (m.lastQuoteBid > 0.0 && it.bid != m.lastQuoteBid) min(100, m.quoteMom + 12) else max(40, m.quoteMom - 2)
+            m.lastQuoteBid = it.bid
+            if (m.quoteMom >= 60) sc += 15
+            val fSc = sc.coerceIn(10, 99)
+            out.add(AssetScanResult(it.symbol, it.bid, it.ask, fSc, if (fSc >= 82) "Zo‘r impuls" else "Faol"))
         }
-        if (!timeframe.isNullOrBlank()) {
-            currentTimeframe = timeframe
+        val sorted = out.sortedByDescending { it.score }
+        sorted.firstOrNull()?.let {
+            bestAssetSymbol = it.symbol; bestAssetScore = it.score
+            bestAssetSummary = "${it.symbol} (${it.score}% - ${it.summary})"
         }
+        return sorted
+    }
 
-        val cleanBid = if (bid > 0.0) bid else ask
-        val cleanAsk = if (ask > 0.0) ask else bid
-        val mid = (cleanBid + cleanAsk) / 2.0
-        val spread = max(0.0, cleanAsk - cleanBid)
+    fun onExnessTick(symbol: String?, timeframe: String?, lot: Double, bid: Double, ask: Double): ExnessSignal {
+        if (!symbol.isNullOrBlank()) curSym = symbol
+        if (!timeframe.isNullOrBlank()) curTf = timeframe
+        val m = memMap.getOrPut(curSym) { SymMem() }
+        val cBid = if (bid > 0.0) bid else ask
+        val cAsk = if (ask > 0.0) ask else bid
+        val mid = (cBid + cAsk) / 2.0
+        val spread = max(0.0, cAsk - cBid)
 
-        synchronized(tickPrices) {
-            // OCR xato raqam sakrashidan himoya (Median/Outlier Guard)
-            if (tickPrices.size >= 3) {
-                val lastValid = tickPrices.last()
-                val jumpRatio = abs(mid - lastValid) / lastValid
-                if (jumpRatio > 0.03) {
-                    outlierStreak++
-                    if (outlierStreak < 3) {
-                        // Xato kadrni e'tiborsiz qoldiramiz
-                        val fallback = Mt5AccessibilityService.latestSignal
-                        if (fallback != null) return fallback
-                    } else {
-                        // Haqiqiy keskin o'zgarish tasdiqlandi
-                        reset()
-                    }
+        synchronized(m) {
+            if (m.prices.size >= 3) {
+                val prev = m.prices.last()
+                if (abs(mid - prev) / prev > 0.03) {
+                    if (++m.outliers < 3) Mt5AccessibilityService.latestSignal?.takeIf { it.symbol == curSym }?.let { return it }
+                    else { m.prices.clear(); m.bars.clear(); m.outliers = 0 }
+                } else m.outliers = 0
+            }
+
+            val barTicks = when (curTf) { "M1" -> 3; "M5" -> 4; else -> 5 }
+            if (m.prices.isEmpty() || m.prices.last() != mid) {
+                m.prices.add(mid)
+                if (m.prices.size > 360) m.prices.removeAt(0)
+                for (p in m.patterns) if (!p.done && ++p.ticks >= 8) { p.done = true; p.up = mid > p.entry }
+
+                if (m.bars.isEmpty() || m.bars.last().ticks >= barTicks) {
+                    m.bars.add(MicroBar(mid, mid, mid, mid, 1))
+                    if (m.bars.size > 90) m.bars.removeAt(0)
                 } else {
-                    outlierStreak = 0
+                    m.bars.last().apply { high = max(high, mid); low = min(low, mid); close = mid; ticks++ }
                 }
             }
 
-            // Taymfreyimga qarab mikro-shamcha o'lchamini moslash
-            val ticksPerBar = when (currentTimeframe) {
-                "M1" -> 3
-                "M5" -> 4
-                else -> 5
+            val cnt = m.prices.size
+            if (cnt < minTicks) {
+                return ExnessSignal(curSym, curTf, lot, cBid, cAsk, spread, mid, mid, mid, 50.0, 50.0, 50.0, 0.5, 0.0, 0.0, mid, mid, 50, MarketRegime.WARMING, 0, "$curSym tarixi yig‘ilmoqda ($cnt/$minTicks)...", cnt, minTicks, "WARMING")
             }
 
-            if (tickPrices.isEmpty() || tickPrices.last() != mid) {
-                tickPrices.add(mid)
-                if (tickPrices.size > 360) {
-                    tickPrices.removeAt(0)
-                }
+            val ema9 = calcEma(m.prices, 9)
+            val ema21 = calcEma(m.prices, min(21, cnt))
+            val ema50 = calcEma(m.prices, min(50, cnt))
+            val prevP = m.prices.dropLast(1)
+            val rsi = calcRsi(m.prices, min(14, cnt - 1))
+            val prevRsi = calcRsi(prevP, min(14, prevP.size - 1))
+            val (stK, stD) = calcStoch(m.bars, m.prices, 14)
+            val (bbPct, bbBw) = calcBb(m.prices, min(20, cnt))
+            val (macd, prevMacd) = calcMacd(m.prices)
+            val atr = calcAtr(m.bars, 14)
+            val look = m.prices.takeLast(min(60, cnt))
+            val sup = look.minOrNull() ?: mid
+            val res = look.maxOrNull() ?: mid
 
-                if (bars.isEmpty() || bars.last().ticks >= ticksPerBar) {
-                    bars.add(MicroBar(mid, mid, mid, mid, 1))
-                    if (bars.size > 90) {
-                        bars.removeAt(0)
-                    }
-                } else {
-                    val lastBar = bars.last()
-                    lastBar.high = max(lastBar.high, mid)
-                    lastBar.low = min(lastBar.low, mid)
-                    lastBar.close = mid
-                    lastBar.ticks += 1
-                }
+            if (lot > 0.0 && lot > maxAllowedLot) {
+                return ExnessSignal(curSym, curTf, lot, cBid, cAsk, spread, ema9, ema21, ema50, rsi, stK, stD, bbPct, macd, atr, sup, res, 50, MarketRegime.VOLATILE_DANGER, 0, "XAVF: Lot ($lot) limitdan ($maxAllowedLot) katta!", cnt, minTicks, "LOT_BLOCKED")
+            }
+            if (atr > 0.0 && spread > atr * 2.4 && m.bars.size >= 8) {
+                return ExnessSignal(curSym, curTf, lot, cBid, cAsk, spread, ema9, ema21, ema50, rsi, stK, stD, bbPct, macd, atr, sup, res, 50, MarketRegime.VOLATILE_DANGER, 0, "Himoya: Spred qimmat, kutilmoqda...", cnt, minTicks, "SPREAD_HIGH")
             }
 
-            val count = tickPrices.size
-            if (count < minTicks) {
-                return ExnessSignal(
-                    symbol = currentSymbol,
-                    timeframe = currentTimeframe,
-                    detectedLot = detectedLot,
-                    bid = cleanBid,
-                    ask = cleanAsk,
-                    spread = spread,
-                    ema9 = mid,
-                    ema21 = mid,
-                    ema50 = mid,
-                    rsi = 50.0,
-                    stochK = 50.0,
-                    stochD = 50.0,
-                    bbPercent = 0.5,
-                    macdHist = 0.0,
-                    atr = 0.0,
-                    regime = MarketRegime.WARMING,
-                    confidence = 0,
-                    reasoning = "Bozor ritmi o‘rganilmoqda ($count/$minTicks tik)...",
-                    tickCount = count,
-                    minTicksRequired = minTicks,
-                    action = "WARMING"
-                )
-            }
-
-            // 8 ta indikator hisob-kitobi
-            val ema9 = calculateEMA(tickPrices, 9)
-            val ema21 = calculateEMA(tickPrices, min(21, count))
-            val ema50 = calculateEMA(tickPrices, min(50, count))
-
-            val prevPrices = tickPrices.dropLast(1)
-            val prevEma9 = calculateEMA(prevPrices, 9)
-            val prevEma21 = calculateEMA(prevPrices, min(21, prevPrices.size))
-
-            val rsi = calculateRSI(tickPrices, min(14, count - 1))
-            val prevRsi = calculateRSI(prevPrices, min(14, prevPrices.size - 1))
-
-            val (stochK, stochD) = calculateStochastic(bars, tickPrices, 14)
-            val (bbPercent, bbBandwidth) = calculateBollinger(tickPrices, min(20, count), 2.0)
-            val (macdHist, prevMacdHist) = calculateMACD(tickPrices)
-            val atr = calculateATR(bars, 14)
-
-            // 1. Lot xavfsizlik tekshiruvi
-            if (detectedLot > 0.0 && detectedLot > maxAllowedLot) {
-                return ExnessSignal(
-                    symbol = currentSymbol,
-                    timeframe = currentTimeframe,
-                    detectedLot = detectedLot,
-                    bid = cleanBid,
-                    ask = cleanAsk,
-                    spread = spread,
-                    ema9 = ema9,
-                    ema21 = ema21,
-                    ema50 = ema50,
-                    rsi = rsi,
-                    stochK = stochK,
-                    stochD = stochD,
-                    bbPercent = bbPercent,
-                    macdHist = macdHist,
-                    atr = atr,
-                    regime = MarketRegime.VOLATILE_DANGER,
-                    confidence = 0,
-                    reasoning = "XAVF: MT5 lot ($detectedLot) limitdan ($maxAllowedLot) katta!",
-                    tickCount = count,
-                    minTicksRequired = minTicks,
-                    action = "LOT_BLOCKED"
-                )
-            }
-
-            // 2. Spread himoya filtri
-            if (atr > 0.0 && spread > atr * 2.8 && bars.size >= 8) {
-                return ExnessSignal(
-                    symbol = currentSymbol,
-                    timeframe = currentTimeframe,
-                    detectedLot = detectedLot,
-                    bid = cleanBid,
-                    ask = cleanAsk,
-                    spread = spread,
-                    ema9 = ema9,
-                    ema21 = ema21,
-                    ema50 = ema50,
-                    rsi = rsi,
-                    stochK = stochK,
-                    stochD = stochD,
-                    bbPercent = bbPercent,
-                    macdHist = macdHist,
-                    atr = atr,
-                    regime = MarketRegime.VOLATILE_DANGER,
-                    confidence = 0,
-                    reasoning = "Himoya: Exness spredi kengaygan, kutilmoqda...",
-                    tickCount = count,
-                    minTicksRequired = minTicks,
-                    action = "SPREAD_HIGH"
-                )
-            }
-
-            // 3. Bozor rejimini ongli aniqlash (Trend vs Flet)
-            val emaGap = abs(ema9 - ema21)
-            val trendThreshold = if (atr > 0.0) atr * 0.35 else mid * 0.00015
-            val regime = when {
-                ema9 > ema21 && ema21 >= ema50 && emaGap >= trendThreshold -> MarketRegime.STRONG_UP
-                ema9 < ema21 && ema21 <= ema50 && emaGap >= trendThreshold -> MarketRegime.STRONG_DOWN
-                bbBandwidth < 0.0015 || emaGap < trendThreshold -> MarketRegime.RANGING
+            val gap = abs(ema9 - ema21)
+            val thr = if (atr > 0.0) atr * 0.35 else mid * 0.00015
+            val reg = when {
+                ema9 > ema21 && ema21 >= ema50 && gap >= thr -> MarketRegime.STRONG_UP
+                ema9 < ema21 && ema21 <= ema50 && gap >= thr -> MarketRegime.STRONG_DOWN
+                bbBw < 0.0015 || gap < thr -> MarketRegime.RANGING
                 ema9 > ema21 -> MarketRegime.STRONG_UP
                 else -> MarketRegime.STRONG_DOWN
             }
 
-            // Oxirgi 3 tik momentumi
-            val p1 = tickPrices[count - 3]
-            val p2 = tickPrices[count - 2]
-            val p3 = tickPrices[count - 1]
-            val tickUp = p3 > p2 && p2 >= p1
-            val tickDown = p3 < p2 && p2 <= p1
-
-            // 4. Vaznli ishonch ballari (0..100%)
-            var buyScore = 0
-            var sellScore = 0
-            val buyReasons = mutableListOf<String>()
-            val sellReasons = mutableListOf<String>()
-
-            // EMA 9/21/50 (25 ball)
-            if (ema9 > ema21) {
-                buyScore += if (mid > ema50) 25 else 18
-                buyReasons.add("EMA9>21")
-            } else if (ema9 < ema21) {
-                sellScore += if (mid < ema50) 25 else 18
-                sellReasons.add("EMA9<21")
+            val rZ = if (rsi < 35.0) 0 else if (rsi > 65.0) 2 else 1
+            val bZ = if (bbPct < 0.25) 0 else if (bbPct > 0.75) 2 else 1
+            val mD = if (macd >= 0.0) 1 else -1
+            if (m.patterns.isEmpty() || m.patterns.last().ticks >= 3) {
+                m.patterns.add(HistPattern(reg, rZ, bZ, mD, mid))
+                if (m.patterns.size > 120) m.patterns.removeAt(0)
             }
+            val matched = m.patterns.filter { it.done && it.regime == reg && it.macdD == mD && (it.rsiZ == rZ || it.bbZ == bZ) }
+            val upProb = if (matched.size >= 3) ((matched.count { it.up }.toDouble() / matched.size) * 100.0).toInt() else 55
+            val dnProb = if (matched.size >= 3) 100 - upProb else 55
 
-            // MACD Impuls (20 ball)
-            if (macdHist > 0.0 && macdHist >= prevMacdHist) {
-                buyScore += 20
-                buyReasons.add("MACD+")
-            } else if (macdHist < 0.0 && macdHist <= prevMacdHist) {
-                sellScore += 20
-                sellReasons.add("MACD-")
-            }
+            val upTick = m.prices[cnt - 1] > m.prices[cnt - 2] && m.prices[cnt - 2] >= m.prices[cnt - 3]
+            val dnTick = m.prices[cnt - 1] < m.prices[cnt - 2] && m.prices[cnt - 2] <= m.prices[cnt - 3]
+            val rng = max(atr, res - sup)
+            val roomRes = if (rng > 0.0) (res - mid) / rng else 0.5
+            val roomSup = if (rng > 0.0) (mid - sup) / rng else 0.5
 
-            // RSI va uning yo'nalishi (20 ball)
-            if ((rsi in 48.0..68.0 && rsi >= prevRsi) || rsi <= 28.0) {
-                buyScore += 20
-                buyReasons.add(String.format(Locale.US, "RSI %.0f", rsi))
-            }
-            if ((rsi in 32.0..52.0 && rsi <= prevRsi) || rsi >= 72.0) {
-                sellScore += 20
-                sellReasons.add(String.format(Locale.US, "RSI %.0f", rsi))
-            }
+            var bSc = 0; var sSc = 0
+            val bWhy = mutableListOf<String>(); val sWhy = mutableListOf<String>()
 
-            // Stochastic %K / %D (20 ball)
-            if (stochK > stochD && stochK < 80.0) {
-                buyScore += 20
-                buyReasons.add("Stoch▲")
-            } else if (stochK < stochD && stochK > 20.0) {
-                sellScore += 20
-                sellReasons.add("Stoch▼")
-            }
+            if (ema9 > ema21) { bSc += if (mid > ema50) 22 else 16; bWhy.add("EMA9>21") }
+            else if (ema9 < ema21) { sSc += if (mid < ema50) 22 else 16; sWhy.add("EMA9<21") }
 
-            // Bollinger Bands + Tik impulsi (15 ball)
-            if ((bbPercent <= 0.25 && tickUp) || (tickUp && bbPercent < 0.85)) {
-                buyScore += 15
-                buyReasons.add("Impuls▲")
-            }
-            if ((bbPercent >= 0.75 && tickDown) || (tickDown && bbPercent > 0.15)) {
-                sellScore += 15
-                sellReasons.add("Impuls▼")
-            }
+            if (macd > 0.0 && macd >= prevMacd) { bSc += 18; bWhy.add("MACD+") }
+            else if (macd < 0.0 && macd <= prevMacd) { sSc += 18; sWhy.add("MACD-") }
 
-            // 5. Tanlangan strategiya yoki Ongli Avto-rejim bo'yicha qaror
-            val effectiveStrategy = when (brainMode) {
-                BrainMode.AUTONOMOUS, BrainMode.SIGNAL_ONLY -> {
-                    if (regime == MarketRegime.RANGING) BrainMode.SNIPER_REVERSAL else BrainMode.TREND_HUNTER
-                }
-                else -> brainMode
-            }
+            if ((rsi in 48.0..68.0 && rsi >= prevRsi) || rsi <= 28.0) { bSc += 18; bWhy.add("RSI${rsi.toInt()}") }
+            if ((rsi in 32.0..52.0 && rsi <= prevRsi) || rsi >= 72.0) { sSc += 18; sWhy.add("RSI${rsi.toInt()}") }
 
-            val rawDecision = when (effectiveStrategy) {
+            if (stK > stD && stK < 80.0) { bSc += 17; bWhy.add("ST▲") }
+            else if (stK < stD && stK > 20.0) { sSc += 17; sWhy.add("ST▼") }
+
+            if (upProb >= 58) { bSc += 15; bWhy.add("Tarix:$upProb%") }
+            if (dnProb >= 58) { sSc += 15; sWhy.add("Tarix:$dnProb%") }
+
+            if (roomRes > 0.18 && upTick) bSc += 10 else if (roomRes <= 0.12 && reg != MarketRegime.STRONG_UP) bSc -= 15
+            if (roomSup > 0.18 && dnTick) sSc += 10 else if (roomSup <= 0.12 && reg != MarketRegime.STRONG_DOWN) sSc -= 15
+
+            bSc = bSc.coerceIn(0, 100); sSc = sSc.coerceIn(0, 100)
+            val strat = if (brainMode == BrainMode.AUTONOMOUS || brainMode == BrainMode.SIGNAL_ONLY) {
+                if (reg == MarketRegime.RANGING) BrainMode.SNIPER_REVERSAL else BrainMode.TREND_HUNTER
+            } else brainMode
+
+            val act = when (strat) {
                 BrainMode.TREND_HUNTER -> when {
-                    buyScore >= 75 && tickUp && bbPercent < 0.92 && rsi < 72.0 -> "BUY"
-                    sellScore >= 75 && tickDown && bbPercent > 0.08 && rsi > 28.0 -> "SELL"
+                    bSc >= minConfidenceThreshold && upTick && upProb >= 50 && rsi < 72.0 -> "BUY"
+                    sSc >= minConfidenceThreshold && dnTick && dnProb >= 50 && rsi > 28.0 -> "SELL"
                     else -> "WAIT"
                 }
                 BrainMode.SNIPER_REVERSAL -> when {
-                    bbPercent <= 0.20 && rsi <= 36.0 && stochK <= 32.0 && stochK > stochD -> "BUY"
-                    bbPercent >= 0.80 && rsi >= 64.0 && stochK >= 68.0 && stochK < stochD -> "SELL"
+                    bbPct <= 0.20 && rsi <= 36.0 && stK <= 32.0 && stK > stD && upProb >= 50 -> "BUY"
+                    bbPct >= 0.80 && rsi >= 64.0 && stK >= 68.0 && stK < stD && dnProb >= 50 -> "SELL"
                     else -> "WAIT"
                 }
                 else -> "WAIT"
             }
 
-            val topScore = max(buyScore, sellScore)
-            val reasonText = when {
-                rawDecision == "BUY" -> "BUY (${topScore}%): ${buyReasons.joinToString("+")}"
-                rawDecision == "SELL" -> "SELL (${topScore}%): ${sellReasons.joinToString("+")}"
-                buyScore > sellScore -> "Kuzatuv ▲ (${buyScore}%): ${buyReasons.joinToString("+")}"
-                sellScore > buyScore -> "Kuzatuv ▼ (${sellScore}%): ${sellReasons.joinToString("+")}"
-                else -> "Muvozanat: aniq impuls kutilmoqda"
+            val topSc = max(bSc, sSc)
+            val edge = if (bSc >= sSc) upProb else dnProb
+            if (topSc > bestAssetScore || bestAssetSymbol == curSym) {
+                bestAssetSymbol = curSym; bestAssetScore = max(topSc, 65)
+                bestAssetSummary = "$curSym ($bestAssetScore% - ${reg.shortLabel})"
             }
 
-            return ExnessSignal(
-                symbol = currentSymbol,
-                timeframe = currentTimeframe,
-                detectedLot = detectedLot,
-                bid = cleanBid,
-                ask = cleanAsk,
-                spread = spread,
-                ema9 = ema9,
-                ema21 = ema21,
-                ema50 = ema50,
-                rsi = rsi,
-                stochK = stochK,
-                stochD = stochD,
-                bbPercent = bbPercent,
-                macdHist = macdHist,
-                atr = atr,
-                regime = regime,
-                confidence = topScore,
-                reasoning = reasonText,
-                tickCount = count,
-                minTicksRequired = minTicks,
-                action = rawDecision
-            )
+            val why = when {
+                act == "BUY" -> "BUY ($topSc%): ${bWhy.joinToString("+")}"
+                act == "SELL" -> "SELL ($topSc%): ${sWhy.joinToString("+")}"
+                bSc > sSc -> "Kuzatuv ▲ ($bSc%/$minConfidenceThreshold%): ${bWhy.joinToString("+")}"
+                sSc > bSc -> "Kuzatuv ▼ ($sSc%/$minConfidenceThreshold%): ${sWhy.joinToString("+")}"
+                else -> "Muvozanat: impuls kutilmoqda"
+            }
+            return ExnessSignal(curSym, curTf, lot, cBid, cAsk, spread, ema9, ema21, ema50, rsi, stK, stD, bbPct, macd, atr, sup, res, edge, reg, topSc, why, cnt, minTicks, act)
         }
     }
 
-    private fun calculateEMA(prices: List<Double>, period: Int): Double {
-        if (prices.isEmpty()) return 0.0
-        val p = max(1, min(period, prices.size))
-        val k = 2.0 / (p + 1)
-        var ema = prices.take(p).average()
-        for (i in p until prices.size) {
-            ema = prices[i] * k + ema * (1 - k)
-        }
-        return ema
+    private fun calcEma(p: List<Double>, per: Int): Double {
+        if (p.isEmpty()) return 0.0
+        val n = max(1, min(per, p.size)); val k = 2.0 / (n + 1); var e = p.take(n).average()
+        for (i in n until p.size) e = p[i] * k + e * (1 - k)
+        return e
     }
 
-    private fun calculateRSI(prices: List<Double>, period: Int): Double {
-        if (prices.size < 3) return 50.0
-        val p = max(2, min(period, prices.size - 1))
-        var gains = 0.0
-        var losses = 0.0
-        for (i in prices.size - p until prices.size) {
-            val diff = prices[i] - prices[i - 1]
-            if (diff > 0) gains += diff else losses += abs(diff)
-        }
-        if (losses == 0.0) return if (gains > 0.0) 95.0 else 50.0
-        val rs = (gains / p) / (losses / p)
-        return 100.0 - (100.0 / (1.0 + rs))
+    private fun calcRsi(p: List<Double>, per: Int): Double {
+        if (p.size < 3) return 50.0
+        val n = max(2, min(per, p.size - 1)); var g = 0.0; var l = 0.0
+        for (i in p.size - n until p.size) { val d = p[i] - p[i - 1]; if (d > 0) g += d else l += abs(d) }
+        return if (l == 0.0) (if (g > 0.0) 95.0 else 50.0) else 100.0 - (100.0 / (1.0 + (g / n) / (l / n)))
     }
 
-    private fun calculateStochastic(bars: List<MicroBar>, fallbackPrices: List<Double>, period: Int): Pair<Double, Double> {
-        val kHistory = mutableListOf<Double>()
+    private fun calcStoch(bars: List<MicroBar>, fb: List<Double>, per: Int): Pair<Double, Double> {
+        val ks = mutableListOf<Double>()
         if (bars.size >= 4) {
-            val window = min(period, bars.size)
-            for (endIdx in max(2, bars.size - 3) until bars.size) {
-                val startIdx = max(0, endIdx - window + 1)
-                val slice = bars.subList(startIdx, endIdx + 1)
-                val highest = slice.maxOf { it.high }
-                val lowest = slice.minOf { it.low }
-                val close = slice.last().close
-                val k = if (highest > lowest) ((close - lowest) / (highest - lowest)) * 100.0 else 50.0
-                kHistory.add(k)
+            val w = min(per, bars.size)
+            for (end in max(2, bars.size - 3) until bars.size) {
+                val sl = bars.subList(max(0, end - w + 1), end + 1)
+                val hi = sl.maxOf { it.high }; val lo = sl.minOf { it.low }
+                ks.add(if (hi > lo) ((sl.last().close - lo) / (hi - lo)) * 100.0 else 50.0)
             }
         } else {
-            val slice = fallbackPrices.takeLast(min(period, fallbackPrices.size))
-            val highest = slice.maxOrNull() ?: 0.0
-            val lowest = slice.minOrNull() ?: 0.0
-            val close = slice.lastOrNull() ?: 0.0
-            val k = if (highest > lowest) ((close - lowest) / (highest - lowest)) * 100.0 else 50.0
-            kHistory.add(k)
+            val sl = fb.takeLast(min(per, fb.size))
+            val hi = sl.maxOrNull() ?: 0.0; val lo = sl.minOrNull() ?: 0.0
+            ks.add(if (hi > lo) (((sl.lastOrNull() ?: 0.0) - lo) / (hi - lo)) * 100.0 else 50.0)
         }
-        return Pair(kHistory.last(), kHistory.average())
+        return Pair(ks.last(), ks.average())
     }
 
-    private fun calculateBollinger(prices: List<Double>, period: Int, mult: Double): Pair<Double, Double> {
-        val slice = prices.takeLast(max(2, period))
-        val mean = slice.average()
-        val variance = slice.sumOf { (it - mean) * (it - mean) } / slice.size
-        val stdDev = sqrt(variance)
-        val upper = mean + mult * stdDev
-        val lower = mean - mult * stdDev
-        val last = slice.last()
-        val pctB = if (upper > lower) ((last - lower) / (upper - lower)).coerceIn(0.0, 1.0) else 0.5
-        val bandwidth = if (mean > 0.0) (upper - lower) / mean else 0.0
-        return Pair(pctB, bandwidth)
+    private fun calcBb(p: List<Double>, per: Int): Pair<Double, Double> {
+        val sl = p.takeLast(max(2, per)); val mean = sl.average()
+        val sd = sqrt(sl.sumOf { (it - mean) * (it - mean) } / sl.size)
+        val up = mean + 2.0 * sd; val lo = mean - 2.0 * sd
+        val pct = if (up > lo) ((sl.last() - lo) / (up - lo)).coerceIn(0.0, 1.0) else 0.5
+        return Pair(pct, if (mean > 0.0) (up - lo) / mean else 0.0)
     }
 
-    private fun calculateMACD(prices: List<Double>): Pair<Double, Double> {
-        if (prices.size < 6) return Pair(0.0, 0.0)
-        val macdSeries = mutableListOf<Double>()
-        val start = max(4, prices.size - 12)
-        for (i in start..prices.size) {
-            val sub = prices.subList(0, i)
-            val ema12 = calculateEMA(sub, min(12, sub.size))
-            val ema26 = calculateEMA(sub, min(26, sub.size))
-            macdSeries.add(ema12 - ema26)
+    private fun calcMacd(p: List<Double>): Pair<Double, Double> {
+        if (p.size < 6) return Pair(0.0, 0.0)
+        val ser = (max(4, p.size - 12)..p.size).map { i ->
+            val sub = p.subList(0, i)
+            calcEma(sub, min(12, sub.size)) - calcEma(sub, min(26, sub.size))
         }
-        val currentMacd = macdSeries.last()
-        val signalLine = calculateEMA(macdSeries, min(9, macdSeries.size))
-        val hist = currentMacd - signalLine
-
-        val prevHist = if (macdSeries.size >= 2) {
-            val prevMacd = macdSeries[macdSeries.size - 2]
-            val prevSig = calculateEMA(macdSeries.dropLast(1), min(9, macdSeries.size - 1))
-            prevMacd - prevSig
-        } else hist
-
-        return Pair(hist, prevHist)
+        val cur = ser.last() - calcEma(ser, min(9, ser.size))
+        val prv = if (ser.size >= 2) ser[ser.size - 2] - calcEma(ser.dropLast(1), min(9, ser.size - 1)) else cur
+        return Pair(cur, prv)
     }
 
-    private fun calculateATR(bars: List<MicroBar>, period: Int): Double {
+    private fun calcAtr(bars: List<MicroBar>, per: Int): Double {
         if (bars.size < 2) return 0.0
-        val start = max(1, bars.size - period)
-        var trSum = 0.0
-        var count = 0
-        for (i in start until bars.size) {
-            val curr = bars[i]
-            val prevClose = bars[i - 1].close
-            val tr = max(curr.high - curr.low, max(abs(curr.high - prevClose), abs(curr.low - prevClose)))
-            trSum += tr
-            count++
+        var sum = 0.0; var cnt = 0
+        for (i in max(1, bars.size - per) until bars.size) {
+            val c = bars[i]; val pc = bars[i - 1].close
+            sum += max(c.high - c.low, max(abs(c.high - pc), abs(c.low - pc))); cnt++
         }
-        return if (count > 0) trSum / count else 0.0
+        return if (cnt > 0) sum / cnt else 0.0
     }
 }
