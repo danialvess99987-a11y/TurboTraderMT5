@@ -194,6 +194,7 @@ object MarketIntelEngine {
     }
 
     @Synchronized fun start() {
+        FreeMarketMonitor.start()
         if (job?.isActive == true) return
         job = scope.launch {
             while (isActive) {

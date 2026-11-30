@@ -1,0 +1,2 @@
+# Android keyless market diagnostics
+FreeMarketMonitor uses a separate IO coroutine, a 30s depth refresh for Binance BTCUSDT/ETHBTC, and a five-minute Fed RSS refresh. Bounded downloads, timeouts, stale checks, no account credentials. Snapshot depth is reference spot data, not MT5 order flow, and Fed RSS is headlines rather than a complete calendar or directional signal. MainActivity exposes diagnostics; existing scoring and orders remain unchanged. Android/JVM tests cover fixtures, not endpoint availability or device performance. No intermediate APK publishing.
