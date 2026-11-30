@@ -58,7 +58,8 @@ data class WebAssetPick(
     val patternTag: String,
     val source: String,
     val observedAtMs: Long = 0L,
-    val researchSummary: String = ""
+    val researchSummary: String = "",
+    val forecastSummary: String = ""
 )
 
 data class ExnessSignal(
@@ -245,6 +246,11 @@ object MarketIntelEngine {
         TurboEngine.bestAssetSummary = liveRecommendation
     }
 
+    private fun forecastSummary(bars: List<AdaptiveResearch.Bar>): String {
+        val f = PredictiveEngine.estimate(bars, 5.0) ?: return "M5 prognoz: namuna yetarli emas"
+        return "M5 reference ${if(f.side>0) "BUY" else "SELL"} | n=${f.samples} | tarixiy ${(f.posterior*100).toInt()}% | pastki 95% ${(f.lower95*100).toInt()}% (5bp model)"
+    }
+
     private fun researchSummary(bars: List<AdaptiveResearch.Bar>): String {
         // A deliberately short, illustrative sample; never used to claim live edge.
         if (bars.size < 24 || !AdaptiveResearch.valid(bars)) return "M5 research: yetarli uzluksiz tarix yo'q"
@@ -285,7 +291,7 @@ object MarketIntelEngine {
                     val ts = row.optLong(0, 0L)
                     if (ts > 0 && ts + 300_000L <= System.currentTimeMillis()) research.add(AdaptiveResearch.Bar(ts,o,h,l,c))
                 }
-                return analyzeInstitutionalM5(base, mt5Sym, opens, highs, lows, closes, vols, "BINANCE")?.copy(observedAtMs = observed, researchSummary = researchSummary(research))
+                return analyzeInstitutionalM5(base, mt5Sym, opens, highs, lows, closes, vols, "BINANCE")?.copy(observedAtMs = observed, researchSummary = researchSummary(research), forecastSummary = forecastSummary(research))
             } catch (_: Exception) {}
         }
         return null
@@ -330,7 +336,7 @@ object MarketIntelEngine {
                 }
             }
             if (closes.size < 20) return null
-            analyzeInstitutionalM5(base, mt5Sym, opens, highs, lows, closes, vols, "YAHOO")?.copy(observedAtMs = lastTs * 1000L, researchSummary = researchSummary(research))
+            analyzeInstitutionalM5(base, mt5Sym, opens, highs, lows, closes, vols, "YAHOO")?.copy(observedAtMs = lastTs * 1000L, researchSummary = researchSummary(research), forecastSummary = forecastSummary(research))
         } catch (_: Exception) {
             null
         }
@@ -768,7 +774,7 @@ object TurboEngine {
             val sup = look.minOrNull() ?: mid
             val res = look.maxOrNull() ?: mid
 
-            if (lot > 0.0 && lot * 3.0 > maxAllowedLot + 0.0001) {
+            if (lot > 0.0 && !RiskEngine.withinLot(lot, 3, maxAllowedLot)) {
                 return ExnessSignal(
                     curSym, curTf, lot, cBid, cAsk, spread, ema9, ema21, ema50,
                     rsi, stK, stD, bbPct, macd, atr, sup, res, 50,

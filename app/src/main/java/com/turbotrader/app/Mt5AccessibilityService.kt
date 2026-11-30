@@ -60,6 +60,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var liveFloatingPnlValue: Double? = null
         @Volatile var lastStatusMsg = "APEX v19.0 QUANT — ▶ START bosing"
         @Volatile var lastScanAliveMs = 0L
+        @Volatile var executionSummary = "Ijro: so‘rov yo‘q"
 
         // Basket limits follow the configured batch, not the number of open positions.
         fun totalTargetTp(count: Int = activeOrderCount): Double = VisionGuard.basketLimit(takeProfitUsd, ordersPerSignal)
@@ -90,6 +91,8 @@ class Mt5AccessibilityService : AccessibilityService() {
 
     private var closeConfirmStreak = 0
     private var closeThresholdVerified = false
+    private var pendingExecution: ExecutionEngine.Request? = null
+    private var executionTradeNavAt = 0L
     private var lastCloseDir = ""
     private var openSignalStreak = 0
     private var lastOpenSignalAction = ""
@@ -134,6 +137,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         instance = this
         ordersPerSignal = 3
         activeOrderCount = 3
+        LocalLearningJournal.bind(applicationContext)
         MarketIntelEngine.bindNetworkMonitor(applicationContext)
         MarketIntelEngine.start()
         lastStatusMsg = "APEX v19.0 QUANT — ▶ START bosing"
@@ -796,6 +800,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             liveFloatingPnlValue = verifiedPnl
             liveFloatingPnl = verifiedPnl?.let { fmtUsd(it) } ?: ""
 
+            observeExecution(nodes, boxes, w, h)
             val nPos = positions.size.coerceAtLeast(1)
             val reqTp = totalTargetTp(nPos)
             val reqSl = totalTargetSl(nPos)
@@ -814,12 +819,20 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
 
             if (autoCloseEnabled && hasOpenPos && verifiedPnl != null) {
-                val dir = VisionGuard.threshold(verifiedPnl, reqTp, reqSl)
+                val dir = RiskEngine.exitReason(verifiedPnl, reqTp, reqSl)
                 if (dir != null) {
                     startClose(dir, verifiedPnl, CloseStage.TAP_BULK_DOTS)
                     runStrictBulkClose(bmp, scale, nodes, boxes, full, w, h, screen)
                     return
                 }
+            }
+            if (pendingExecution != null) {
+                lastStatusMsg = executionSummary
+                return
+            }
+            if (executionTradeNavAt > 0L && autoReturnToChart && isTurboRunning) {
+                executionTradeNavAt = 0L
+                if (clickBottomTabNode(isTrade = false, w = w, h = h)) return
             }
             closeConfirmStreak = 0
             lastCloseDir = ""
@@ -872,7 +885,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             val candidate = totalChartPnl ?: boxes.mapNotNull {
                 chartPnlRegex.find(it.text)?.groupValues?.get(1)?.let { raw -> VisionGuard.strictMoney(raw) }
             }.firstOrNull { VisionGuard.threshold(it, reqTotalTp, reqTotalSl) != null }
-            val dir = candidate?.let { VisionGuard.threshold(it, reqTotalTp, reqTotalSl) }
+            val dir = candidate?.let { RiskEngine.exitReason(it, reqTotalTp, reqTotalSl) }
             if (dir != null && candidate != null) {
                 startClose(dir, candidate, CloseStage.TO_TRADE)
                 runStrictBulkClose(bmp, scale, nodes, boxes, full, w, h, screen)
@@ -971,6 +984,18 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
+        val pending = pendingExecution
+        if (pending != null) {
+            if (nowMs - pending.sentAt > 12_000L) {
+                pendingExecution = null
+                executionSummary = "Ijro: aniq tasdiq olinmadi"
+            } else if (nowMs - executionTradeNavAt > 1200L) {
+                executionTradeNavAt = nowMs
+                if (!clickBottomTabNode(isTrade = true, w = w, h = h)) tap(w * 0.50f, h * 0.89f)
+            }
+            lastStatusMsg = executionSummary
+            return
+        }
         val lockedNow = hasOpenPosOnChart || positionsLockedInMemory || nowMs < positionLockUntilMs
         if (waitUntilPositionsClosed && lockedNow) {
             openSignalStreak = 0
@@ -1043,7 +1068,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                     return
                 }
                 val cnt = 3
-                if (lot * cnt > TurboEngine.maxAllowedLot + 0.0001) {
+                if (!RiskEngine.withinLot(lot, cnt, TurboEngine.maxAllowedLot)) {
                     lastStatusMsg = "XAVF: 3x${fmt2(lot)} = ${fmt2(lot * cnt)} > limit (${fmt2(TurboEngine.maxAllowedLot)})! 0.01 qo‘ying!"
                     return
                 }
@@ -1060,7 +1085,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 val cy = rect.centerY().toFloat()
                 val priceStr = TurboEngine.formatPrice(if (sig.action == "BUY") ask else bid)
 
-                executeThreeOrdersBurst(cx, cy, sig.action, priceStr)
+                executeThreeOrdersBurst(cx, cy, sig.action, priceStr, curBase, lot)
             }
         } else {
             openSignalStreak = 0
@@ -1185,7 +1210,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun executeThreeOrdersBurst(cx: Float, cy: Float, side: String, priceStr: String) {
+    private fun executeThreeOrdersBurst(cx: Float, cy: Float, side: String, priceStr: String, base: String, lot: Double) {
         val cnt = 3
         val ob = FloatingOverlayService.overlayBounds
         val needPass = !ob.isEmpty && ob.contains(cx.toInt(), cy.toInt())
@@ -1198,21 +1223,47 @@ class Mt5AccessibilityService : AccessibilityService() {
             if (needPass) delay(60L)
             var opened = 0
             for (i in 1..cnt) {
-                if (!isTurboRunning || currentScreen != Mt5Screen.CHART || closeStage != CloseStage.IDLE) break
+                if (!isTurboRunning || currentScreen != Mt5Screen.CHART || closeStage != CloseStage.IDLE ||
+                    MarketIntelEngine.normalizeBase(lastObservedChartSym) != base) break
                 if (dispatchDirectTap(cx, cy)) {
                     opened++
                     lastStatusMsg = "SO'ROV ($opened/$cnt): $side @ $priceStr — broker tasdig'i kutilmoqda"
                 }
                 if (i < cnt) delay(280L)
             }
-            if (opened > 0) activeOrderCount = opened
+            if (opened > 0) {
+                pendingExecution = ExecutionEngine.Request(base,side,lot,opened,System.currentTimeMillis())
+                executionTradeNavAt = 0L
+                executionSummary = "Ijro: $opened so‘rov | pozitsiya tekshirilmoqda"
+            }
             if (needPass && closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE) {
                 delay(150L)
                 if (closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE && System.currentTimeMillis() >= xrayHoldUntilMs - 20L) {
                     FloatingOverlayService.setXRayMode(false)
                 }
             }
-            if (opened > 0) beep(true)
+            // A gesture dispatch is not a broker fill.
+        }
+    }
+
+    private fun observeExecution(nodes: List<NodeInfo>, boxes: List<OcrBox>, w: Int, h: Int) {
+        val request = pendingExecution ?: return
+        val rows = (nodes.map { it.text to it.rect } + boxes.map { it.text to it.rect })
+            .filter { (_,r) -> r.centerY() in (h*0.24).toInt()..(h*0.84).toInt() && r.centerX() < w*0.67 }
+            .mapNotNull { (s,r) -> ExecutionEngine.position(s)?.let { it to r.centerY() } }
+            .sortedBy { it.second }.fold(mutableListOf<Pair<ExecutionEngine.Position,Int>>()) { acc,row ->
+                if(acc.none { kotlin.math.abs(it.second-row.second)<h*0.012 && it.first==row.first }) acc.add(row)
+                acc
+            }.map { it.first }
+        val obs = ExecutionEngine.observe(request,rows)
+        if (obs.matchesRequestedVolume) {
+            executionSummary = "Ijro: ${obs.matchingRows} mos qator, ${fmt2(obs.matchingVolume)} lot | broker ID tekshirilmagan"
+            pendingExecution = null
+        } else if (System.currentTimeMillis()-request.sentAt>12_000L) {
+            executionSummary = "Ijro: ${obs.matchingRows} mos qator | to‘liq tasdiq yo‘q"
+            pendingExecution = null
+        } else {
+            executionSummary = "Ijro: ${obs.matchingRows} mos qator | tekshirilmoqda"
         }
     }
 
@@ -1222,6 +1273,37 @@ class Mt5AccessibilityService : AccessibilityService() {
         if (bal != null && bal > 1.0) knownAccountBalance = bal
 
         val closedRows = scanPositions(bmp, scale, nodes, boxes, w, h)
+        val selectedPositions = try {
+            val root = findActiveAppRoot()
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            if (root != null) queue.add(root)
+            var selected = false
+            while (queue.isNotEmpty()) {
+                val n = queue.removeFirst()
+                val label = n.text?.toString()?.uppercase(Locale.US).orEmpty()
+                if (n.isVisibleToUser && (n.isSelected || n.isChecked) && label in listOf("ПОЗИЦИИ","POSITIONS")) selected = true
+                for(i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+            }
+            selected
+        } catch (_:Exception) { false }
+        if (selectedPositions) {
+            val timeRx = Regex("""\d{4}\.\d{2}\.\d{2} \d{2}:\d{2}:\d{2}""")
+            val pxRx = Regex("""[\d., ]+\s*→\s*[\d., ]+""")
+            val all = nodes.map { it.text to it.rect } + boxes.map { it.text to it.rect }
+            val samples = all.mapNotNull { (raw,r) ->
+                val pos = ExecutionEngine.position(raw) ?: return@mapNotNull null
+                if (r.centerY() !in (h*0.36).toInt()..(h*0.85).toInt() || r.centerX()>w*0.65) return@mapNotNull null
+                val near = all.filter { (_,q) -> kotlin.math.abs(q.centerY()-r.centerY())<h*0.028 }
+                val ts = near.mapNotNull { timeRx.find(it.first)?.value }.distinct().singleOrNull() ?: return@mapNotNull null
+                val px = near.mapNotNull { pxRx.find(it.first)?.value?.trim() }.distinct().singleOrNull() ?: return@mapNotNull null
+                val amounts = near.filter { it.second.centerX()>w*0.83 }.mapNotNull { (s,q) ->
+                    VisionGuard.strictMoney(s)?.let { v -> VisionGuard.floatingPill(v,s,detectRectTextColor(bmp,q,scale).name) }
+                }.distinct()
+                val pnl = amounts.singleOrNull() ?: return@mapNotNull null
+                LearningEngine.sample(pos.symbol,pos.side,pos.lot,ts,px,pnl)
+            }
+            LocalLearningJournal.add(samples)
+        }
         val wins = closedRows.count { it.pnl > 0.001 }
         val losses = closedRows.count { it.pnl < -0.001 }
 

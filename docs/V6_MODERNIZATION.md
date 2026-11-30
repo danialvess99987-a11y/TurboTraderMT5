@@ -10,3 +10,6 @@ Next acceptance milestones:
 3. Execution acknowledgement and per-position ownership; broker-side protection; audit and recovery.
 4. Realized-result journal and statistical learning with out-of-sample checks.
 5. Demo integration, documented metrics and APK packaging. No guarantee of gains or instantaneous fills.
+
+## Stage 2 / 6.1
+PredictiveEngine: fixed consensus, earlier completed M5 reference samples, Bayesian smoothing and Wilson interval; descriptive only, not calibrated live win probability. ExecutionEngine: tracks requested gestures and matching visible exposure on Trade; no broker ticket ID or ownership confirmation. LearningEngine: bounded local deduplication of timestamped closed-history observations on selected Positions tab; no verified account/strategy attribution, no automatic weight/lot updates. RiskEngine: existing thresholds centralized; break-even and balance-relative configured loss diagnostics. No account gating. Device and real-data testing still needed; actual execution time and native SL/TP unqualified.

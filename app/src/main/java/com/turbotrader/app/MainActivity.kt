@@ -32,7 +32,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("TurboTrader v6.0 Adaptive Quant", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("TurboTrader v6.1 Adaptive Quant", 22f, "#00E676", true, Gravity.CENTER))
         root.addView(label("VWAP + SUPERTREND + ADX + ANTI-FREEZE", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
@@ -157,13 +157,17 @@ class MainActivity : AppCompatActivity() {
                     ov, ac, net, Mt5AccessibilityService.tradesExecutedCount, Mt5AccessibilityService.tpClosedCount,
                     Mt5AccessibilityService.slClosedCount, Mt5AccessibilityService.sessionNetPnlUsd, TurboEngine.getBestRecommendation(), cur
                 )
+                val risk = RiskEngine.basket(Mt5AccessibilityService.totalTargetTp(),Mt5AccessibilityService.totalTargetSl(),Mt5AccessibilityService.knownAccountBalance)
+                metricsTv.append("\n" + Mt5AccessibilityService.executionSummary + "\n" + LocalLearningJournal.summary() +
+                    (risk?.let { "\nRisk: break-even ${(it.breakEven*100).toInt()}% (xarajatsiz)" +
+                        (it.lossPct?.let { pct -> " | SL/balans ${String.format(Locale.US,"%.1f",pct)}%" } ?: "") } ?: ""))
                 if (sig != null) {
                     indTv.text = String.format(
                         Locale.US,
                         "Rejim: %s %s | Kuch: %d%% | ADX: %.0f\nLot: %.2f | RSI: %.1f | ST: %.0f\nIzoh: %s",
                         sig.regime.shortLabel, sig.strategyTag, sig.confidence, sig.adx,
                         sig.detectedLot, sig.rsi, sig.stochK, sig.reasoning
-                    ) + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.researchSummary ?: "Reference research: ma’lumot yo‘q")
+                    ) + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.researchSummary ?: "Reference research: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.forecastSummary ?: "M5 prognoz: ma’lumot yo‘q")
                 }
                 delay(600)
             }
