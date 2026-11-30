@@ -241,16 +241,6 @@ class Mt5AccessibilityService : AccessibilityService() {
 
                             val finalBmp = bmp!!
                             recognizeQaRegions(finalBmp, frameStartedAt, useXRay)
-                        } catch (_: Exception) {}
-                                }
-                                .addOnCompleteListener {
-                                    try { finalBmp.recycle() } catch (_: Exception) {}
-                                    isCapturing.set(false)
-                                }
-                                .addOnCanceledListener {
-                                    try { finalBmp.recycle() } catch (_: Exception) {}
-                                    isCapturing.set(false)
-                                }
                         } catch (_: Exception) {
                             try { bmp?.recycle() } catch (_: Exception) {}
                             try { if (!raw.isRecycled) raw.recycle() } catch (_: Exception) {}
@@ -671,7 +661,8 @@ class Mt5AccessibilityService : AccessibilityService() {
             // Only an active account header is evidence; never infer demo from market data.
             val accountHeader = nodes.filter { it.rect.top < h * 0.23 }.map { it.text } +
                 boxes.filter { it.rect.top < h * 0.23 }.map { it.text }
-            val manageAccounts = full.contains("MANAGE ACCOUNTS") || full.contains("УПРАВЛЕНИЕ СЧЕТАМИ")
+            val accountPageTitle = (nodes.filter { it.rect.top < h * 0.075 }.map { it.upper } + boxes.filter { it.rect.top < h * 0.075 }.map { it.upper }).joinToString(" ")
+            val manageAccounts = accountPageTitle.contains("MANAGE ACCOUNTS") || accountPageTitle.contains("УПРАВЛЕНИЕ СЧЕТАМИ")
             demoAccountVerified = !manageAccounts && VisionGuard.isDemoAccountHeader(accountHeader)
         } else if (screen == Mt5Screen.MT5_OTHER || screen == Mt5Screen.OTHER_APP) {
             demoAccountVerified = false
