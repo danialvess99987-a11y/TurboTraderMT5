@@ -60,7 +60,6 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var liveFloatingPnlValue: Double? = null
         @Volatile var lastStatusMsg = "APEX v19.0 QUANT — ▶ START bosing"
         @Volatile var lastScanAliveMs = 0L
-        @Volatile var demoAccountStatus = false
 
         // Basket limits follow the configured batch, not the number of open positions.
         fun totalTargetTp(count: Int = activeOrderCount): Double = VisionGuard.basketLimit(takeProfitUsd, ordersPerSignal)
@@ -88,8 +87,6 @@ class Mt5AccessibilityService : AccessibilityService() {
     @Volatile private var positionLockUntilMs = 0L
     @Volatile private var xrayHoldUntilMs = 0L
     private var noPositionScansCount = 0
-    @Volatile private var demoAccountVerified = false
-        set(value) { field = value; demoAccountStatus = value }
 
     private var closeConfirmStreak = 0
     private var closeThresholdVerified = false
@@ -294,8 +291,8 @@ class Mt5AccessibilityService : AccessibilityService() {
                 val bottom = (r.bottom * frame.height).toInt()
                 val crop = Bitmap.createBitmap(frame, x, y, right - x, bottom - y)
                 // Preserve native quote digits, boost the blue symbol / white timeframe on black.
-                val prepared = if (index >= 3) enhanceHeaderContrast(crop) else crop
-                val factor = if (index >= 3) 3 else 2
+                val prepared = if (index == 3 || index == 4) enhanceHeaderContrast(crop) else crop
+                val factor = if (index == 3 || index == 4) 3 else 2
                 val enlarged = Bitmap.createScaledBitmap(prepared, prepared.width * factor, prepared.height * factor, true)
                 if (enlarged !== prepared && !prepared.isRecycled) prepared.recycle()
                 if (prepared !== crop && !crop.isRecycled) crop.recycle()
@@ -317,7 +314,6 @@ class Mt5AccessibilityService : AccessibilityService() {
                     lastScanAliveMs = System.currentTimeMillis()
                     val (pkg, visibleNodes) = collectVisibleNodes(frame.width, frame.height)
                     if (!VisionGuard.isMt5Package(pkg)) {
-                        demoAccountVerified = false
                         resetSwitch()
                         resetClose()
                         currentScreen = Mt5Screen.OTHER_APP
@@ -347,7 +343,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                         lastStatusMsg = "Ekran to'liq o'qilmadi"
                         return@addOnCompleteListener
                     }
-                    analyzeVision(fullTask.result, frame, frame.width, frame.height, 1f, wasXRay, header, quote)
+                    analyzeVision(fullTask.result, frame, frame.width, frame.height, 1f, wasXRay, header, quote, values[5])
                     if (header != null && quote != null && currentScreen == Mt5Screen.CHART) {
                         screenInsightLine = "${header.symbol} ${header.timeframe} | ${elapsed}ms"
                     }
@@ -629,7 +625,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         return Mt5Screen.MT5_OTHER
     }
 
-    private fun analyzeVision(vision: Text, bmp: Bitmap, w: Int, h: Int, scale: Float, wasXRay: Boolean, regionalHeader: VisionGuard.Header? = null, regionalQuote: VisionGuard.Quote? = null) {
+    private fun analyzeVision(vision: Text, bmp: Bitmap, w: Int, h: Int, scale: Float, wasXRay: Boolean, regionalHeader: VisionGuard.Header? = null, regionalQuote: VisionGuard.Quote? = null, regionalPnlText: String = "") {
         val (pkg, nodes) = collectVisibleNodes(w, h)
 
         val boxes = mutableListOf<OcrBox>()
@@ -660,7 +656,6 @@ class Mt5AccessibilityService : AccessibilityService() {
         currentScreen = screen
 
         if (screen == Mt5Screen.OTHER_APP) {
-            demoAccountVerified = false
             needXRayNextScan = false
             resetClose()
             resetSwitch()
@@ -671,17 +666,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        if (screen == Mt5Screen.SIDE_MENU) {
-            // Only an active account header is evidence; never infer demo from market data.
-            val accountHeader = nodes.filter { it.rect.top < h * 0.23 }.map { it.text } +
-                boxes.filter { it.rect.top < h * 0.23 }.map { it.text }
-            val accountPageTitle = (nodes.filter { it.rect.top < h * 0.075 }.map { it.upper } + boxes.filter { it.rect.top < h * 0.075 }.map { it.upper }).joinToString(" ")
-            val manageAccounts = accountPageTitle.contains("MANAGE ACCOUNTS") || accountPageTitle.contains("УПРАВЛЕНИЕ СЧЕТАМИ")
-            demoAccountVerified = !manageAccounts && VisionGuard.isDemoAccountHeader(accountHeader)
-        } else if (screen == Mt5Screen.MT5_OTHER || screen == Mt5Screen.OTHER_APP) {
-            demoAccountVerified = false
-        }
-        if (!demoAccountVerified && closeStage != CloseStage.IDLE) resetClose()
         if (!isTurboRunning) {
             if (closeStage != CloseStage.IDLE) resetClose()
             if (switchStage != SwitchStage.IDLE) resetSwitch()
@@ -832,10 +816,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             if (autoCloseEnabled && hasOpenPos && verifiedPnl != null) {
                 val dir = VisionGuard.threshold(verifiedPnl, reqTp, reqSl)
                 if (dir != null) {
-                    if (!demoAccountVerified) {
-                        lastStatusMsg = "$dir chegarasi yetdi! Demo hisob tasdiqlanmagan"
-                        return
-                    }
                     startClose(dir, verifiedPnl, CloseStage.TAP_BULK_DOTS)
                     runStrictBulkClose(bmp, scale, nodes, boxes, full, w, h, screen)
                     return
@@ -868,7 +848,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
 
         // 3. GRAFIK (CHART) OYNASI
-        val (totalChartPnl, hasOpenPosOnChart, inferredCount) = extractChartPnlStrict(bmp, scale, nodes, boxes, w, h)
+        val (totalChartPnl, hasOpenPosOnChart, inferredCount) = extractChartPnlStrict(bmp, scale, nodes, boxes, w, h, regionalPnlText)
         liveFloatingPnlValue = totalChartPnl
         liveFloatingPnl = totalChartPnl?.let { fmtUsd(it) } ?: ""
 
@@ -887,14 +867,14 @@ class Mt5AccessibilityService : AccessibilityService() {
         val reqTotalTp = totalTargetTp(effCount)
         val reqTotalSl = totalTargetSl(effCount)
 
-        if (isTurboRunning && autoCloseEnabled && hasOpenPosOnChart && totalChartPnl != null) {
-            val dir = VisionGuard.threshold(totalChartPnl, reqTotalTp, reqTotalSl)
-            if (dir != null) {
-                if (!demoAccountVerified) {
-                    lastStatusMsg = "$dir chegarasi yetdi! Demo hisob tasdiqlanmagan"
-                    return
-                }
-                startClose(dir, totalChartPnl, CloseStage.TO_TRADE)
+        if (isTurboRunning && autoCloseEnabled && hasOpenPosOnChart) {
+            // The chart is only a trigger to read the authoritative account-wide Trade P/L.
+            val candidate = totalChartPnl ?: boxes.mapNotNull {
+                chartPnlRegex.find(it.text)?.groupValues?.get(1)?.let { raw -> VisionGuard.strictMoney(raw) }
+            }.firstOrNull { VisionGuard.threshold(it, reqTotalTp, reqTotalSl) != null }
+            val dir = candidate?.let { VisionGuard.threshold(it, reqTotalTp, reqTotalSl) }
+            if (dir != null && candidate != null) {
+                startClose(dir, candidate, CloseStage.TO_TRADE)
                 runStrictBulkClose(bmp, scale, nodes, boxes, full, w, h, screen)
                 return
             }
@@ -1035,10 +1015,6 @@ class Mt5AccessibilityService : AccessibilityService() {
                 beep(true)
                 lastStatusMsg = "SIGNAL -> ${sig.reasoning}"
             } else {
-                if (!demoAccountVerified) {
-                    lastStatusMsg = "Demo hisobni MT5 yon menyusida tasdiqlang | ${sig.reasoning}"
-                    return
-                }
                 if (lot <= 0.0) {
                     needXRayNextScan = true
                     lastStatusMsg = "Himoya: MT5 lot hajmi o‘qilmoqda..."
@@ -1311,7 +1287,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     }
 
     private fun startClose(reason: String, pnl: Double, stage: CloseStage) {
-        if (!isTurboRunning || !demoAccountVerified) return
+        if (!isTurboRunning || !autoCloseEnabled) return
         closeStage = stage
         closeThresholdVerified = stage == CloseStage.TAP_BULK_DOTS
         closeStartedAt = System.currentTimeMillis()
@@ -1325,7 +1301,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     private fun runStrictBulkClose(
         bmp: Bitmap, scale: Float, nodes: List<NodeInfo>, boxes: List<OcrBox>, full: String, w: Int, h: Int, screen: Mt5Screen
     ) {
-        if (!isTurboRunning || !demoAccountVerified) { resetClose(); return }
+        if (!isTurboRunning || !autoCloseEnabled) { resetClose(); return }
         val label = if (closeReason == "TP") "TP (${fmtUsd(closePnl)})" else "SL (${fmtUsd(closePnl)})"
 
         if (screen == Mt5Screen.BULK_MENU) {
@@ -1388,8 +1364,13 @@ class Mt5AccessibilityService : AccessibilityService() {
                 closePnl = realPnl
 
                 val tappedDots = clickPositionsDotsNode(w) || run {
+                    val posHeader = boxes.firstOrNull {
+                        it.rect.centerY() in (h * 0.22).toInt()..(h * 0.42).toInt() &&
+                            (it.upper.trim() == "ПОЗИЦИИ" || it.upper.trim() == "POSITIONS")
+                    }
                     val firstRowTop = positions.minOfOrNull { it.rect.top }
-                    if (firstRowTop != null) {
+                    if (posHeader != null) tap(w * 0.933f, posHeader.rect.centerY().toFloat())
+                    else if (firstRowTop != null) {
                         val dotsY = (firstRowTop - h * 0.032f).coerceIn(h * 0.27f, h * 0.35f)
                         tap(w * 0.933f, dotsY)
                     } else false
@@ -1568,7 +1549,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     }
 
     private fun extractChartPnlStrict(
-        bmp: Bitmap, scale: Float, nodes: List<NodeInfo>, boxes: List<OcrBox>, w: Int, h: Int
+        bmp: Bitmap, scale: Float, nodes: List<NodeInfo>, boxes: List<OcrBox>, w: Int, h: Int, regionalPnlText: String = ""
     ): Triple<Double?, Boolean, Int> {
         val linePnls = boxes
             .filter { it.rect.top in (h * 0.17).toInt()..(h * 0.83).toInt() }
@@ -1577,6 +1558,13 @@ class Mt5AccessibilityService : AccessibilityService() {
             .map { it.second }
 
         val hasLineOrder = linePnls.isNotEmpty()
+        val pillRect = Rect((w * 0.40).toInt(), (h * 0.885).toInt(), (w * 0.60).toInt(), (h * 0.925).toInt())
+        val pillValue = VisionGuard.strictMoney(regionalPnlText)
+        if (pillValue != null) {
+            val pillColor = detectRectTextColor(bmp, pillRect, scale)
+            val signed = VisionGuard.floatingPill(pillValue, regionalPnlText, pillColor.name)
+            if (signed != null) return Triple(signed, true, activeOrderCount)
+        }
 
         val tabBox = boxes.firstOrNull {
             it.rect.centerX() in (w * 0.40).toInt()..(w * 0.60).toInt() &&
@@ -1591,7 +1579,7 @@ class Mt5AccessibilityService : AccessibilityService() {
 
         val tabRect = tabBox?.rect ?: tabNode?.rect
         val rawStr = (tabBox?.upper ?: tabNode?.upper)?.trim()
-        val tabVal = rawStr?.let { parsePnl(it) }
+        val tabVal = rawStr?.let { VisionGuard.strictMoney(it) }
 
         if (tabRect != null && rawStr != null && tabVal != null) {
             val color = detectRectTextColor(bmp, tabRect, scale)
@@ -1610,10 +1598,8 @@ class Mt5AccessibilityService : AccessibilityService() {
                 return Triple(null, true, activeOrderCount)
             }
 
-            val total = when {
-                color == PillColor.RED || isNegativeText -> -abs(tabVal)
-                else -> abs(tabVal)
-            }
+            val total = VisionGuard.floatingPill(tabVal, rawStr, color.name)
+                ?: return Triple(null, hasLineOrder, if (hasLineOrder) activeOrderCount else 0)
             val inferredCnt = if (linePnls.size == 1 && abs(linePnls[0]) >= 0.04) {
                 (abs(total) / abs(linePnls[0])).roundToInt().coerceIn(1, 30)
             } else {
@@ -1675,7 +1661,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     private fun fmtUsd(v: Double) = String.format(Locale.US, "%s%.2f$", if (v > 0.0001) "+" else "", v)
 
     private fun dispatchDirectTap(x: Float, y: Float): Boolean {
-        if (!demoAccountVerified || !isTurboRunning || Build.VERSION.SDK_INT < Build.VERSION_CODES.N ||
+        if (!isTurboRunning || Build.VERSION.SDK_INT < Build.VERSION_CODES.N ||
             !isMetaTraderPkg(findActiveAppRoot()?.packageName?.toString().orEmpty())) return false
         val g = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(Path().apply { moveTo(x, y) }, 0L, 60L))
@@ -1704,7 +1690,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             val releaseAt = System.currentTimeMillis() + dur + 180L
             if (releaseAt > xrayHoldUntilMs) xrayHoldUntilMs = releaseAt
             FloatingOverlayService.setXRayMode(true)
-            uiHandler.postDelayed({ if (isTurboRunning && isMetaTraderPkg(findActiveAppRoot()?.packageName?.toString().orEmpty()) && (closeStage == CloseStage.IDLE || demoAccountVerified)) dispatchGesture(g, null, null) }, 45L)
+            uiHandler.postDelayed({ if (isTurboRunning && isMetaTraderPkg(findActiveAppRoot()?.packageName?.toString().orEmpty()) && (closeStage == CloseStage.IDLE || autoCloseEnabled)) dispatchGesture(g, null, null) }, 45L)
             if (!busyFlow) {
                 uiHandler.postDelayed({
                     if (closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE && System.currentTimeMillis() >= xrayHoldUntilMs - 10L) {

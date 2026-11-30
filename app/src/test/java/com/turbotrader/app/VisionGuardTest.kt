@@ -43,7 +43,7 @@ class VisionGuardTest {
         assertEquals(0.01, VisionGuard.lot("⌄ 0.01 ⌃")!!, 0.000001)
         assertNull(VisionGuard.sidePrice("BUY 43.574", "SELL"))
         assertNull(VisionGuard.lot("0.01 0.02"))
-        assertEquals(5, VisionGuard.chartRegions.size)
+        assertEquals(6, VisionGuard.chartRegions.size)
     }
     @Test fun adjacentSymbolAndTimeframe() {
         assertEquals(VisionGuard.Header("XAGUSDm", "M5"), VisionGuard.header(listOf("XAGUSDmM5"), listOf("M5")))
@@ -62,16 +62,11 @@ class VisionGuardTest {
         assertTrue(VisionGuard.sameInstrument(VisionGuard.Header("XAUUSD", "M5"), VisionGuard.Header("XAUUSDm", "M5")))
         assertFalse(VisionGuard.sameInstrument(VisionGuard.Header("XAGUSD", "M5"), VisionGuard.Header("XAUUSDm", "M5")))
     }
-    @Test fun exactAssetNavigationAndDemoEvidence() {
+    @Test fun exactAssetNavigation() {
         assertEquals("XAUUSD", VisionGuard.exactBase("XAUUSDm"))
         assertEquals("USOIL", VisionGuard.exactBase("USOIL"))
         assertNull(VisionGuard.exactBase("XAUUSDm extra"))
         assertNull(VisionGuard.exactBase("BTCJPYm"))
-        assertTrue(VisionGuard.isDemoAccountHeader(listOf("Exness-MT5Demo7")))
-        assertTrue(VisionGuard.isDemoAccountHeader(listOf("Exness", "DEMO")))
-        assertFalse(VisionGuard.isDemoAccountHeader(listOf("Exness-MT5Real7")))
-        assertFalse(VisionGuard.isDemoAccountHeader(listOf("Exness", "DEMO", "REAL")))
-        assertFalse(VisionGuard.isDemoAccountHeader(listOf("DEMO")))
     }
     @Test fun fixedBasketLimitAndScreenPriority() {
         assertEquals(6.0, VisionGuard.basketLimit(2.0, 3), 0.0)
@@ -90,5 +85,16 @@ class VisionGuardTest {
         assertNull(VisionGuard.accountPnl(listOf("-6.23 USD", "-6.20 USD")))
         assertTrue(VisionGuard.isCloseAllLabel("Закрыть все позиции"))
         assertFalse(VisionGuard.isCloseAllLabel("Закрыть убыточные позиции"))
+    }
+    @Test fun screenshot52792FloatingLossAndCloseThreshold() {
+        val loss = VisionGuard.strictMoney("−26.41")!!
+        assertEquals(-26.41, loss, 0.000001)
+        assertEquals(-26.41, VisionGuard.floatingPill(loss, "−26.41", "RED")!!, 0.000001)
+        assertEquals("SL", VisionGuard.threshold(loss, 1.5, 6.0))
+        assertEquals("SL", VisionGuard.threshold(VisionGuard.accountPnl(listOf("-26.41 USD"))!!, 1.5, 6.0))
+        assertNull(VisionGuard.floatingPill(52.22, "52.22", "GRAY"))
+        assertNull(VisionGuard.floatingPill(-26.41, "-26.41", "BLUE"))
+        assertNull(VisionGuard.strictMoney("0.027727"))
+        assertNull(VisionGuard.strictMoney("52.22 26.41"))
     }
 }

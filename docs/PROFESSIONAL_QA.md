@@ -16,3 +16,6 @@ Automatic navigation has been restored independently of order permission. The or
 
 ## 5.6 basket and screen regression fixes
 Basket TP/SL use configured batch size, not observed number of open positions. Exact group action label, priority for explicit page evidence, account header P/L instead of a partial visible sum. Automatic close-all remains limited to verified demo account and enabled auto-close; user explicitly requested all positions including manually opened demo positions. The UI flow is not a guaranteed stop-loss; no real-account readiness, realized-P/L confirmation or profitability claim. On-device testing is still required.
+
+## 5.7 account-neutral configuration
+At the owner's explicit request, demo-account gating is removed. START/STOP, auto-close and configured position size limits remain unchanged. A dedicated bottom P/L OCR crop and signed/colored amount validation trigger account-wide Trade header verification before group close. Close-all can include manually opened positions and on a live account has financial consequences. Unit tests only validate parsing and thresholds; actual execution, fill confirmation and broker-native protections are not qualified. No guaranteed loss cap or profitability. Previous demo-only descriptions refer to earlier builds.

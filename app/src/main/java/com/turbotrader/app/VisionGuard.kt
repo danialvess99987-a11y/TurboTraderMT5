@@ -5,7 +5,7 @@ import kotlin.math.abs
 
 /** Strict frame validation. Missing or conflicting observations never authorize an action. */
 object VisionGuard {
-    const val AUTOMATED_EXECUTION = true // Existing automation available; financial actions require a verified demo session.
+    const val AUTOMATED_EXECUTION = true // User controls START/STOP and the configured trading settings.
     const val FRAME_MAX_AGE_MS = 2500L
     private val symbols = setOf("BTCUSD", "ETHBTC", "XAUUSD", "USOIL", "XAGUSD", "EURUSD", "USDJPY", "GBPUSD")
     private val token = Regex("""(?<![A-Z0-9])([A-Z]{5,6}M?)(?![A-Z0-9])""")
@@ -19,7 +19,8 @@ object VisionGuard {
         Region(0.285, 0.111, 0.715, 0.164),
         Region(0.715, 0.111, 1.0, 0.164),
         Region(0.0, 0.169, 0.35, 0.194),
-        Region(0.57, 0.058, 0.72, 0.094)
+        Region(0.57, 0.058, 0.72, 0.094),
+        Region(0.40, 0.885, 0.60, 0.925)
     )
     fun sidePrice(raw: String, side: String): Double? {
         val upper = raw.uppercase(Locale.US)
@@ -35,14 +36,6 @@ object VisionGuard {
     fun exactBase(raw: String): String? {
         val s = raw.trim().uppercase(Locale.US).removeSuffix("M")
         return s.takeIf { it in symbols }
-    }
-    fun isDemoAccountHeader(lines: List<String>): Boolean {
-        val joined = lines.joinToString(" ").uppercase(Locale.US)
-        val demo = Regex("""(?<![A-Z])(?:DEMO|ДЕМО)(?![A-Z])""").containsMatchIn(joined) ||
-            Regex("""EXNESS[- ]?MT5[- ]?DEMO\d*""").containsMatchIn(joined)
-        val real = Regex("""(?<![A-Z])(?:REAL|LIVE|РЕАЛЬНЫЙ|РЕАЛЬНЫЕ)(?![A-Z])""").containsMatchIn(joined) ||
-            Regex("""EXNESS[- ]?MT5[- ]?REAL\d*""").containsMatchIn(joined)
-        return demo && !real && joined.contains("EXNESS")
     }
     fun header(text: List<String>, toolbar: List<String>): Header? {
         val upper = text.map { line ->
@@ -112,5 +105,23 @@ object VisionGuard {
     fun isCloseAllLabel(raw: String): Boolean {
         val s = raw.trim().uppercase(Locale.US).replace(Regex("""\s+"""), " ")
         return s == "ЗАКРЫТЬ ВСЕ ПОЗИЦИИ" || s == "CLOSE ALL POSITIONS"
+    }
+    fun strictMoney(raw: String): Double? {
+        val clean = raw.trim().replace('−', '-').replace('–', '-').replace(',', '.')
+            .replace(Regex("""[ \u00a0\u202f]+"""), "")
+        if (!Regex("""[+-]?\d{1,9}\.\d{2}""").matches(clean)) return null
+        return clean.toDoubleOrNull()?.takeIf { it.isFinite() }
+    }
+
+    fun floatingPill(value: Double, raw: String, color: String): Double? {
+        if (!value.isFinite()) return null
+        val normalized = raw.trim().replace('−', '-').replace('–', '-')
+        return when {
+            normalized.startsWith("-") && color != "BLUE" -> -kotlin.math.abs(value)
+            normalized.startsWith("+") && color != "RED" -> kotlin.math.abs(value)
+            color == "RED" && !normalized.startsWith("+") -> -kotlin.math.abs(value)
+            color == "BLUE" && !normalized.startsWith("-") -> kotlin.math.abs(value)
+            else -> null
+        }
     }
 }
