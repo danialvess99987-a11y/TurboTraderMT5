@@ -21,7 +21,8 @@ enum class BrainMode(val title: String) {
     TREND_HUNTER("⚡ TREND + SQUEEZE (Impuls)"),
     SNIPER_REVERSAL("🎯 SNIPER (Pin-Bar + Kanal)"),
     SIGNAL_ONLY("👁 FAQAT SIGNAL (Qo‘lda bosish)"),
-    PROFIT_VALIDATED("📊 PROFIT v7 (tarixiy tekshiruv + xarajat)")
+    PROFIT_VALIDATED("📊 PROFIT v7 (tarixiy tekshiruv + xarajat)"),
+    SCALP_RESEARCH("🛡 SCALP X (tekshirilgan signal, avto-ochish yo‘q)")
 }
 
 enum class MarketRegime(val shortLabel: String) {
@@ -64,7 +65,8 @@ data class WebAssetPick(
     val validatedEdge: ProfitResearch.Evidence? = null,
     val validationSummary: String = "PROFIT: namuna yetarli emas",
     val institutionalSummary: String = "X LAB: tarix kutilmoqda",
-    val modelSummary: String = "ONNX: tasdiqlangan model yo‘q"
+    val modelSummary: String = "ONNX: tasdiqlangan model yo‘q",
+    val scalpEvidence: ScalpResearch.Evidence? = null
 )
 
 data class ExnessSignal(
@@ -282,7 +284,8 @@ object MarketIntelEngine {
             forecastSummary=forecastSummary(bars.takeLast(42)), validatedEdge=evidence,
             validationSummary=evidence?.summary() ?: "PROFIT: dalil yetarli emas yoki xarajatdan keyin manfiy",
             institutionalSummary=InstitutionalLab.cachedReport(pick.baseSymbol,bars,observed),
-            modelSummary=OnDeviceModel.report(pick.baseSymbol,bars,observed))
+            modelSummary=OnDeviceModel.report(pick.baseSymbol,bars,observed),
+            scalpEvidence=ScalpResearch.cached(pick.baseSymbol+":"+pick.source,bars,observed))
     }
 
     private fun fetchBinance5m(binanceSym: String, base: String, mt5Sym: String): WebAssetPick? {
@@ -587,7 +590,7 @@ object TurboEngine {
     private var curSym = "EXNESS MT5"
     private var curTf = "M5"
 
-    @Volatile var brainMode = BrainMode.AUTONOMOUS
+    @Volatile var brainMode = BrainMode.SCALP_RESEARCH
     var maxAllowedLot = 0.05
     var minConfidenceThreshold = 80
     var minTicks = 4
@@ -634,6 +637,14 @@ object TurboEngine {
     }
 
     fun getBestRecommendation(): String {
+        if (brainMode == BrainMode.SCALP_RESEARCH) {
+            val now=System.currentTimeMillis()
+            val best=MarketIntelEngine.ALLOWED_BASES.mapNotNull { MarketIntelEngine.getPickFor(it) }
+                .filter { ScalpResearch.fresh(it.scalpEvidence,now) }
+                .maxByOrNull { it.scalpEvidence!!.worstLower }
+            return best?.let { "SCALP X: ${it.mt5Symbol} | ${it.scalpEvidence!!.summary()}" }
+                ?: "SCALP X: statistik dalil yetarli emas — savdo yo‘q"
+        }
         if (brainMode == BrainMode.PROFIT_VALIDATED && MarketIntelEngine.isNetworkOnline) {
             val pick = MarketIntelEngine.getTopPick()
             return pick?.let { "PROFIT: ${it.mt5Symbol} ${it.direction} | ${it.validationSummary}" }
@@ -953,6 +964,14 @@ object TurboEngine {
             val allowSell = m5St <= 0 || overboughtReversal || sSc >= 90
 
             val act = when (brainMode) {
+                BrainMode.SCALP_RESEARCH -> {
+                    val evidence=webPick?.scalpEvidence
+                    val cost=if(rawMid>0.0) spread/rawMid*10000 else Double.POSITIVE_INFINITY
+                    val localSide=if(ema9>ema21 && macd>0 && buyFlowPct>=55 && !chasingTop) 1
+                        else if(ema9<ema21 && macd<0 && sellFlowPct>=55 && !chasingBot) -1 else 0
+                    if(curTf=="M5" && ScalpResearch.agrees(evidence,localSide,cost,nowMs))
+                        if(localSide==1) "BUY" else "SELL" else "WAIT"
+                }
                 BrainMode.PROFIT_VALIDATED -> {
                     val direction = if (allowBuy && bSc >= minConfidenceThreshold && bSc >= sSc + 12) "BUY"
                         else if (allowSell && sSc >= minConfidenceThreshold && sSc >= bSc + 12) "SELL" else "WAIT"
@@ -986,6 +1005,7 @@ object TurboEngine {
             }
 
             val why = when {
+                brainMode == BrainMode.SCALP_RESEARCH -> "SCALP X: $act | ${webPick?.scalpEvidence?.summary() ?: "mustaqil tarixiy dalil yo‘q"} | signal-only"
                 act == "BUY" -> "BUY X3 ($topSc%): ${bWhy.take(4).joinToString("+")}"
                 act == "SELL" -> "SELL X3 ($topSc%): ${sWhy.take(4).joinToString("+")}"
                 brainMode == BrainMode.PROFIT_VALIDATED -> "PROFIT: ${webPick?.validationSummary ?: "yangi tarix yo‘q"} | lokal signal/xarajat tekshiruvi"

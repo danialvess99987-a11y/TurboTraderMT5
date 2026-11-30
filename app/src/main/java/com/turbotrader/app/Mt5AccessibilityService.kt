@@ -1160,6 +1160,13 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
+        // New research mode is deliberately observation-only; never dispatches order taps.
+        // Existing exit/close processing above is untouched.
+        if (TurboEngine.brainMode == BrainMode.SCALP_RESEARCH) {
+            openSignalStreak = 0
+            lastStatusMsg = sig.reasoning
+            return
+        }
         val curBase = MarketIntelEngine.normalizeBase(sym)
         val candidate = MarketIntelEngine.getTopPick(unavailableBases.filterValues { it > nowMs }.keys)
         val route = QuantCoordinator.route(autoSwitchAssetEnabled, curBase,

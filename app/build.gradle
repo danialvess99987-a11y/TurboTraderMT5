@@ -11,8 +11,8 @@ android {
         applicationId "com.turbotrader.app"
         minSdk 26
         targetSdk 34
-        versionCode 21
-        versionName "8.0-institutional-lab-rc1"
+        versionCode 22
+        versionName "8.1-scalp-research-rc1"
     }
 
     buildTypes {

@@ -32,8 +32,8 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("TurboTrader X v8.0 Lab RC1", 22f, "#00E676", true, Gravity.CENTER))
-        root.addView(label("VWAP + SUPERTREND + ADX + ANTI-FREEZE", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
+        root.addView(label("TurboTrader X v8.1 Scalp Research", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("M5/M15 | WALK-FORWARD | XARAJAT NAZORATI", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -95,7 +95,7 @@ class MainActivity : AppCompatActivity() {
 
         val confVals = intArrayOf(75, 80, 85)
         card.addView(gap())
-        card.addView(spinner(listOf("Aniqlik: 75% (Tezkor)", "Aniqlik: 80% (Yuqori FIK)", "Aniqlik: 85% (Sniper)"), confVals.indexOf(TurboEngine.minConfidenceThreshold).coerceAtLeast(0)) {
+        card.addView(spinner(listOf("Signal balli: 75", "Signal balli: 80", "Signal balli: 85"), confVals.indexOf(TurboEngine.minConfidenceThreshold).coerceAtLeast(0)) {
             TurboEngine.minConfidenceThreshold = confVals[it]
         })
 

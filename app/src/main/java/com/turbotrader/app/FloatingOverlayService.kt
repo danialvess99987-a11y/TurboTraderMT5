@@ -280,6 +280,7 @@ class FloatingOverlayService : Service() {
                     BrainMode.AUTONOMOUS -> "QUANT"; BrainMode.TREND_HUNTER -> "TREND"
                     BrainMode.SNIPER_REVERSAL -> "SNIPER"; BrainMode.SIGNAL_ONLY -> "SIGNAL"
                     BrainMode.PROFIT_VALIDATED -> "PROFIT"
+                    BrainMode.SCALP_RESEARCH -> "SCALP X"
                 }
 
                 val tpOn = Mt5AccessibilityService.autoCloseEnabled
