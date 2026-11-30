@@ -5,7 +5,7 @@ import kotlin.math.abs
 
 /** Strict frame validation. Missing or conflicting observations never authorize an action. */
 object VisionGuard {
-    const val AUTOMATED_EXECUTION = false // Read-only qualification build.
+    const val AUTOMATED_EXECUTION = true // Existing automation available; financial actions require a verified demo session.
     const val FRAME_MAX_AGE_MS = 2500L
     private val symbols = setOf("BTCUSD", "ETHBTC", "XAUUSD", "USOIL", "XAGUSD", "EURUSD", "USDJPY", "GBPUSD")
     private val token = Regex("""(?<![A-Z0-9])([A-Z]{5,6}M?)(?![A-Z0-9])""")
@@ -32,6 +32,18 @@ object VisionGuard {
         return matches.single().replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.01..99.0 }
     }
     fun isMt5Package(value: String) = value == "net.metaquotes.metatrader5"
+    fun exactBase(raw: String): String? {
+        val s = raw.trim().uppercase(Locale.US).removeSuffix("M")
+        return s.takeIf { it in symbols }
+    }
+    fun isDemoAccountHeader(lines: List<String>): Boolean {
+        val joined = lines.joinToString(" ").uppercase(Locale.US)
+        val demo = Regex("""(?<![A-Z])(?:DEMO|ДЕМО)(?![A-Z])""").containsMatchIn(joined) ||
+            Regex("""EXNESS[- ]?MT5[- ]?DEMO\d*""").containsMatchIn(joined)
+        val real = Regex("""(?<![A-Z])(?:REAL|LIVE|РЕАЛЬНЫЙ|РЕАЛЬНЫЕ)(?![A-Z])""").containsMatchIn(joined) ||
+            Regex("""EXNESS[- ]?MT5[- ]?REAL\d*""").containsMatchIn(joined)
+        return demo && !real && joined.contains("EXNESS")
+    }
     fun header(text: List<String>, toolbar: List<String>): Header? {
         val upper = text.map { line ->
             line.uppercase(Locale.US).replace(Regex("""(BTCUSD|ETHBTC|XAUUSD|USOIL|XAGUSD|EURUSD|USDJPY|GBPUSD)(M?)(M1|M5|M15|M30|H1|H4|D1)\b"""), "$1$2 $3")

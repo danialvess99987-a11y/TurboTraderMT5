@@ -34,7 +34,7 @@ class VisionGuardTest {
         assertTrue(VisionGuard.frameFresh(1000L, 2000L))
         assertFalse(VisionGuard.frameFresh(1000L, 4000L))
         assertFalse(VisionGuard.frameFresh(2000L, 1000L))
-        assertFalse(VisionGuard.AUTOMATED_EXECUTION)
+        assertTrue(VisionGuard.AUTOMATED_EXECUTION)
     }
     @Test fun screenshot52728RegionalOcr() {
         assertEquals(VisionGuard.Header("XAGUSDm", "M5"), VisionGuard.header(listOf("XAGUSDm ▾ M5\nSilver vs US Dollar"), listOf("M5")))
@@ -61,5 +61,16 @@ class VisionGuardTest {
         assertNull(VisionGuard.header(listOf("XAUUSD M5", "XAUUSDm M1"), listOf("M5")))
         assertTrue(VisionGuard.sameInstrument(VisionGuard.Header("XAUUSD", "M5"), VisionGuard.Header("XAUUSDm", "M5")))
         assertFalse(VisionGuard.sameInstrument(VisionGuard.Header("XAGUSD", "M5"), VisionGuard.Header("XAUUSDm", "M5")))
+    }
+    @Test fun exactAssetNavigationAndDemoEvidence() {
+        assertEquals("XAUUSD", VisionGuard.exactBase("XAUUSDm"))
+        assertEquals("USOIL", VisionGuard.exactBase("USOIL"))
+        assertNull(VisionGuard.exactBase("XAUUSDm extra"))
+        assertNull(VisionGuard.exactBase("BTCJPYm"))
+        assertTrue(VisionGuard.isDemoAccountHeader(listOf("Exness-MT5Demo7")))
+        assertTrue(VisionGuard.isDemoAccountHeader(listOf("Exness", "DEMO")))
+        assertFalse(VisionGuard.isDemoAccountHeader(listOf("Exness-MT5Real7")))
+        assertFalse(VisionGuard.isDemoAccountHeader(listOf("Exness", "DEMO", "REAL")))
+        assertFalse(VisionGuard.isDemoAccountHeader(listOf("DEMO")))
     }
 }

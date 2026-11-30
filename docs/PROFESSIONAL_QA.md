@@ -10,3 +10,6 @@ This branch is intentionally read-only: no automated order submission, closing o
 - Release: passing unit tests, screen fixture/instrumented tests, device demo evidence, signed release APK and documented limitations. Until those gates pass, keep automated execution disabled.
 
 No personal VPS required at runtime; public feeds have independent availability and licensing constraints.
+
+## 5.5 integration
+Automatic navigation has been restored independently of order permission. The original order and close routes are reachable only with visible active Exness demo-account evidence. Existing user controls are retained. The old bulk-close and burst submission implementation is not production qualified; native SL/TP and broker order verification remain unresolved. No real-account readiness is claimed. Device tests are still required.

@@ -130,7 +130,7 @@ object MarketIntelEngine {
         val now = System.currentTimeMillis()
         return latestPicks.values
             .filter {
-                isFresh(it) && it.baseSymbol in ALLOWED_BASES &&
+                isFresh(it) && (it.direction.startsWith("BUY") || it.direction.startsWith("SELL")) && it.baseSymbol in ALLOWED_BASES &&
                     it.baseSymbol !in excludedBases &&
                     !TurboEngine.isAssetInCooldown(it.baseSymbol, now)
             }
