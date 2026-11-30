@@ -20,9 +20,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var metricsTv: TextView
     private lateinit var indTv: TextView
     private var monitorJob: Job? = null
+    private val exportQuotes = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if(uri != null) {
+            val app=applicationContext
+            CoroutineScope(Dispatchers.Main).launch {
+                val ok=withContext(Dispatchers.IO){ BrokerObservationLog.export(app,uri) }
+                Toast.makeText(this@MainActivity,if(ok) "Kuzatuv CSV saqlandi" else "CSV saqlanmadi",Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        BrokerObservationLog.bind(applicationContext)
         MarketIntelEngine.bindNetworkMonitor(applicationContext)
         MarketIntelEngine.start()
 
@@ -32,8 +42,8 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("TurboTrader v7.0 Research RC1", 22f, "#00E676", true, Gravity.CENTER))
-        root.addView(label("VWAP + SUPERTREND + ADX + ANTI-FREEZE", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
+        root.addView(label("TurboTrader X v9.0 Fusion Lab", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("M5/M15/H1 | 9 STRATEGIYA | FUSION LAB", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -41,6 +51,15 @@ class MainActivity : AppCompatActivity() {
             background = bg("#131B2E", 24f)
         }
 
+        card.addView(Switch(this).apply {
+            text = "Broker kotirovkalari: mahalliy tadqiqot yozuvi"; textSize=13f; setTextColor(Color.WHITE)
+            isChecked=BrokerObservationLog.enabled
+            setOnCheckedChangeListener { _,c -> BrokerObservationLog.setEnabled(c) }
+        })
+        card.addView(actionBtn("TADQIQOT CSV SAQLASH", "#334155", Color.WHITE) {
+            exportQuotes.launch("turbotrader-broker-observations.csv")
+        })
+        card.addView(gap())
         card.addView(label("💰 AVTO-YOPISH (3x BITIM) VA AVTO-ALMASHUV", 11.5f, "#00E676", true).apply { setPadding(0, 0, 0, 8) })
 
         card.addView(Switch(this).apply {
@@ -95,7 +114,7 @@ class MainActivity : AppCompatActivity() {
 
         val confVals = intArrayOf(75, 80, 85)
         card.addView(gap())
-        card.addView(spinner(listOf("Aniqlik: 75% (Tezkor)", "Aniqlik: 80% (Yuqori FIK)", "Aniqlik: 85% (Sniper)"), confVals.indexOf(TurboEngine.minConfidenceThreshold).coerceAtLeast(0)) {
+        card.addView(spinner(listOf("Signal balli: 75", "Signal balli: 80", "Signal balli: 85"), confVals.indexOf(TurboEngine.minConfidenceThreshold).coerceAtLeast(0)) {
             TurboEngine.minConfidenceThreshold = confVals[it]
         })
 
@@ -153,13 +172,13 @@ class MainActivity : AppCompatActivity() {
 
                 metricsTv.text = String.format(
                     Locale.US,
-                    "Panel: %s | MT5: %s | Net: %s\nOchilgan: %d | Yopilgan: %d TP / %d SL\nSessiya sof natija: %+.2f USD\nTavsiya: %s\nOyna: %s",
+                    "Panel: %s | MT5: %s | Net: %s\nOchilgan: %d | Yopish sababi: %d TP / %d SL\nSessiya sof natija: broker tarixida tekshiriladi\nTavsiya: %s\nOyna: %s",
                     ov, ac, net, Mt5AccessibilityService.tradesExecutedCount, Mt5AccessibilityService.tpClosedCount,
-                    Mt5AccessibilityService.slClosedCount, Mt5AccessibilityService.sessionNetPnlUsd, TurboEngine.getBestRecommendation(), cur
+                    Mt5AccessibilityService.slClosedCount, TurboEngine.getBestRecommendation(), cur
                 )
                 val risk = RiskEngine.basket(Mt5AccessibilityService.totalTargetTp(),Mt5AccessibilityService.totalTargetSl(),Mt5AccessibilityService.knownAccountBalance)
-                metricsTv.append("\n" + Mt5AccessibilityService.executionSummary + "\n" + Mt5AccessibilityService.visionMetrics + "\n" + Mt5AccessibilityService.closeLatency + "\n" + LocalLearningJournal.summary() +
-                    (risk?.let { "\nRisk: break-even ${(it.breakEven*100).toInt()}% (xarajatsiz)" +
+                metricsTv.append("\n" + BrokerObservationLog.summary() + "\n" + FreeMarketMonitor.summary(sig?.symbol) + "\n" + Mt5AccessibilityService.executionSummary + "\n" + Mt5AccessibilityService.visionMetrics + "\n" + Mt5AccessibilityService.closeLatency + "\n" + LocalLearningJournal.summary() +
+                    (risk?.let { "\nRisk: break-even ${String.format(Locale.US,"%.2f",it.breakEven*100)}% (xarajatsiz) | TP/SL ${String.format(Locale.US,"%.2f",it.tp/it.sl)}" +
                         (it.lossPct?.let { pct -> " | SL/balans ${String.format(Locale.US,"%.1f",pct)}%" } ?: "") } ?: ""))
                 if (sig != null) {
                     indTv.text = String.format(
@@ -167,7 +186,7 @@ class MainActivity : AppCompatActivity() {
                         "Rejim: %s %s | Ball: %d/100 | ADX: %.0f\nLot: %.2f | RSI: %.1f | ST: %.0f\nIzoh: %s",
                         sig.regime.shortLabel, sig.strategyTag, sig.confidence, sig.adx,
                         sig.detectedLot, sig.rsi, sig.stochK, sig.reasoning
-                    ) + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.researchSummary ?: "Reference research: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.forecastSummary ?: "M5 prognoz: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.validationSummary ?: "PROFIT: ma’lumot yo‘q")
+                    ) + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.researchSummary ?: "Reference research: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.forecastSummary ?: "M5 prognoz: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.validationSummary ?: "PROFIT: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.institutionalSummary ?: "X LAB: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.modelSummary ?: "ONNX: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.structure?.summary() ?: "STRUCTURE: tarix yetarli emas") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.fusionSummary ?: "FUSION: ma’lumot yo‘q")
                 } else { indTv.text = Mt5AccessibilityService.screenContextLabel }
                 delay(600)
             }

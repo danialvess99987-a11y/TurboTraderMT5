@@ -1,0 +1,3 @@
+# Additional research modules
+Genetic search evolves a bounded set of momentum/trend rule genomes on training only. Frozen candidates are evaluated on subsequent validation/holdout blocks and doubled-cost stress. No automatic promotion. Correlation uses completed time-aligned observations and refuses unknown covariance proxy inputs. Venue depth validates order book structure and derives spread and notional imbalance; this is a pure function, not a live order book subscription or evidence of broker liquidity.
+Synthetic test coverage does not establish profitability. Research code is not connected to the Android decision engine. FreqAI/LEAN and licensed provider credentials remain pending. No final APK while acceptance gates remain open.

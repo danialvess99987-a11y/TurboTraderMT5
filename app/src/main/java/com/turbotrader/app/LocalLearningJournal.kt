@@ -31,6 +31,6 @@ object LocalLearningJournal {
     }
     @Synchronized fun summary():String {
         val s=LearningEngine.stats(samples.values.toList())
-        return "Tarix kuzatuvi: "+s.samples+" noyob qator | "+s.wins+" yutuq (hisob/strategiya tasdiqlanmagan)"
+        return if(s.samples==0) "Tarix kuzatuvi: tasdiqlangan qator yo‘q" else "Tarix kuzatuvi: "+s.samples+" noyob qator | "+s.wins+" yutuq | ko‘ringan P/L "+java.lang.String.format(java.util.Locale.US,"%+.2f",s.net)+" (hisob/valyuta/strategiya tasdiqlanmagan)"
     }
 }

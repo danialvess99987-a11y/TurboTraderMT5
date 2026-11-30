@@ -247,8 +247,8 @@ class FloatingOverlayService : Service() {
                 } else {
                     priceTv.text = if (pnl.isNotEmpty() && ctx == "TORGOVLYA") "Oyna: $ctx | $pnl" else "Oyna: $ctx"
                     indTv.text = if (insight.isNotEmpty()) insight else String.format(
-                        Locale.US, "Yopilgan: %d TP / %d SL | Sof: %+.2f$",
-                        Mt5AccessibilityService.tpClosedCount, Mt5AccessibilityService.slClosedCount, Mt5AccessibilityService.sessionNetPnlUsd
+                        Locale.US, "Yopish sababi: %d TP / %d SL | Sof: tasdiqlanmagan",
+                        Mt5AccessibilityService.tpClosedCount, Mt5AccessibilityService.slClosedCount
                     )
                     titleTv.text = if (run) "$dot $ctx" else "$dot $ctx [KUZATUV]"
                 }
@@ -280,6 +280,7 @@ class FloatingOverlayService : Service() {
                     BrainMode.AUTONOMOUS -> "QUANT"; BrainMode.TREND_HUNTER -> "TREND"
                     BrainMode.SNIPER_REVERSAL -> "SNIPER"; BrainMode.SIGNAL_ONLY -> "SIGNAL"
                     BrainMode.PROFIT_VALIDATED -> "PROFIT"
+                    BrainMode.SCALP_RESEARCH -> "SCALP X"
                 }
 
                 val tpOn = Mt5AccessibilityService.autoCloseEnabled
