@@ -1,0 +1,77 @@
+name: Institutional engine validation and APK compile gate
+on:
+  push:
+    branches: ["pro/institutional-x-rc1"]
+    paths: ["research/**", "app/**", ".github/workflows/institutional-compile-gate.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: institutional-compile-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r research/requirements.txt
+      - run: python -m pytest -q research
+  freqai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r research/requirements.txt
+      - name: Actual FreqAI synthetic backtest
+        run: |
+          set -o pipefail
+          python research/external_engines.py freqai --synthetic --out /tmp/turbo-freqai 2>&1 | tee /tmp/freqai.log
+          test -d /tmp/turbo-freqai/models
+          test -n "$(find /tmp/turbo-freqai/models -type f -name '*model*' -print -quit)"
+          python -c 'import json; assert json.load(open("/tmp/turbo-freqai/status.json"))["executed"]'
+  lean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r research/requirements.txt
+      - name: Obtain public LEAN metadata (no market data purchase)
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/QuantConnect/Lean.git /tmp/lean-public
+          git -C /tmp/lean-public sparse-checkout set Data/market-hours Data/symbol-properties
+          git -C /tmp/lean-public rev-parse HEAD
+      - name: Actual LEAN synthetic event audit
+        run: |
+          set -o pipefail
+          python research/external_engines.py lean --synthetic --lean-data /tmp/lean-public/Data --out /tmp/turbo-lean 2>&1 | tee /tmp/lean.log
+          grep -E 'TURBO_LEAN_AUDIT trades=[1-9][0-9]*' /tmp/lean.log
+          python -c 'import json; assert json.load(open("/tmp/turbo-lean/status.json"))["executed"]'
+  compile:
+    needs: [research, freqai, lean]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+      - name: Android regression tests
+        run: gradle testDebugUnitTest
+      - name: Compile APK for validation only
+        run: gradle assembleDebug
+      - name: Record APK checksum (no intermediate distribution)
+        run: sha256sum app/build/outputs/apk/debug/app-debug.apk
