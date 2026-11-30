@@ -31,8 +31,8 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("APEX QUANT v16.0 PRO", 22f, "#00E676", true, Gravity.CENTER))
-        root.addView(label("9 AKTIV AVTO-ALMASHUV + X3 (+$1.50 / -$6.00)", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
+        root.addView(label("APEX QUANT v17.0 PRO", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("8 AKTIV AVTO-ALMASHUV + X3 (+$1.50 / -$6.00)", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -48,7 +48,7 @@ class MainActivity : AppCompatActivity() {
             setOnCheckedChangeListener { _, c -> Mt5AccessibilityService.autoCloseEnabled = c }
         })
         card.addView(Switch(this).apply {
-            text = "Internet signalida 9 aktivga avto-o‘tish"; textSize = 13.5f; setTextColor(Color.parseColor("#FACC15"))
+            text = "Internet signalida 8 aktivga avto-o‘tish"; textSize = 13.5f; setTextColor(Color.parseColor("#FACC15"))
             isChecked = Mt5AccessibilityService.autoSwitchAssetEnabled
             setOnCheckedChangeListener { _, c -> Mt5AccessibilityService.autoSwitchAssetEnabled = c }
         })
@@ -111,7 +111,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         metricsTv = label("Holat tekshirilmoqda...", 12f, "#FFFFFF").apply { setPadding(0, 14, 0, 10); typeface = Typeface.MONOSPACE }
-        indTv = label("9 aktiv: BTC, ETH, ETHBTC, XAU, USOIL, XAG, EUR, JPY, GBP", 11f, "#38BDF8").apply { setPadding(16, 14, 16, 14); typeface = Typeface.MONOSPACE; background = bg("#0B1120", 18f) }
+        indTv = label("8 aktiv: BTC, ETHBTC, XAU, USOIL, XAG, EUR, JPY, GBP", 11f, "#38BDF8").apply { setPadding(16, 14, 16, 14); typeface = Typeface.MONOSPACE; background = bg("#0B1120", 18f) }
         card.addView(metricsTv); card.addView(indTv); card.addView(gap())
 
         card.addView(actionBtn("1. EKRAN USTIDA PANEL RUXSATI", "#2563EB", Color.WHITE) {
@@ -123,7 +123,7 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
         card.addView(gap())
-        card.addView(actionBtn("3. APEX v16.0 YOQISH VA MT5 OCHISH", "#00E676", Color.BLACK, true) {
+        card.addView(actionBtn("3. APEX v17.0 YOQISH VA MT5 OCHISH", "#00E676", Color.BLACK, true) {
             if (!Settings.canDrawOverlays(this)) { Toast.makeText(this, "Avval 1-tugma ruxsatini bering!", Toast.LENGTH_LONG).show(); return@actionBtn }
             if (Mt5AccessibilityService.instance == null) { Toast.makeText(this, "Avval 2-tugma ruxsatini yoqing!", Toast.LENGTH_LONG).show(); return@actionBtn }
             Mt5AccessibilityService.isTurboRunning = false
