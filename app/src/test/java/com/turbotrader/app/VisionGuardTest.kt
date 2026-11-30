@@ -36,4 +36,13 @@ class VisionGuardTest {
         assertFalse(VisionGuard.frameFresh(2000L, 1000L))
         assertFalse(VisionGuard.AUTOMATED_EXECUTION)
     }
+    @Test fun screenshot52728RegionalOcr() {
+        assertEquals(VisionGuard.Header("XAGUSDm", "M5"), VisionGuard.header(listOf("XAGUSDm ▾ M5\nSilver vs US Dollar"), listOf("M5")))
+        assertEquals(43.563, VisionGuard.sidePrice("SELL\n43.56 3", "SELL")!!, 0.000001)
+        assertEquals(43.574, VisionGuard.sidePrice("BUY\n43.57 4", "BUY")!!, 0.000001)
+        assertEquals(0.01, VisionGuard.lot("⌄ 0.01 ⌃")!!, 0.000001)
+        assertNull(VisionGuard.sidePrice("BUY 43.574", "SELL"))
+        assertNull(VisionGuard.lot("0.01 0.02"))
+        assertEquals(5, VisionGuard.chartRegions.size)
+    }
 }

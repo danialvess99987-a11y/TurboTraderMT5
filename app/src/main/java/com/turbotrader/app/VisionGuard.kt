@@ -12,6 +12,25 @@ object VisionGuard {
     private val tf = Regex("""(?<![A-Z0-9])(M1|M5|M15|M30|H1|H4|D1)(?![A-Z0-9])""")
     data class Header(val symbol: String, val timeframe: String)
     data class Quote(val bid: Double, val ask: Double, val lot: Double)
+    data class Region(val left: Double, val top: Double, val right: Double, val bottom: Double)
+    // Normalized portrait regions measured from POCO C65 MT5 QA screenshots.
+    val chartRegions = listOf(
+        Region(0.0, 0.111, 0.285, 0.164),
+        Region(0.285, 0.111, 0.715, 0.164),
+        Region(0.715, 0.111, 1.0, 0.164),
+        Region(0.0, 0.164, 0.57, 0.211),
+        Region(0.54, 0.05, 0.73, 0.105)
+    )
+    fun sidePrice(raw: String, side: String): Double? {
+        val upper = raw.uppercase(Locale.US)
+        if (!upper.contains(side) || upper.contains(if (side == "SELL") "BUY" else "SELL")) return null
+        return price(upper)
+    }
+    fun lot(raw: String): Double? {
+        val matches = Regex("""(?<![\d.,])\d{1,2}[.,]\d{1,2}(?![\d.,])""").findAll(raw).map { it.value }.toList()
+        if (matches.size != 1) return null
+        return matches.single().replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.01..99.0 }
+    }
     fun isMt5Package(value: String) = value == "net.metaquotes.metatrader5"
     fun header(text: List<String>, toolbar: List<String>): Header? {
         val upper = text.map { it.uppercase(Locale.US) }

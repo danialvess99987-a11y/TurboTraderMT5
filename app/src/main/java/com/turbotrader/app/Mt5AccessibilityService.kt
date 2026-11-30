@@ -15,6 +15,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
@@ -238,6 +239,10 @@ class Mt5AccessibilityService : AccessibilityService() {
                             } else raw
 
                             val finalBmp = bmp!!
+                            if (!VisionGuard.AUTOMATED_EXECUTION) {
+                                recognizeQaRegions(finalBmp, frameStartedAt)
+                                return@launch
+                            }
                             recognizer.process(InputImage.fromBitmap(finalBmp, 0))
                                 .addOnSuccessListener { visionText ->
                                     try {
@@ -279,6 +284,83 @@ class Mt5AccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
             if (useXRay) FloatingOverlayService.setXRayMode(false)
             isCapturing.set(false)
+        }
+    }
+
+    // Independent OCR crops prevent merging of the three quote cards.
+    private fun recognizeQaRegions(frame: Bitmap, frameStartedAt: Long) {
+        val crops = mutableListOf<Bitmap>()
+        try {
+            for (r in VisionGuard.chartRegions) {
+                val x = (r.left * frame.width).toInt()
+                val y = (r.top * frame.height).toInt()
+                val right = (r.right * frame.width).toInt()
+                val bottom = (r.bottom * frame.height).toInt()
+                val crop = Bitmap.createBitmap(frame, x, y, right - x, bottom - y)
+                val enlarged = Bitmap.createScaledBitmap(crop, crop.width * 2, crop.height * 2, true)
+                if (enlarged !== crop) crop.recycle()
+                crops.add(enlarged)
+            }
+            val tasks = crops.map { recognizer.process(InputImage.fromBitmap(it, 0)) }
+            Tasks.whenAllComplete(tasks).addOnCompleteListener {
+                try {
+                    if (frameStartedAt != captureStartedAt) return@addOnCompleteListener
+                    latestSignal = null
+                    liveFloatingPnl = ""
+                    liveFloatingPnlValue = null
+                    screenInsightLine = ""
+                    if (!VisionGuard.frameFresh(frameStartedAt, System.currentTimeMillis())) {
+                        screenContextLabel = "MT5: Kadr eskirgan"
+                        lastStatusMsg = "VISION QA: OCR kechikdi"
+                        return@addOnCompleteListener
+                    }
+                    lastScanAliveMs = System.currentTimeMillis()
+                    val pkg = findActiveAppRoot()?.packageName?.toString().orEmpty()
+                    if (!VisionGuard.isMt5Package(pkg)) {
+                        currentScreen = Mt5Screen.OTHER_APP
+                        screenContextLabel = "Boshqa ilova"
+                        lastStatusMsg = "MT5 grafik oynasiga o'ting"
+                        return@addOnCompleteListener
+                    }
+                    val values = tasks.map { if (it.isSuccessful) it.result.text else "" }
+                    val header = VisionGuard.header(listOf(values[3]), listOf(values[4]))
+                    val bid = VisionGuard.sidePrice(values[0], "SELL")
+                    val ask = VisionGuard.sidePrice(values[2], "BUY")
+                    val lot = VisionGuard.lot(values[1])
+                    val quote = if (bid != null && ask != null && lot != null) VisionGuard.quote(bid, ask, lot) else null
+                    val details = "Aktiv:${header?.symbol ?: "?"} | TF:${header?.timeframe ?: "?"} | B:${bid ?: "?"} A:${ask ?: "?"} L:${lot ?: "?"}"
+                    screenInsightLine = details
+                    if (header == null || quote == null) {
+                        currentScreen = Mt5Screen.MT5_OTHER
+                        screenContextLabel = "MT5: Grafik tekshirilmoqda"
+                        lastStatusMsg = details
+                        return@addOnCompleteListener
+                    }
+                    currentScreen = Mt5Screen.CHART
+                    consecutiveCaptureFailures = 0
+                    screenContextLabel = "${header.symbol} (${header.timeframe})"
+                    if (header.timeframe != "M5") {
+                        lastStatusMsg = "VISION QA: M5 tanlang"
+                        return@addOnCompleteListener
+                    }
+                    latestSignal = TurboEngine.onExnessTick(header.symbol, header.timeframe, quote.lot, quote.bid, quote.ask)
+                    lastStatusMsg = "VISION QA: kadr o'qildi | savdo bloklangan"
+                } catch (e: Exception) {
+                    latestSignal = null
+                    screenContextLabel = "MT5: OCR xatosi"
+                    lastStatusMsg = "VISION QA: ${e.javaClass.simpleName}"
+                } finally {
+                    crops.forEach { if (!it.isRecycled) it.recycle() }
+                    if (!frame.isRecycled) frame.recycle()
+                    if (frameStartedAt == captureStartedAt) isCapturing.set(false)
+                }
+            }
+        } catch (e: Exception) {
+            crops.forEach { if (!it.isRecycled) it.recycle() }
+            if (!frame.isRecycled) frame.recycle()
+            if (frameStartedAt == captureStartedAt) isCapturing.set(false)
+            latestSignal = null
+            lastStatusMsg = "VISION QA: crop xatosi"
         }
     }
 
