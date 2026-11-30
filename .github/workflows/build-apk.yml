@@ -28,9 +28,11 @@ jobs:
         run: gradle testDebugUnitTest
 
       - name: Build Debug APK
+        if: ${{ !startsWith(github.ref_name, 'pro/institutional-') }}
         run: gradle assembleDebug
 
       - name: Upload APK
+        if: ${{ !startsWith(github.ref_name, 'pro/institutional-') }}
         uses: actions/upload-artifact@v4
         with:
           name: TurboTrader-MT5-APK
