@@ -34,6 +34,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var takeProfitUsd = 0.50
         @Volatile var stopLossUsd = 2.00
         @Volatile var autoReturnToChart = true
+        @Volatile var knownAccountBalance = 0.0
 
         @Volatile var tradesExecutedCount = 0
         @Volatile var tpClosedCount = 0
@@ -74,11 +75,11 @@ class Mt5AccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        lastStatusMsg = "APEX v7.0 ulandi (TP: +$${fmt2(takeProfitUsd)} / SL: -$${fmt2(stopLossUsd)})"
+        lastStatusMsg = "APEX v7.1 ulandi (TP: +$${fmt2(takeProfitUsd)} / SL: -$${fmt2(stopLossUsd)})"
         scannerJob?.cancel()
         scannerJob = CoroutineScope(Dispatchers.Default).launch {
             while (isActive) {
-                try { captureScreen() } catch (e: Exception) { isCapturing.set(false) }
+                try { captureScreen() } catch (_: Exception) { isCapturing.set(false) }
                 delay(if (closeStage != CloseStage.IDLE) 750L else 1020L)
             }
         }
@@ -165,7 +166,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        if (closeStage != CloseStage.IDLE && System.currentTimeMillis() - closeStartedAt > 9000L) resetClose()
+        if (closeStage != CloseStage.IDLE && System.currentTimeMillis() - closeStartedAt > 8500L) resetClose()
         if (closeStage != CloseStage.IDLE) {
             runCloseFlow(boxes, full, w, h)
             return
@@ -177,9 +178,21 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        // 1. TORGOVLYA OYNASI (Ochiq bitimlar nazorati)
+        // 1. TORGOVLYA OYNASI (Balansni eslab qolish va ochiq bitimlarni TP/SL bo'yicha yopish)
         if (listOf("BALANCE", "БАЛАНС", "EQUITY", "СРЕДСТВА").any { full.contains(it) }) {
             screenContextLabel = "TORGOVLYA (TP/SL)"
+
+            // Hisob balansini eslab qolish (masalan: "БАЛАНС: 2 999.62")
+            for (b in boxes) {
+                if (b.upper.contains("БАЛАНС") || b.upper.contains("BALANCE")) {
+                    val balRowRight = boxes.filter {
+                        it.rect.centerX() > w * 0.50 && abs(it.rect.centerY() - b.rect.centerY()) <= (h * 0.03).toInt()
+                    }.minByOrNull { abs(it.rect.centerY() - b.rect.centerY()) }
+                    val balVal = balRowRight?.let { parsePnl(it.upper) } ?: parsePnl(b.upper)
+                    if (balVal != null && balVal > 0.0) knownAccountBalance = balVal
+                }
+            }
+
             val positions = scanPositions(boxes, w, h)
             val topPnl = boxes.firstOrNull { it.rect.top < h * 0.16 && it.upper.contains("USD") }?.let { parsePnl(it.upper) }
                 ?: positions.sumOf { it.pnl }.takeIf { positions.isNotEmpty() }
@@ -210,16 +223,16 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
         }
 
-        // 3. GRAFIK OYNASI: Jonli PnL va TP/SL tekshiruvi
-        val chartPnl = extractChartPnl(boxes, full, w, h)
-        liveFloatingPnlValue = chartPnl
-        liveFloatingPnl = chartPnl?.let { fmtUsd(it) } ?: ""
+        // 3. GRAFIK OYNASI: Haqiqiy suzuvchi PnL ni Balansdan ajratib tekshirish
+        val (triggerPnl, displayPnl) = extractChartPnl(boxes, full, w, h)
+        liveFloatingPnlValue = displayPnl
+        liveFloatingPnl = displayPnl?.let { fmtUsd(it) } ?: ""
 
-        if (autoCloseEnabled && chartPnl != null && (chartPnl >= takeProfitUsd || chartPnl <= -stopLossUsd)) {
+        if (autoCloseEnabled && triggerPnl != null && (triggerPnl >= takeProfitUsd || triggerPnl <= -stopLossUsd)) {
             val now = System.currentTimeMillis()
-            if (now - lastTabSwitchTime > 4000L) {
+            if (now - lastTabSwitchTime > 4500L) {
                 lastTabSwitchTime = now
-                startClose(if (chartPnl >= takeProfitUsd) "TP" else "SL", chartPnl, CloseStage.TO_TRADE)
+                startClose(if (triggerPnl >= takeProfitUsd) "TP" else "SL", triggerPnl, CloseStage.TO_TRADE)
                 runCloseFlow(boxes, full, w, h)
                 return
             }
@@ -327,6 +340,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     }
 
     private fun runCloseFlow(boxes: List<OcrBox>, full: String, w: Int, h: Int) {
+        screenContextLabel = "AVTO YOPISH ($closeReason)"
         val label = if (closeReason == "TP") "TP (${fmtUsd(closePnl)})" else "SL (${fmtUsd(closePnl)})"
 
         val confirmBtn = boxes.firstOrNull {
@@ -364,7 +378,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                     runCloseFlow(boxes, full, w, h)
                 } else {
                     lastStatusMsg = "$label -> Торговля oynasiga o‘tilmoqda..."
-                    tap(w * 0.50f, h * 0.89f)
+                    tap(w * 0.50f, h * 0.885f)
                     if (++closeRetries >= 3) resetClose()
                 }
             }
@@ -393,8 +407,8 @@ class Mt5AccessibilityService : AccessibilityService() {
                     return
                 }
                 if (autoReturnToChart && isTurboRunning) {
-                    lastStatusMsg = "Yopildi! Grafikga qaytilmoqda..."
-                    tap(w * 0.30f, h * 0.89f)
+                    lastStatusMsg = "Grafikga qaytilmoqda..."
+                    tap(w * 0.30f, h * 0.885f)
                 }
                 resetClose()
             }
@@ -416,10 +430,34 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
     }
 
-    private fun extractChartPnl(boxes: List<OcrBox>, full: String, w: Int, h: Int): Double? {
-        chartPnlRegex.find(full)?.let { parsePnl(it.groupValues[1]) }?.let { return it }
-        return boxes.firstOrNull { it.rect.centerX() in (w * 0.39).toInt()..(w * 0.61).toInt() && it.rect.top >= h * 0.84 }
-            ?.let { parsePnl(it.upper) }
+    // Qaytaradi: Pair(TP/SL ni ishga tushiruvchi bitta bitim PnL, Ekranda ko'rsatiladigan jami PnL)
+    private fun extractChartPnl(boxes: List<OcrBox>, full: String, w: Int, h: Int): Pair<Double?, Double?> {
+        // 1. Grafikdagi barcha ochiq order chiziqlarini o'qish (masalan: "SELL 0.01, -0.38 USD")
+        val orderPnls = chartPnlRegex.findAll(full).mapNotNull { parsePnl(it.groupValues[1]) }.toList()
+        if (orderPnls.isNotEmpty()) {
+            val hit = orderPnls.firstOrNull { it <= -stopLossUsd } ?: orderPnls.firstOrNull { it >= takeProfitUsd }
+            val sum = orderPnls.sum()
+            return Pair(hit ?: sum, sum)
+        }
+
+        // 2. Pastki o'rtadagi Торговля tabidagi raqamni tekshirish (Balans bilan adashtirmaslik!)
+        val tabBox = boxes.firstOrNull {
+            it.rect.centerX() in (w * 0.39).toInt()..(w * 0.61).toInt() && it.rect.top >= (h * 0.84).toInt()
+        }
+        val tabVal = tabBox?.let { parsePnl(it.upper) }
+        if (tabVal != null) {
+            // Agar raqam hisob balansiga teng bo'lsa yoki 150$ dan katta bo'lsa — bu Balans, ochiq bitim yo'q!
+            if (knownAccountBalance > 0.0 && abs(tabVal - knownAccountBalance) < 5.0) {
+                return Pair(null, null)
+            }
+            if (tabVal > 150.0) {
+                knownAccountBalance = tabVal
+                return Pair(null, null)
+            }
+            return Pair(tabVal, tabVal)
+        }
+
+        return Pair(null, null)
     }
 
     private fun scanQuotes(boxes: List<OcrBox>, w: Int, h: Int): List<QuoteRawItem> {
