@@ -198,13 +198,13 @@ class FloatingOverlayService : Service() {
                 titleTv.setTextColor(Color.parseColor(if (run) "#00E676" else "#94A3B8"))
 
                 val isChartCtx = ctx.contains("[X3]") || ctx.startsWith("Grafik")
-                if (sig != null && isChartCtx) {
+                if (sig != null && isChartCtx && alive) {
                     val lotS = if (sig.detectedLot > 0.0) " | L:${sig.detectedLot}" else ""
                     val pnlS = if (pnl.isNotEmpty()) " | $pnl" else ""
                     priceTv.text = "${TurboEngine.formatPrice(sig.bid)} / ${TurboEngine.formatPrice(sig.ask)}$lotS$pnlS"
                     val tagS = if (sig.strategyTag.isNotEmpty()) " ${sig.strategyTag}" else ""
                     val adxS = if (sig.adx > 0.0) " | ADX:${sig.adx.toInt()}" else ""
-                    indTv.text = String.format(Locale.US, "%s%s | Kuch:%d%%%s | RSI:%.0f", sig.regime.shortLabel, tagS, sig.confidence, adxS, sig.rsi)
+                    indTv.text = String.format(Locale.US, "%s%s | Ball:%d/100%s | RSI:%.0f", sig.regime.shortLabel, tagS, sig.confidence, adxS, sig.rsi)
                     titleTv.text = if (minimized) "$dot ${sig.symbol} $pnl" else if (run) "$dot $ctx" else "$dot $ctx [KUZATUV]"
                 } else {
                     priceTv.text = if (pnl.isNotEmpty() && ctx == "TORGOVLYA") "Oyna: $ctx | $pnl" else "Oyna: $ctx"
@@ -229,7 +229,7 @@ class FloatingOverlayService : Service() {
                 tpSlTv.setTextColor(Color.parseColor(if (run && Mt5AccessibilityService.autoCloseEnabled) "#4ADE80" else "#94A3B8"))
 
                 radarTv.text = TurboEngine.getBestRecommendation()
-                msgTv.text = Mt5AccessibilityService.lastStatusMsg
+                msgTv.text = if (!VisionGuard.AUTOMATED_EXECUTION) "QA • " + Mt5AccessibilityService.lastStatusMsg else Mt5AccessibilityService.lastStatusMsg
 
                 startBtn.text = if (run) "■ STOP" else "▶ START"
                 startBtn.setTextColor(if (run) Color.WHITE else Color.BLACK)

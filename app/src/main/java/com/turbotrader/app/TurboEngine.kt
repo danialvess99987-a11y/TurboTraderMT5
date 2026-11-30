@@ -56,7 +56,8 @@ data class WebAssetPick(
     val aboveVwap: Boolean,
     val squeezeBreak: Int,
     val patternTag: String,
-    val source: String
+    val source: String,
+    val observedAtMs: Long = 0L
 )
 
 data class ExnessSignal(
@@ -117,14 +118,19 @@ object MarketIntelEngine {
 
     fun getPickFor(rawSym: String?): WebAssetPick? {
         val base = normalizeBase(rawSym)
-        return if (base.isNotEmpty()) latestPicks[base] else null
+        return if (base.isNotEmpty()) latestPicks[base]?.takeIf { isFresh(it) } else null
+    }
+
+    private fun isFresh(pick: WebAssetPick): Boolean {
+        val age = System.currentTimeMillis() - pick.observedAtMs
+        return age in 0L..360_000L
     }
 
     fun getTopPick(excludedBases: Set<String> = emptySet()): WebAssetPick? {
         val now = System.currentTimeMillis()
         return latestPicks.values
             .filter {
-                it.baseSymbol in ALLOWED_BASES &&
+                isFresh(it) && it.baseSymbol in ALLOWED_BASES &&
                     it.baseSymbol !in excludedBases &&
                     !TurboEngine.isAssetInCooldown(it.baseSymbol, now)
             }
@@ -235,7 +241,7 @@ object MarketIntelEngine {
 
         val tag1 = if (top1.patternTag.isNotEmpty()) " ${top1.patternTag}" else ""
         liveRecommendation = if (top2 != null) {
-            "🌐 ${top1.mt5Symbol} (${top1.score}% ${top1.direction}$tag1) | ${top2.mt5Symbol} (${top2.score}%)"
+            "🌐 ${top1.mt5Symbol} (${top1.score}/100 ${top1.direction}$tag1) | ${top2.mt5Symbol} (${top2.score}/100)"
         } else {
             "🌐 ${top1.mt5Symbol} (${top1.score}% ${top1.direction} ADX:${top1.adx.toInt()})"
         }
@@ -253,6 +259,8 @@ object MarketIntelEngine {
             try {
                 val arr = JSONArray(body)
                 if (arr.length() < 22) continue
+                val observed = arr.getJSONArray(arr.length() - 1).optLong(0, 0L)
+                if (System.currentTimeMillis() - observed !in 0L..360_000L) continue
                 val opens = mutableListOf<Double>()
                 val highs = mutableListOf<Double>()
                 val lows = mutableListOf<Double>()
@@ -267,7 +275,7 @@ object MarketIntelEngine {
                     val v = row.optString(5).toDoubleOrNull() ?: 0.0
                     opens.add(o); highs.add(h); lows.add(l); closes.add(c); vols.add(v)
                 }
-                return analyzeInstitutionalM5(base, mt5Sym, opens, highs, lows, closes, vols, "BINANCE")
+                return analyzeInstitutionalM5(base, mt5Sym, opens, highs, lows, closes, vols, "BINANCE")?.copy(observedAtMs = observed)
             } catch (_: Exception) {}
         }
         return null
@@ -282,7 +290,7 @@ object MarketIntelEngine {
             if (tsArr.length() < 22) return null
             val lastTs = tsArr.optLong(tsArr.length() - 1, 0L)
             val nowSec = System.currentTimeMillis() / 1000L
-            if (lastTs == 0L || nowSec - lastTs > 2400L) return null
+            if (lastTs == 0L || nowSec - lastTs !in 0L..360L) return null
 
             val quote = result.optJSONObject("indicators")?.optJSONArray("quote")?.optJSONObject(0) ?: return null
             val oArr = quote.optJSONArray("open") ?: return null
@@ -309,7 +317,7 @@ object MarketIntelEngine {
                 }
             }
             if (closes.size < 20) return null
-            analyzeInstitutionalM5(base, mt5Sym, opens, highs, lows, closes, vols, "YAHOO")
+            analyzeInstitutionalM5(base, mt5Sym, opens, highs, lows, closes, vols, "YAHOO")?.copy(observedAtMs = lastTs * 1000L)
         } catch (_: Exception) {
             null
         }
@@ -693,7 +701,7 @@ object TurboEngine {
             if (m.rawWindow.size > 3) m.rawWindow.removeAt(0)
             val mid = if (m.rawWindow.size == 3) m.rawWindow.sorted()[1] else rawMid
 
-            val barDurationMs = when (curTf) { "M1" -> 8_000L; "M5" -> 10_000L; else -> 15_000L }
+            val barDurationMs = when (curTf) { "M1" -> 60_000L; "M5" -> 300_000L; else -> 900_000L }
             if (m.prices.isEmpty() || m.prices.last() != mid) {
                 m.prices.add(mid)
                 if (m.prices.size > 500) m.prices.removeAt(0)
@@ -706,8 +714,9 @@ object TurboEngine {
                 }
 
                 val lastBar = m.bars.lastOrNull()
-                if (lastBar == null || nowMs - lastBar.startMs >= barDurationMs) {
-                    m.bars.add(MicroBar(nowMs, mid, mid, mid, mid, 1))
+                val barStart = nowMs / barDurationMs * barDurationMs
+                if (lastBar == null || lastBar.startMs != barStart) {
+                    m.bars.add(MicroBar(barStart, mid, mid, mid, mid, 1))
                     if (m.bars.size > 150) m.bars.removeAt(0)
                 } else {
                     lastBar.high = max(lastBar.high, mid)
