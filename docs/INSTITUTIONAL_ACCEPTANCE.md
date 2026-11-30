@@ -4,7 +4,7 @@ No intermediate APKs. Preserve v7.0 and current order/close code. All claims req
 | Requirement | Current evidence | Final acceptance |
 |---|---|---|
 | Global Market Radar / 8 assets | Existing Binance/Yahoo reference picks | All eight exact broker symbols, session-aware freshness, real device latency |
-| Multi-Source Intelligence | Existing proxy feeds; Twelve Data adapter pending | Licensed independent feeds, symbol/price/time reconciliation |
+| Multi-Source Intelligence | Existing proxy feeds; keyless source research adapters | Licensed independent feeds, symbol/price/time reconciliation |
 | Strategy Factory | 16 shadow variants | Reproducible search, multiple-testing control |
 | Genetic Optimizer | Pending | Bounded population search, independent holdout |
 | Machine Learning | XGBoost/Optuna offline code, CI pending | Licensed real data, stable walk-forward, model parity |
@@ -15,7 +15,7 @@ No intermediate APKs. Preserve v7.0 and current order/close code. All claims req
 | Liquidity Engine | Pending | Spread/depth/slippage verified at execution venue |
 | Smart Money Analysis | Existing pattern heuristics | Objective sweep/structure definitions and holdout |
 | Sentiment AI | Pending licensed data | Timestamped sources, no future leakage |
-| News Intelligence | Pending authorized calendar API | Scheduled and surprise events, verified publication times |
+| News Intelligence | Free official release RSS adapter; calendar integration pending | Scheduled and surprise events, verified publication times |
 | Correlation Engine | Pending | Aligned completed bars, dynamic exposures |
 | Multi-Timeframe AI | Partial M5 and hourly proxy | Native M1/M5/M15/M30/H1 completed bars |
 | Profit Optimizer | v7 research | Broker-dollar basket exits, fees, drawdown and profit/hour |
@@ -32,10 +32,10 @@ No intermediate APKs. Preserve v7.0 and current order/close code. All claims req
 | FreqAI | Pending | Isolated crypto backtest, official supported environment |
 | QuantConnect LEAN | Pending | Independent backtest with authorized data, Docker environment |
 | TradingView | Manual use only under current terms | Written authorization required for automated use; otherwise remain manual, not machine-fed |
-| Twelve Data | Pending credentials/entitlement | API plan permits required instruments and machine usage; verified live test |
+| Twelve Data | Optional only; no paid subscription required or authorized | Substitute authorized free history and broker observations; free tier only if terms and limits suffice |
 | Binance | Existing REST candle feed | Venue-aware tick/depth, authorized access and rate compliance |
 | Yahoo Finance | Existing reference requests | Confirm permitted machine use or substitute licensed source |
-| Trading Economics | Pending credentials/entitlement | Authorized calendar API, timestamped event tests |
+| Trading Economics | Optional only; no paid subscription required or authorized | Free official central-bank releases and calendars; timestamped event tests |
 | Investing.com | Manual research only until licensed API | Authorized machine-readable access or manual reference |
 | Phone execution | Existing v7 | POCO C65 benchmark, overlay clean capture, chart return, lock/reconnect and fill tests |
 | App icon | User has five concepts | Selected approved icon and Android density/adaptive assets |
