@@ -2,6 +2,13 @@ package com.turbotrader.app
 
 /** Pure geometry: preserve display coordinates; never stretch cropped pixels or invent covered data. */
 object WindowCaptureGeometry {
+    data class Target(val id:Int,val left:Int,val top:Int,val width:Int,val height:Int,
+                      val displayWidth:Int,val displayHeight:Int,val multiple:Boolean)
+
+    /** Revalidate geometry after asynchronous capture and again after OCR. */
+    fun accepts(expected:Target,current:Target?,token:Long,activeToken:Long,active:Boolean):Boolean =
+        active && token==activeToken && expected==current
+
     data class Placement(val fullDisplay:Boolean,val x:Int,val y:Int)
     fun useWindowCapture(sdk:Int,multiple:Boolean,w:Int,h:Int,displayW:Int,displayH:Int):Boolean =
         sdk>=34 && !multiple && displayW>0 && displayH>0 &&

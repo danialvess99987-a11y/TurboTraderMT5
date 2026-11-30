@@ -205,10 +205,9 @@ class Mt5AccessibilityService : AccessibilityService() {
         instance = null
     }
 
-    private data class CaptureTarget(val id: Int, val bounds: Rect, val displayWidth: Int, val displayHeight: Int, val multiple: Boolean)
 
     @Suppress("DEPRECATION")
-    private fun captureTarget(): CaptureTarget? {
+    private fun captureTarget(): WindowCaptureGeometry.Target? {
         val display = (getSystemService(DISPLAY_SERVICE) as DisplayManager).getDisplay(Display.DEFAULT_DISPLAY) ?: return null
         val metrics = DisplayMetrics()
         display.getRealMetrics(metrics)
@@ -222,7 +221,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         top.getBoundsInScreen(bounds)
         if (bounds.isEmpty || metrics.widthPixels <= 0 || metrics.heightPixels <= 0) return null
         val multiple = appWindows.count { isMetaTraderPkg(it.root?.packageName?.toString().orEmpty()) } > 1
-        return CaptureTarget(top.id,bounds,metrics.widthPixels,metrics.heightPixels,multiple)
+        return WindowCaptureGeometry.Target(top.id,bounds.left,bounds.top,bounds.width(),bounds.height(),metrics.widthPixels,metrics.heightPixels,multiple)
     }
 
     private fun captureScreen() {
@@ -247,7 +246,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             // On Android 14+ the MT5 window itself is captured, not the composed display.
             // Dialogs with separate surfaces use the clean-display path to retain their context.
             val isolated = WindowCaptureGeometry.useWindowCapture(Build.VERSION.SDK_INT,target.multiple,
-                target.bounds.width(),target.bounds.height(),target.displayWidth,target.displayHeight)
+                target.width,target.height,target.displayWidth,target.displayHeight)
             if (isolated) {
                 captureMode = "MT5 WINDOW"
                 try {
@@ -275,7 +274,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         isCapturing.set(false)
     }
 
-    private fun screenshotCallback(target:CaptureTarget,token:Long,isolated:Boolean,release:(()->Unit)?):TakeScreenshotCallback =
+    private fun screenshotCallback(target:WindowCaptureGeometry.Target,token:Long,isolated:Boolean,release:(()->Unit)?):TakeScreenshotCallback =
         object:TakeScreenshotCallback {
             override fun onSuccess(res:ScreenshotResult) {
                 val hb=res.hardwareBuffer
@@ -291,9 +290,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 }
                 val bitmap=raw ?: run { captureFailed(token,"MT5 tasviri bo‘sh"); return }
                 val current=try { captureTarget() } catch (_:Exception) { null }
-                if (token!=captureStartedAt || current==null || current.id!=target.id ||
-                    current.bounds!=target.bounds || current.multiple!=target.multiple ||
-                    current.displayWidth!=target.displayWidth || current.displayHeight!=target.displayHeight) {
+                if (!WindowCaptureGeometry.accepts(target,current,token,captureStartedAt,isCapturing.get())) {
                     bitmap.recycle()
                     captureFailed(token,"MT5 oynasi o‘zgardi; yangi kadr kutilmoqda")
                     return
@@ -302,8 +299,8 @@ class Mt5AccessibilityService : AccessibilityService() {
                     var frame:Bitmap?=null
                     try {
                         val placement=WindowCaptureGeometry.placement(isolated,bitmap.width,bitmap.height,
-                            target.displayWidth,target.displayHeight,target.bounds.left,target.bounds.top,
-                            target.bounds.width(),target.bounds.height())
+                            target.displayWidth,target.displayHeight,target.left,target.top,
+                            target.width,target.height)
                         if(placement==null) {
                             bitmap.recycle()
                             captureFailed(token,"MT5 kadr o‘lchami mos emas")
@@ -317,7 +314,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                             }
                         }
                         // Both routes now contain actual MT5 pixels, never a masked overlay region.
-                        recognizeQaRegions(frame!!,token,true,target.id)
+                        recognizeQaRegions(frame!!,token,true,target)
                     } catch (_:Exception) {
                         frame?.takeIf { !it.isRecycled }?.recycle()
                         if(!bitmap.isRecycled) bitmap.recycle()
@@ -347,7 +344,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         return Bitmap.createBitmap(pixels, source.width, source.height, Bitmap.Config.ARGB_8888)
     }
 
-    private fun recognizeQaRegions(frame: Bitmap, frameStartedAt: Long, wasXRay: Boolean, targetWindowId: Int) {
+    private fun recognizeQaRegions(frame: Bitmap, frameStartedAt: Long, wasXRay: Boolean, target: WindowCaptureGeometry.Target) {
         val crops = mutableListOf<Bitmap>()
         try {
             for ((index, r) in VisionGuard.chartRegions.withIndex()) {
@@ -367,8 +364,9 @@ class Mt5AccessibilityService : AccessibilityService() {
             val tasks = crops.map { recognizer.process(InputImage.fromBitmap(it, 0)) } + recognizer.process(InputImage.fromBitmap(frame, 0))
             Tasks.whenAllComplete(tasks).addOnCompleteListener {
                 try {
-                    if (frameStartedAt != captureStartedAt) return@addOnCompleteListener
-                    if (captureTarget()?.id != targetWindowId) {
+                    if (frameStartedAt != captureStartedAt || !isCapturing.get()) return@addOnCompleteListener
+                    val current = try { captureTarget() } catch (_: Exception) { null }
+                    if (!WindowCaptureGeometry.accepts(target,current,frameStartedAt,captureStartedAt,isCapturing.get())) {
                         captureFailed(frameStartedAt,"MT5 oynasi o‘zgardi; yangi kadr kutilmoqda")
                         return@addOnCompleteListener
                     }
