@@ -141,7 +141,7 @@ object TurboEngine {
             val ema9 = calcEma(m.prices, 9)
             val ema21 = calcEma(m.prices, min(21, cnt))
             val ema50 = calcEma(m.prices, min(50, cnt))
-            val prevP = m.prices.dropLast(1)
+            val prevP = m.prices.dropLast(min(2, cnt - 1))
             val rsi = calcRsi(m.prices, min(14, cnt - 1))
             val prevRsi = calcRsi(prevP, min(14, prevP.size - 1))
             val (stK, stD) = calcStoch(m.bars, m.prices, 14)
@@ -155,16 +155,18 @@ object TurboEngine {
             if (lot > 0.0 && lot > maxAllowedLot) {
                 return ExnessSignal(curSym, curTf, lot, cBid, cAsk, spread, ema9, ema21, ema50, rsi, stK, stD, bbPct, macd, atr, sup, res, 50, MarketRegime.VOLATILE_DANGER, 0, "XAVF: Lot ($lot) limitdan ($maxAllowedLot) katta!", cnt, minTicks, "LOT_BLOCKED")
             }
-            if (atr > 0.0 && spread > atr * 2.4 && m.bars.size >= 8) {
+
+            val spreadPct = if (mid > 0.0) (spread / mid) * 100.0 else 0.0
+            if (spreadPct > 0.25 && atr > 0.0 && spread > atr * 3.0 && m.bars.size >= 8) {
                 return ExnessSignal(curSym, curTf, lot, cBid, cAsk, spread, ema9, ema21, ema50, rsi, stK, stD, bbPct, macd, atr, sup, res, 50, MarketRegime.VOLATILE_DANGER, 0, "Himoya: Spred qimmat, kutilmoqda...", cnt, minTicks, "SPREAD_HIGH")
             }
 
             val gap = abs(ema9 - ema21)
-            val thr = if (atr > 0.0) atr * 0.35 else mid * 0.00015
+            val thr = if (atr > 0.0) atr * 0.30 else mid * 0.00012
             val reg = when {
                 ema9 > ema21 && ema21 >= ema50 && gap >= thr -> MarketRegime.STRONG_UP
                 ema9 < ema21 && ema21 <= ema50 && gap >= thr -> MarketRegime.STRONG_DOWN
-                bbBw < 0.0015 || gap < thr -> MarketRegime.RANGING
+                bbBw < 0.0012 || gap < thr -> MarketRegime.RANGING
                 ema9 > ema21 -> MarketRegime.STRONG_UP
                 else -> MarketRegime.STRONG_DOWN
             }
@@ -180,50 +182,58 @@ object TurboEngine {
             val upProb = if (matched.size >= 3) ((matched.count { it.up }.toDouble() / matched.size) * 100.0).toInt() else 55
             val dnProb = if (matched.size >= 3) 100 - upProb else 55
 
-            val upTick = m.prices[cnt - 1] > m.prices[cnt - 2] && m.prices[cnt - 2] >= m.prices[cnt - 3]
-            val dnTick = m.prices[cnt - 1] < m.prices[cnt - 2] && m.prices[cnt - 2] <= m.prices[cnt - 3]
-            val rng = max(atr, res - sup)
-            val roomRes = if (rng > 0.0) (res - mid) / rng else 0.5
-            val roomSup = if (rng > 0.0) (mid - sup) / rng else 0.5
+            val upTick = m.prices[cnt - 1] >= m.prices[cnt - 3]
+            val dnTick = m.prices[cnt - 1] <= m.prices[cnt - 3]
 
             var bSc = 0; var sSc = 0
             val bWhy = mutableListOf<String>(); val sWhy = mutableListOf<String>()
 
-            if (ema9 > ema21) { bSc += if (mid > ema50) 22 else 16; bWhy.add("EMA9>21") }
-            else if (ema9 < ema21) { sSc += if (mid < ema50) 22 else 16; sWhy.add("EMA9<21") }
+            // 1. EMA Trend tuzilmasi (25 ball)
+            if (ema9 > ema21) { bSc += if (mid > ema50) 25 else 20; bWhy.add("EMA9>21") }
+            else if (ema9 < ema21) { sSc += if (mid < ema50) 25 else 20; sWhy.add("EMA9<21") }
 
-            if (macd > 0.0 && macd >= prevMacd) { bSc += 18; bWhy.add("MACD+") }
-            else if (macd < 0.0 && macd <= prevMacd) { sSc += 18; sWhy.add("MACD-") }
+            // 2. MACD Impuls (20 ball)
+            if (macd > 0.0 && macd >= prevMacd * 0.92) { bSc += 20; bWhy.add("MACD+") }
+            else if (macd < 0.0 && macd <= prevMacd * 0.92) { sSc += 20; sWhy.add("MACD-") }
 
-            if ((rsi in 48.0..68.0 && rsi >= prevRsi) || rsi <= 28.0) { bSc += 18; bWhy.add("RSI${rsi.toInt()}") }
-            if ((rsi in 32.0..52.0 && rsi <= prevRsi) || rsi >= 72.0) { sSc += 18; sWhy.add("RSI${rsi.toInt()}") }
+            // 3. RSI Impuls + Ekstremum Qaytish (22 ball)
+            if (rsi in 45.0..77.0 && rsi >= prevRsi - 0.8) { bSc += 22; bWhy.add("RSI${rsi.toInt()}") }
+            else if (rsi <= 26.0) { bSc += 25; bWhy.add("RSI${rsi.toInt()}▲") } // Kuchli pastdan qaytish
 
-            if (stK > stD && stK < 80.0) { bSc += 17; bWhy.add("ST▲") }
-            else if (stK < stD && stK > 20.0) { sSc += 17; sWhy.add("ST▼") }
+            if (rsi in 23.0..55.0 && rsi <= prevRsi + 0.8) { sSc += 22; sWhy.add("RSI${rsi.toInt()}") }
+            else if (rsi >= 74.0) { sSc += 25; sWhy.add("RSI${rsi.toInt()}▼") } // Kuchli yuqoridan qaytish
 
-            if (upProb >= 58) { bSc += 15; bWhy.add("Tarix:$upProb%") }
-            if (dnProb >= 58) { sSc += 15; sWhy.add("Tarix:$dnProb%") }
+            // 4. Stochastic %K / %D (18 ball)
+            if (stK > stD && stK < 85.0) { bSc += 18; bWhy.add("ST▲") }
+            else if (stK < stD && stK > 15.0) { sSc += 18; sWhy.add("ST▼") }
 
-            if (roomRes > 0.18 && upTick) bSc += 10 else if (roomRes <= 0.12 && reg != MarketRegime.STRONG_UP) bSc -= 15
-            if (roomSup > 0.18 && dnTick) sSc += 10 else if (roomSup <= 0.12 && reg != MarketRegime.STRONG_DOWN) sSc -= 15
+            // 5. Tarixiy naqsh ustunligi (20 ballgacha)
+            if (upProb >= 75) { bSc += 20; bWhy.add("Tarix:$upProb%") }
+            else if (upProb >= 58) { bSc += 12; bWhy.add("Tarix:$upProb%") }
+
+            if (dnProb >= 75) { sSc += 20; sWhy.add("Tarix:$dnProb%") }
+            else if (dnProb >= 58) { sSc += 12; sWhy.add("Tarix:$dnProb%") }
+
+            // 6. Bollinger kanal chetlari va tik harakati (10 ball)
+            if (bbPct <= 0.15 && upTick) { bSc += 10; bWhy.add("BB-Past") }
+            else if (upTick && ema9 > ema21) { bSc += 5 }
+
+            if (bbPct >= 0.85 && dnTick) { sSc += 10; sWhy.add("BB-Yuqori") }
+            else if (dnTick && ema9 < ema21) { sSc += 5 }
 
             bSc = bSc.coerceIn(0, 100); sSc = sSc.coerceIn(0, 100)
-            val strat = if (brainMode == BrainMode.AUTONOMOUS || brainMode == BrainMode.SIGNAL_ONLY) {
-                if (reg == MarketRegime.RANGING) BrainMode.SNIPER_REVERSAL else BrainMode.TREND_HUNTER
-            } else brainMode
 
-            val act = when (strat) {
-                BrainMode.TREND_HUNTER -> when {
-                    bSc >= minConfidenceThreshold && upTick && upProb >= 50 && rsi < 72.0 -> "BUY"
-                    sSc >= minConfidenceThreshold && dnTick && dnProb >= 50 && rsi > 28.0 -> "SELL"
-                    else -> "WAIT"
-                }
+            val act = when (brainMode) {
                 BrainMode.SNIPER_REVERSAL -> when {
-                    bbPct <= 0.20 && rsi <= 36.0 && stK <= 32.0 && stK > stD && upProb >= 50 -> "BUY"
-                    bbPct >= 0.80 && rsi >= 64.0 && stK >= 68.0 && stK < stD && dnProb >= 50 -> "SELL"
+                    (bbPct <= 0.22 && rsi <= 35.0 && stK > stD) || (bSc >= minConfidenceThreshold && bSc > sSc + 12) -> "BUY"
+                    (bbPct >= 0.78 && rsi >= 65.0 && stK < stD) || (sSc >= minConfidenceThreshold && sSc > bSc + 12) -> "SELL"
                     else -> "WAIT"
                 }
-                else -> "WAIT"
+                else -> when {
+                    bSc >= minConfidenceThreshold && bSc > sSc + 10 -> "BUY"
+                    sSc >= minConfidenceThreshold && sSc > bSc + 10 -> "SELL"
+                    else -> "WAIT"
+                }
             }
 
             val topSc = max(bSc, sSc)
@@ -236,9 +246,8 @@ object TurboEngine {
             val why = when {
                 act == "BUY" -> "BUY ($topSc%): ${bWhy.joinToString("+")}"
                 act == "SELL" -> "SELL ($topSc%): ${sWhy.joinToString("+")}"
-                bSc > sSc -> "Kuzatuv ▲ ($bSc%/$minConfidenceThreshold%): ${bWhy.joinToString("+")}"
-                sSc > bSc -> "Kuzatuv ▼ ($sSc%/$minConfidenceThreshold%): ${sWhy.joinToString("+")}"
-                else -> "Muvozanat: impuls kutilmoqda"
+                bSc >= sSc -> "Kuzatuv ▲ ($bSc%/$minConfidenceThreshold%): ${bWhy.joinToString("+")}"
+                else -> "Kuzatuv ▼ ($sSc%/$minConfidenceThreshold%): ${sWhy.joinToString("+")}"
             }
             return ExnessSignal(curSym, curTf, lot, cBid, cAsk, spread, ema9, ema21, ema50, rsi, stK, stD, bbPct, macd, atr, sup, res, edge, reg, topSc, why, cnt, minTicks, act)
         }
