@@ -66,7 +66,8 @@ data class WebAssetPick(
     val validationSummary: String = "PROFIT: namuna yetarli emas",
     val institutionalSummary: String = "X LAB: tarix kutilmoqda",
     val modelSummary: String = "ONNX: tasdiqlangan model yo‘q",
-    val scalpEvidence: ScalpResearch.Evidence? = null
+    val scalpEvidence: ScalpResearch.Evidence? = null,
+    val structure: MarketStructure.Report? = null
 )
 
 data class ExnessSignal(
@@ -285,7 +286,8 @@ object MarketIntelEngine {
             validationSummary=evidence?.summary() ?: "PROFIT: dalil yetarli emas yoki xarajatdan keyin manfiy",
             institutionalSummary=InstitutionalLab.cachedReport(pick.baseSymbol,bars,observed),
             modelSummary=OnDeviceModel.report(pick.baseSymbol,bars,observed),
-            scalpEvidence=ScalpResearch.cached(pick.baseSymbol+":"+pick.source,bars,observed))
+            scalpEvidence=ScalpResearch.cached(pick.baseSymbol+":"+pick.source,bars,observed),
+            structure=MarketStructure.analyze(bars,System.currentTimeMillis()))
     }
 
     private fun fetchBinance5m(binanceSym: String, base: String, mt5Sym: String): WebAssetPick? {
@@ -640,7 +642,7 @@ object TurboEngine {
         if (brainMode == BrainMode.SCALP_RESEARCH) {
             val now=System.currentTimeMillis()
             val best=MarketIntelEngine.ALLOWED_BASES.mapNotNull { MarketIntelEngine.getPickFor(it) }
-                .filter { ScalpResearch.fresh(it.scalpEvidence,now) }
+                .filter { ScalpResearch.fresh(it.scalpEvidence,now) && MarketStructure.supports(it.structure,it.scalpEvidence!!.side,0.1,now) }
                 .maxByOrNull { it.scalpEvidence!!.worstLower }
             return best?.let { "SCALP X: ${it.mt5Symbol} | ${it.scalpEvidence!!.summary()}" }
                 ?: "SCALP X: statistik dalil yetarli emas — savdo yo‘q"
@@ -969,7 +971,8 @@ object TurboEngine {
                     val cost=if(rawMid>0.0) spread/rawMid*10000 else Double.POSITIVE_INFINITY
                     val localSide=if(ema9>ema21 && macd>0 && buyFlowPct>=55 && !chasingTop) 1
                         else if(ema9<ema21 && macd<0 && sellFlowPct>=55 && !chasingBot) -1 else 0
-                    if(curTf=="M5" && ScalpResearch.agrees(evidence,localSide,cost,nowMs))
+                    if(curTf=="M5" && ScalpResearch.agrees(evidence,localSide,cost,nowMs) &&
+                        MarketStructure.supports(webPick?.structure,localSide,cost,nowMs))
                         if(localSide==1) "BUY" else "SELL" else "WAIT"
                 }
                 BrainMode.PROFIT_VALIDATED -> {
@@ -1005,7 +1008,7 @@ object TurboEngine {
             }
 
             val why = when {
-                brainMode == BrainMode.SCALP_RESEARCH -> "SCALP X: $act | ${webPick?.scalpEvidence?.summary() ?: "mustaqil tarixiy dalil yo‘q"} | signal-only"
+                brainMode == BrainMode.SCALP_RESEARCH -> "SCALP X: $act | ${webPick?.scalpEvidence?.summary() ?: "mustaqil tarixiy dalil yo‘q"} | ${webPick?.structure?.summary() ?: "STRUCTURE: ma’lumot yetarli emas"} | signal-only"
                 act == "BUY" -> "BUY X3 ($topSc%): ${bWhy.take(4).joinToString("+")}"
                 act == "SELL" -> "SELL X3 ($topSc%): ${sWhy.take(4).joinToString("+")}"
                 brainMode == BrainMode.PROFIT_VALIDATED -> "PROFIT: ${webPick?.validationSummary ?: "yangi tarix yo‘q"} | lokal signal/xarajat tekshiruvi"
