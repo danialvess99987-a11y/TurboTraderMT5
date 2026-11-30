@@ -80,12 +80,12 @@ class Mt5AccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        lastStatusMsg = "APEX v7.6 ulandi (TP: +$${fmt2(takeProfitUsd)} / SL: -$${fmt2(stopLossUsd)})"
+        lastStatusMsg = "APEX v7.7 ulandi (TP: +$${fmt2(takeProfitUsd)} / SL: -$${fmt2(stopLossUsd)})"
         scannerJob?.cancel()
         scannerJob = CoroutineScope(Dispatchers.Default).launch {
             while (isActive) {
                 try { captureScreen() } catch (_: Exception) { isCapturing.set(false) }
-                delay(if (closeStage != CloseStage.IDLE) 600L else 1020L)
+                delay(if (closeStage != CloseStage.IDLE) 580L else 1020L)
             }
         }
     }
@@ -388,30 +388,23 @@ class Mt5AccessibilityService : AccessibilityService() {
         closePnl = pnl
     }
 
-    // Позиции -> ... -> Закрыть все позиции orqali barchasini tezkor yopish
+    // Позиции -> ... -> Закрыть все позиции (Lotin va Kirill OCR ga 100% mos)
     private fun runBulkCloseFlow(boxes: List<OcrBox>, full: String, w: Int, h: Int, symCount: Int) {
         screenContextLabel = "GURUHLI YOPISH ($closeReason)"
         val label = if (closeReason == "TP") "TP (${fmtUsd(closePnl)})" else "SL (${fmtUsd(closePnl)})"
 
-        // 1. "Закрыть все позиции" / "Close all positions" tugmasi ko'rinsa — darhol bosish
+        // Lotin OCR ruscha "Закрыть все позиции" ni "3AKPblTb BCE..." deb o'qiydi
         val closeAllBtn = boxes.firstOrNull {
-            listOf("ЗАКРЫТЬ ВСЕ", "CLOSE ALL").any { k -> it.upper.contains(k) }
+            it.rect.top in (h * 0.77).toInt()..(h * 0.87).toInt() &&
+            it.rect.centerX() < w * 0.65 &&
+            (listOf("ЗАКРЫТЬ ВСЕ", "CLOSE ALL", "BCE", "3AKP").any { k -> it.upper.contains(k) } || it.text.length >= 10)
         }
-        if (closeAllBtn != null) {
+        if (closeAllBtn != null && closeStage != CloseStage.TO_TRADE && closeStage != CloseStage.TO_CHART) {
             lastStatusMsg = "$label -> 'Закрыть все позиции' bosilmoqda..."
             if (tap(closeAllBtn.rect.centerX().toFloat(), closeAllBtn.rect.centerY().toFloat())) {
                 closeStage = CloseStage.VERIFY_CLOSED
                 closeStartedAt = System.currentTimeMillis()
             }
-            return
-        }
-
-        // 2. Agar "Групповые операции" oynasi ochilgan bo'lsa — birinchi bandni (y = 82.8%) bosish
-        if (full.contains("ГРУППОВЫЕ") || full.contains("BULK OPERATIONS") || full.contains("GROUP OPERATIONS")) {
-            lastStatusMsg = "$label -> Barcha bitimlar yopilmoqda..."
-            tap(w * 0.38f, h * 0.828f)
-            closeStage = CloseStage.VERIFY_CLOSED
-            closeStartedAt = System.currentTimeMillis()
             return
         }
 
@@ -437,37 +430,31 @@ class Mt5AccessibilityService : AccessibilityService() {
                 }
                 closePnl = positions.sumOf { it.pnl }
 
-                // "Позиции" sarlavha qatorini topib, o'ng chetidagi "..." tugmasini (x = 93.3%) bosish
-                val posHeader = boxes.firstOrNull {
-                    it.rect.top in (h * 0.25).toInt()..(h * 0.38).toInt() &&
-                    it.rect.centerX() < w * 0.45 &&
-                    (it.upper.contains("ПОЗИЦ") || it.upper.contains("POSITIONS"))
-                }
-                val headerY = posHeader?.rect?.centerY()?.toFloat() ?: (h * 0.312f)
+                // Позиции satri o'ngidagi "..." tugmasi (x = 93.3%, y = 32.9%)
                 val dotsBox = boxes.firstOrNull {
-                    it.rect.centerX() > w * 0.84 && abs(it.rect.centerY() - headerY) <= (h * 0.03f)
+                    it.rect.centerX() > w * 0.84 && it.rect.top in (h * 0.29).toInt()..(h * 0.36).toInt()
                 }
                 val dotsX = dotsBox?.rect?.centerX()?.toFloat() ?: (w * 0.933f)
+                val dotsY = dotsBox?.rect?.centerY()?.toFloat() ?: (h * 0.329f)
 
                 lastStatusMsg = "$label -> Позиции (...) ochilmoqda..."
-                tap(dotsX, headerY)
+                tap(dotsX, dotsY)
                 closeStage = CloseStage.TAP_CLOSE_ALL
                 closeStartedAt = System.currentTimeMillis()
             }
 
             CloseStage.TAP_CLOSE_ALL -> {
-                if (++closeRetries <= 3) {
-                    closeStage = CloseStage.TAP_BULK_DOTS
-                    runBulkCloseFlow(boxes, full, w, h, symCount)
-                } else {
-                    resetClose()
-                }
+                // Hech qachon orqaga qaytmasdan to'g'ridan-to'g'ri "Закрыть все позиции" (y = 82.8%) ni bosish!
+                lastStatusMsg = "$label -> Barcha bitimlar yopilmoqda..."
+                tap(w * 0.35f, h * 0.828f)
+                closeStage = CloseStage.VERIFY_CLOSED
+                closeStartedAt = System.currentTimeMillis()
             }
 
             CloseStage.VERIFY_CLOSED -> {
                 val confirmDialogBtn = boxes.firstOrNull {
                     it.rect.top in (h * 0.45).toInt()..(h * 0.82).toInt() &&
-                    listOf("ОК", "OK", "ДА", "YES", "ЗАКРЫТЬ", "CLOSE").contains(it.upper.trim())
+                    listOf("OK", "YES", "CLOSE", "3AKP", "NPNH").any { k -> it.upper.contains(k) }
                 }
                 if (confirmDialogBtn != null) {
                     tap(confirmDialogBtn.rect.centerX().toFloat(), confirmDialogBtn.rect.centerY().toFloat())
@@ -482,7 +469,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                     lastStatusMsg = "YOPILDI ($closeReason): ${fmtUsd(closePnl)}"
                     closeStage = CloseStage.TO_CHART
                     closeStartedAt = System.currentTimeMillis()
-                } else if (++closeRetries <= 4) {
+                } else if (++closeRetries <= 3) {
                     closeStage = CloseStage.TAP_BULK_DOTS
                 } else {
                     resetClose()
@@ -585,7 +572,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     private fun gesture(path: Path, dur: Long, tx: Int, ty: Int): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
         val ob = FloatingOverlayService.overlayBounds
-        val passThrough = !ob.isEmpty && ob.contains(tx, ty)
+        val passThrough = closeStage != CloseStage.IDLE || (!ob.isEmpty && ob.contains(tx, ty))
         val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, dur)).build()
         if (passThrough) {
             FloatingOverlayService.setXRayMode(true)
