@@ -10,8 +10,9 @@ object WindowCaptureGeometry {
         active && token==activeToken && expected==current
 
     data class Placement(val fullDisplay:Boolean,val x:Int,val y:Int)
-    fun useWindowCapture(sdk:Int,multiple:Boolean,w:Int,h:Int,displayW:Int,displayH:Int):Boolean =
-        sdk>=34 && !multiple && displayW>0 && displayH>0 &&
+    fun useWindowCapture(sdk:Int,multiple:Boolean,w:Int,h:Int,displayW:Int,displayH:Int,
+                         requiresComposedUi:Boolean=false):Boolean =
+        sdk>=34 && !multiple && !requiresComposedUi && displayW>0 && displayH>0 &&
             w.toLong()*100>=displayW.toLong()*85 && h.toLong()*100>=displayH.toLong()*75
 
     fun placement(isolated:Boolean,bw:Int,bh:Int,dw:Int,dh:Int,x:Int,y:Int,ww:Int,wh:Int):Placement? {

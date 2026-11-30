@@ -23,6 +23,10 @@ class WindowCaptureGeometryTest {
         assertFalse(WindowCaptureGeometry.useWindowCapture(35,true,720,1490,720,1600))
         assertFalse(WindowCaptureGeometry.useWindowCapture(35,false,400,300,720,1600))
     }
+    @Test fun separatelyCompositedMenuUsesCleanDisplayEvenWithOneReportedWindow() {
+        assertFalse(WindowCaptureGeometry.useWindowCapture(35,false,720,1490,720,1600,true))
+        assertTrue(WindowCaptureGeometry.useWindowCapture(35,false,720,1490,720,1600,false))
+    }
     @Test fun restoresScreenCoordinatesWithoutScaling() {
         assertEquals(WindowCaptureGeometry.Placement(false,0,48),WindowCaptureGeometry.placement(true,720,1490,720,1600,0,48,720,1490))
         assertEquals(WindowCaptureGeometry.Placement(true,0,0),WindowCaptureGeometry.placement(true,720,1600,720,1600,0,48,720,1490))

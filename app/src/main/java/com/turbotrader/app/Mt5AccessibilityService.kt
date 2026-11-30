@@ -245,8 +245,13 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
             // On Android 14+ the MT5 window itself is captured, not the composed display.
             // Dialogs with separate surfaces use the clean-display path to retain their context.
+            // A bottom sheet can be composited separately even when accessibility reports
+            // only one application window. Use the existing overlay-free display capture
+            // during this transaction's menu and verification stages.
+            val needsComposedMenu = closeStage == CloseStage.WAIT_BULK_MENU ||
+                closeStage == CloseStage.VERIFY_CLOSED
             val isolated = WindowCaptureGeometry.useWindowCapture(Build.VERSION.SDK_INT,target.multiple,
-                target.width,target.height,target.displayWidth,target.displayHeight)
+                target.width,target.height,target.displayWidth,target.displayHeight,needsComposedMenu)
             if (isolated) {
                 captureMode = "MT5 WINDOW"
                 try {
@@ -1478,7 +1483,11 @@ class Mt5AccessibilityService : AccessibilityService() {
                 lastStatusMsg = "$label -> 'Закрыть все позиции' bosildi"
                 closeStage = CloseStage.VERIFY_CLOSED
                 closeStartedAt = System.currentTimeMillis()
-            } else resetClose()
+            } else {
+                // Retain the existing bounded transaction while a verified menu is visible.
+                // Never substitute guessed screen coordinates for the exact action label.
+                lastStatusMsg = "$label -> yopish tugmasi qayta o‘qilmoqda"
+            }
             return
         }
 
@@ -1550,6 +1559,9 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
 
             CloseStage.WAIT_BULK_MENU -> {
+                // Do not toggle the dots while the sheet is still opening or being captured.
+                if (screen == Mt5Screen.TRADE &&
+                    System.currentTimeMillis() - closeStartedAt < 2_500L) return
                 if (screen == Mt5Screen.TRADE && ++closeRetries <= 1) {
                     closeStage = CloseStage.TAP_BULK_DOTS
                     runStrictBulkClose(bmp, scale, nodes, boxes, full, w, h, screen)
