@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.*
 
 enum class BrainMode(val title: String) {
-    AUTONOMOUS("🧠 ONGLI AVTO (Quant v16)"),
+    AUTONOMOUS("🧠 ONGLI AVTO (Quant v17)"),
     TREND_HUNTER("⚡ TREND HUNTER (Impuls)"),
     SNIPER_REVERSAL("🎯 SNIPER (Ekstremum qaytish)"),
     SIGNAL_ONLY("👁 FAQAT SIGNAL (Qo‘lda bosish)")
@@ -44,9 +44,9 @@ data class ExnessSignal(
 )
 
 object MarketIntelEngine {
-    // QAT'IY CHEGARA: Faqat 9 ta ruxsat etilgan aktiv!
+    // QAT'IY CHEGARA: Faqat 8 ta aktiv (ETHUSD min lot 0.1 bo'lgani uchun olib tashlandi)
     val ALLOWED_BASES = linkedSetOf(
-        "BTCUSD", "ETHUSD", "ETHBTC", "XAUUSD", "USOIL", "XAGUSD", "EURUSD", "USDJPY", "GBPUSD"
+        "BTCUSD", "ETHBTC", "XAUUSD", "USOIL", "XAGUSD", "EURUSD", "USDJPY", "GBPUSD"
     )
 
     fun normalizeBase(raw: String?): String {
@@ -62,20 +62,19 @@ object MarketIntelEngine {
     private var job: Job? = null
 
     val latestPicks = ConcurrentHashMap<String, WebAssetPick>()
-    @Volatile var liveRecommendation = "🌐 9 aktiv bozor tahlili yuklanmoqda..."
+    @Volatile var liveRecommendation = "🌐 8 aktiv bozor tahlili yuklanmoqda..."
     @Volatile var topWebBase = ""
     @Volatile var topWebSymbol = ""
     @Volatile var topWebScore = 0
     @Volatile var lastUpdateMs = 0L
 
-    // Kripto (24/7 ochiq) — Binance 5m shamchalar
+    // Kripto (24/7 ochiq) — Binance 5m shamchalar (ETHUSD chiqarib tashlangan)
     private val binancePairs = listOf(
         Triple("BTCUSDT", "BTCUSD", "BTCUSDm"),
-        Triple("ETHUSDT", "ETHUSD", "ETHUSDm"),
         Triple("ETHBTC", "ETHBTC", "ETHBTCm")
     )
 
-    // Oltin, Neft, Kumush va Forex (bozor ochiqligini timestamp bilan tekshiradi) — Yahoo Finance 5m
+    // Oltin, Neft, Kumush va Forex — Yahoo Finance 5m shamchalar
     private val yahooPairs = listOf(
         Triple("GC=F", "XAUUSD", "XAUUSDm"),
         Triple("CL=F", "USOIL", "USOILm"),
@@ -186,7 +185,6 @@ object MarketIntelEngine {
             if (tsArr.length() < 15) return null
             val lastTs = tsArr.optLong(tsArr.length() - 1, 0L)
             val nowSec = System.currentTimeMillis() / 1000L
-            // Bozor yopiq bo'lsa (oxirgi shamcha 40 daqiqadan eski) ro'yxatga qo'shilmaydi
             if (lastTs == 0L || nowSec - lastTs > 2400L) return null
 
             val quote = result.optJSONObject("indicators")?.optJSONArray("quote")?.optJSONObject(0) ?: return null
@@ -349,7 +347,7 @@ object TurboEngine {
     var minConfidenceThreshold = 80
     var minTicks = 6
 
-    @Volatile var bestAssetSummary = "🌐 9 aktiv bozor tahlili yuklanmoqda..."
+    @Volatile var bestAssetSummary = "🌐 8 aktiv bozor tahlili yuklanmoqda..."
     @Volatile var bestAssetSymbol = ""
     @Volatile var bestAssetScore = 0
 
@@ -424,13 +422,13 @@ object TurboEngine {
         val spread = max(0.0, cAsk - cBid)
         val nowMs = System.currentTimeMillis()
 
-        // QAT'IY 9 TA AKTIV FILTRI
+        // QAT'IY 8 TA AKTIV FILTRI
         if (!MarketIntelEngine.isAllowedAsset(curSym)) {
             return ExnessSignal(
                 curSym, curTf, lot, cBid, cAsk, spread, rawMid, rawMid, rawMid,
                 50.0, 50.0, 50.0, 0.5, 0.0, 0.0, rawMid, rawMid, 50,
                 MarketRegime.RANGING, 0,
-                "$curSym ruxsat etilgan 9 aktivda emas! Avto-almashish kutilmoqda...",
+                "$curSym 8-aktiv ro‘yxatida yo‘q (savdo cheklangan)",
                 0, minTicks, "NOT_ALLOWED"
             )
         }
@@ -607,7 +605,6 @@ object TurboEngine {
             if (dnProb >= 70) { sSc += 14; sWhy.add("Tarix:$dnProb%") }
             else if (dnProb >= 58) { sSc += 8; sWhy.add("Tarix:$dnProb%") }
 
-            // Internet 5m signali bilan jonli uyg'unlik (Confluence Boost: +18 ballgacha)
             val webPick = MarketIntelEngine.getPickFor(curSym)
             if (webPick != null && webPick.score >= 70) {
                 val boost = if (webPick.score >= 82) 18 else 12
