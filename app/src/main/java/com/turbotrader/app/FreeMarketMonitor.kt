@@ -63,6 +63,7 @@ object FreeMarketMonitor {
     private val news=ConcurrentHashMap<PublicSourceRegistry.Feed,NewsSnapshot>()
     @Volatile private var lastNewsRead=0L
     @Synchronized fun start(){
+        OpenWebResearch.start()
         if(job?.isActive==true)return
         job=scope.launch {
             while(isActive){
@@ -101,7 +102,7 @@ object FreeMarketMonitor {
         }?.let{s to it.release}}
         val latest=headlines.sortedByDescending{it.second.published}.take(3)
         return depth+"\nNews RSS: ${headlines.size}/${PublicSourceRegistry.feeds.size} | signal emas\n"+
-            latest.joinToString("\n"){(s,r)->"${s.source}: ${r.title} | ${(now-r.published)/3600000L}h"}
+            latest.joinToString("\n"){(s,r)->"${s.source}: ${r.title} | ${(now-r.published)/3600000L}h"} + "\n" + OpenWebResearch.summary(base)
     }
     private fun fetch(url:String,limit:Int):ByteArray? {
         var conn:HttpURLConnection?=null
