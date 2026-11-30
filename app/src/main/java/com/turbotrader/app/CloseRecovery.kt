@@ -7,8 +7,10 @@ object CloseRecovery {
     fun stageTimeout(postClose:Boolean):Long = if(postClose) 20_000L else 10_000L
     fun emptyTrade(hasRows:Boolean,pnl:Double?,hasMarginLabel:Boolean,balance:Double?,equity:Double?,margin:Double?):Boolean {
         if(hasRows || (pnl != null && (!pnl.isFinite() || abs(pnl) > 0.000001))) return false
+        if(margin != null && (!margin.isFinite() || abs(margin) >= 0.005)) return false
         val balanced = balance != null && equity != null && balance.isFinite() && equity.isFinite() &&
             abs(balance-equity) < 0.005
+        if(balance != null && equity != null && !balanced) return false
         // Explicit zero floating P/L is not proof by itself: an open position may break even.
         if(pnl != null) return balanced && margin != null && margin.isFinite() && abs(margin) < 0.005
         return hasMarginLabel || (balanced && (margin == null || (margin.isFinite() && abs(margin) < 0.005)))

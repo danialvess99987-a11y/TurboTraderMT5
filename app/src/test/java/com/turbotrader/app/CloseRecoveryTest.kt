@@ -7,6 +7,11 @@ class CloseRecoveryTest {
     @Test fun nonzeroPnlNeverCountsAsEmpty() { assertFalse(CloseRecovery.emptyTrade(false,1.66,true,82.0,82.0,0.0)) }
     @Test fun zeroPnlAloneIsNotProof() { assertFalse(CloseRecovery.emptyTrade(false,0.0,true,82.0,82.0,1.63)) }
     @Test fun zeroPnlAndZeroMargin() { assertTrue(CloseRecovery.emptyTrade(false,0.0,true,82.0,82.0,0.0)) }
+    @Test fun contradictoryMarginOrEquityOverridesLabel() {
+        assertFalse(CloseRecovery.emptyTrade(false,null,true,82.0,82.0,1.63))
+        assertFalse(CloseRecovery.emptyTrade(false,null,true,82.0,83.0,null))
+        assertFalse(CloseRecovery.emptyTrade(false,null,true,82.0,82.0,Double.NaN))
+    }
     @Test fun normalEmptyTrade() { assertTrue(CloseRecovery.emptyTrade(false,null,true,null,null,null)) }
     @Test fun emptyTradeWithoutMarginLabel() { assertTrue(CloseRecovery.emptyTrade(false,null,false,82.0,82.0,null)) }
     @Test fun unrecognizedTradeDoesNotCount() { assertFalse(CloseRecovery.emptyTrade(false,null,false,null,null,null)) }
