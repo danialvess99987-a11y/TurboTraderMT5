@@ -1,0 +1,12 @@
+# TurboTrader v6 modernization
+
+Stage 1 implemented: independent reference-feed publication, deterministic radar-first coordination (including wait states), symbol-scoped confirmation, four causal research strategies and cost-aware historical simulation on completed contiguous M5 reference bars. Existing user settings are retained, including auto-switch off / local-only. Auto-switch on now means radar-first and no local order while a different target is pending or direction disagrees. A 74-point radar minimum is the existing threshold, not a win probability.
+
+Research sample is a short diagnostic, not independent strategy validation or live profitability. Assumed 5 bps costs are illustrative and not measured broker costs; no automatic weights are learned from this sample. Reference instruments may differ from Exness. Current Android UI execution, broker fill verification, native SL/TP, latency, actual account-specific backtests and durable realized-result journal remain unqualified.
+
+Next acceptance milestones:
+1. Device regression fixtures for each MT5 screen, navigation and no duplicate action, p50/p95 latency and power.
+2. Broker-consistent historical data and cost model, longer walk-forward validation and holdout, paper simulation.
+3. Execution acknowledgement and per-position ownership; broker-side protection; audit and recovery.
+4. Realized-result journal and statistical learning with out-of-sample checks.
+5. Demo integration, documented metrics and APK packaging. No guarantee of gains or instantaneous fills.

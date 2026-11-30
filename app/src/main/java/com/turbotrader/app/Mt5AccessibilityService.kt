@@ -986,10 +986,31 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
 
         val curBase = MarketIntelEngine.normalizeBase(sym)
-        if (autoSwitchAssetEnabled && tryStartAutoSwitch(curBase, sig.confidence, forceLeaveCurrent = false)) {
-            needXRayNextScan = true
-            runAssetSwitchFlow(nodes, boxes, dropSyms, w, h, screen, regionalHeader)
-            return
+        val candidate = MarketIntelEngine.getTopPick(unavailableBases.filterValues { it > nowMs }.keys)
+        val route = QuantCoordinator.route(autoSwitchAssetEnabled, curBase,
+            candidate?.let { QuantCoordinator.Candidate(it.baseSymbol,it.direction,it.score) },
+            sig.action, lockedNow, waitUntilPositionsClosed)
+        when (route) {
+            QuantCoordinator.Route.SWITCH_ASSET -> {
+                openSignalStreak = 0
+                if (tryStartAutoSwitch(curBase, sig.confidence, forceLeaveCurrent = false, selectedPick = candidate)) {
+                    needXRayNextScan = true
+                    runAssetSwitchFlow(nodes, boxes, dropSyms, w, h, screen, regionalHeader)
+                } else lastStatusMsg = "Radar: ${candidate?.mt5Symbol} | o‘tish navbatda"
+                return
+            }
+            QuantCoordinator.Route.WAIT_SIGNAL -> {
+                openSignalStreak = 0
+                lastStatusMsg = "Radar: yangi mos signal kutilmoqda"
+                return
+            }
+            QuantCoordinator.Route.WAIT_DIRECTION -> {
+                openSignalStreak = 0
+                lastStatusMsg = "Radar: ${candidate?.direction} | ${sig.reasoning}"
+                return
+            }
+            QuantCoordinator.Route.MANAGE_POSITIONS -> return
+            QuantCoordinator.Route.LOCAL -> {}
         }
 
         if (sig.action in listOf("WARMING", "SPREAD_HIGH", "LOT_BLOCKED", "NOT_ALLOWED")) {
@@ -999,8 +1020,9 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
 
         if (sig.action == "BUY" || sig.action == "SELL") {
-            openSignalStreak = if (lastOpenSignalAction == sig.action) openSignalStreak + 1 else 1
-            lastOpenSignalAction = sig.action
+            val signalKey = "$curBase:$tf:${sig.action}"
+            openSignalStreak = if (lastOpenSignalAction == signalKey) openSignalStreak + 1 else 1
+            lastOpenSignalAction = signalKey
             if (openSignalStreak < 2) {
                 lastStatusMsg = "Tasdiqlanmoqda: ${sig.action} X3 (${sig.confidence}%)..."
                 return
@@ -1047,13 +1069,13 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun tryStartAutoSwitch(curBase: String, localConfidence: Int, forceLeaveCurrent: Boolean): Boolean {
+    private fun tryStartAutoSwitch(curBase: String, localConfidence: Int, forceLeaveCurrent: Boolean, selectedPick: WebAssetPick? = null): Boolean {
         val now = System.currentTimeMillis()
         unavailableBases.entries.removeIf { it.value <= now }
 
         if (now - lastSwitchAttemptTime < 3_000L) return false
 
-        val topPick = MarketIntelEngine.getTopPick(unavailableBases.keys) ?: return false
+        val topPick = selectedPick ?: MarketIntelEngine.getTopPick(unavailableBases.keys) ?: return false
         if (topPick.baseSymbol == curBase || topPick.score < 74 ||
             !(topPick.direction.startsWith("BUY") || topPick.direction.startsWith("SELL"))) return false
         if (!forceLeaveCurrent && now - lastSwitchTime < 5_000L) return false
@@ -1075,7 +1097,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         nodes: List<NodeInfo>, boxes: List<OcrBox>, dropSyms: List<OcrBox>, w: Int, h: Int, screen: Mt5Screen,
         regionalHeader: VisionGuard.Header? = null
     ) {
-        if (!isTurboRunning || !autoSwitchAssetEnabled || positionsLockedInMemory) {
+        if (!isTurboRunning || !autoSwitchAssetEnabled || (waitUntilPositionsClosed && positionsLockedInMemory)) {
             resetSwitch()
             return
         }

@@ -11,8 +11,8 @@ android {
         applicationId "com.turbotrader.app"
         minSdk 26
         targetSdk 34
-        versionCode 12
-        versionName "5.7-account-neutral"
+        versionCode 13
+        versionName "6.0-adaptive-stage1"
     }
 
     buildTypes {

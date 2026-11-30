@@ -32,7 +32,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("APEX QUANT v18.0 PRO", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("TurboTrader v6.0 Adaptive Quant", 22f, "#00E676", true, Gravity.CENTER))
         root.addView(label("VWAP + SUPERTREND + ADX + ANTI-FREEZE", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
@@ -163,7 +163,7 @@ class MainActivity : AppCompatActivity() {
                         "Rejim: %s %s | Kuch: %d%% | ADX: %.0f\nLot: %.2f | RSI: %.1f | ST: %.0f\nIzoh: %s",
                         sig.regime.shortLabel, sig.strategyTag, sig.confidence, sig.adx,
                         sig.detectedLot, sig.rsi, sig.stochK, sig.reasoning
-                    )
+                    ) + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.researchSummary ?: "Reference research: ma’lumot yo‘q")
                 }
                 delay(600)
             }
