@@ -18,8 +18,8 @@ object VisionGuard {
         Region(0.0, 0.111, 0.285, 0.164),
         Region(0.285, 0.111, 0.715, 0.164),
         Region(0.715, 0.111, 1.0, 0.164),
-        Region(0.0, 0.164, 0.57, 0.211),
-        Region(0.54, 0.05, 0.73, 0.105)
+        Region(0.0, 0.169, 0.35, 0.194),
+        Region(0.57, 0.058, 0.72, 0.094)
     )
     fun sidePrice(raw: String, side: String): Double? {
         val upper = raw.uppercase(Locale.US)
@@ -33,7 +33,9 @@ object VisionGuard {
     }
     fun isMt5Package(value: String) = value == "net.metaquotes.metatrader5"
     fun header(text: List<String>, toolbar: List<String>): Header? {
-        val upper = text.map { it.uppercase(Locale.US) }
+        val upper = text.map { line ->
+            line.uppercase(Locale.US).replace(Regex("""(BTCUSD|ETHBTC|XAUUSD|USOIL|XAGUSD|EURUSD|USDJPY|GBPUSD)(M?)(M1|M5|M15|M30|H1|H4|D1)\b"""), "$1$2 $3")
+        }
         val found = upper.flatMap { line ->
             token.findAll(line).map { it.groupValues[1] }.filter { it.removeSuffix("M") in symbols }.toList()
         }.distinct()

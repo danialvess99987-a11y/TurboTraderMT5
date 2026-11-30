@@ -172,7 +172,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 }
 
                 val busy = isTurboRunning && (closeStage != CloseStage.IDLE || switchStage != SwitchStage.IDLE)
-                delay(if (busy) 650L else 900L)
+                delay(if (!VisionGuard.AUTOMATED_EXECUTION) 550L else if (busy) 650L else 900L)
             }
         }
     }
@@ -203,7 +203,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             if (switchStage != SwitchStage.IDLE) resetSwitch()
         }
 
-        val useXRay = isTurboRunning && (needXRayNextScan || closeStage != CloseStage.IDLE || switchStage != SwitchStage.IDLE || !FloatingOverlayService.overlayBounds.isEmpty)
+        val useXRay = VisionGuard.AUTOMATED_EXECUTION && isTurboRunning && (needXRayNextScan || closeStage != CloseStage.IDLE || switchStage != SwitchStage.IDLE)
         if (useXRay) {
             FloatingOverlayService.setXRayMode(true)
             Thread.sleep(70L)
@@ -233,7 +233,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                         try {
                             val ow = raw.width
                             val oh = raw.height
-                            val scale = if (ow > 720) 720f / ow else 1f
+                            val scale = if (VisionGuard.AUTOMATED_EXECUTION && ow > 720) 720f / ow else 1f
                             bmp = if (scale < 1f) {
                                 Bitmap.createScaledBitmap(raw, (ow * scale).toInt(), (oh * scale).toInt(), true).also { raw.recycle() }
                             } else raw
@@ -288,17 +288,35 @@ class Mt5AccessibilityService : AccessibilityService() {
     }
 
     // Independent OCR crops prevent merging of the three quote cards.
+    private fun enhanceHeaderContrast(source: Bitmap): Bitmap {
+        val pixels = IntArray(source.width * source.height)
+        source.getPixels(pixels, 0, source.width, 0, 0, source.width, source.height)
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            val hi = max(Color.red(c), max(Color.green(c), Color.blue(c)))
+            val lo = min(Color.red(c), min(Color.green(c), Color.blue(c)))
+            // Bright neutral text or saturated blue text; suppress low-contrast chart grid.
+            val bright = if (hi >= 155 && (hi - lo < 35 || Color.blue(c) > Color.red(c) + 35)) 255 else 0
+            pixels[i] = Color.rgb(bright, bright, bright)
+        }
+        return Bitmap.createBitmap(pixels, source.width, source.height, Bitmap.Config.ARGB_8888)
+    }
+
     private fun recognizeQaRegions(frame: Bitmap, frameStartedAt: Long) {
         val crops = mutableListOf<Bitmap>()
         try {
-            for (r in VisionGuard.chartRegions) {
+            for ((index, r) in VisionGuard.chartRegions.withIndex()) {
                 val x = (r.left * frame.width).toInt()
                 val y = (r.top * frame.height).toInt()
                 val right = (r.right * frame.width).toInt()
                 val bottom = (r.bottom * frame.height).toInt()
                 val crop = Bitmap.createBitmap(frame, x, y, right - x, bottom - y)
-                val enlarged = Bitmap.createScaledBitmap(crop, crop.width * 2, crop.height * 2, true)
-                if (enlarged !== crop) crop.recycle()
+                // Preserve native quote digits, boost the blue symbol / white timeframe on black.
+                val prepared = if (index >= 3) enhanceHeaderContrast(crop) else crop
+                val factor = if (index >= 3) 3 else 2
+                val enlarged = Bitmap.createScaledBitmap(prepared, prepared.width * factor, prepared.height * factor, true)
+                if (enlarged !== prepared && !prepared.isRecycled) prepared.recycle()
+                if (prepared !== crop && !crop.isRecycled) crop.recycle()
                 crops.add(enlarged)
             }
             val tasks = crops.map { recognizer.process(InputImage.fromBitmap(it, 0)) }
@@ -323,17 +341,27 @@ class Mt5AccessibilityService : AccessibilityService() {
                         return@addOnCompleteListener
                     }
                     val values = tasks.map { if (it.isSuccessful) it.result.text else "" }
-                    val header = VisionGuard.header(listOf(values[3]), listOf(values[4]))
+                    val (_, visibleNodes) = collectVisibleNodes(frame.width, frame.height)
+                    val headerNodes = visibleNodes.filter { n ->
+                        n.rect.centerY() in (frame.height * 0.165).toInt()..(frame.height * 0.205).toInt() &&
+                        n.rect.centerX() < frame.width * 0.36
+                    }.map { it.text }
+                    val toolbarNodes = visibleNodes.filter { n ->
+                        n.rect.centerY() in (frame.height * 0.055).toInt()..(frame.height * 0.095).toInt() &&
+                        n.rect.centerX() in (frame.width * 0.53).toInt()..(frame.width * 0.74).toInt()
+                    }.map { it.text }
+                    val header = VisionGuard.header(listOf(values[3]) + headerNodes, listOf(values[4]) + toolbarNodes)
                     val bid = VisionGuard.sidePrice(values[0], "SELL")
                     val ask = VisionGuard.sidePrice(values[2], "BUY")
                     val lot = VisionGuard.lot(values[1])
                     val quote = if (bid != null && ask != null && lot != null) VisionGuard.quote(bid, ask, lot) else null
-                    val details = "Aktiv:${header?.symbol ?: "?"} | TF:${header?.timeframe ?: "?"} | B:${bid ?: "?"} A:${ask ?: "?"} L:${lot ?: "?"}"
+                    val elapsed = System.currentTimeMillis() - frameStartedAt
+                    val details = "Aktiv:${header?.symbol ?: "?"} | TF:${header?.timeframe ?: "?"} | B:${bid ?: "?"} A:${ask ?: "?"} L:${lot ?: "?"} | ${elapsed}ms"
                     screenInsightLine = details
                     if (header == null || quote == null) {
                         currentScreen = Mt5Screen.MT5_OTHER
                         screenContextLabel = "MT5: Grafik tekshirilmoqda"
-                        lastStatusMsg = details
+                        lastStatusMsg = if (header == null) "OCR: ${values[3].replace('\n', ' ').take(28)} | TF: ${values[4].replace('\n', ' ').take(12)}" else "BID / ASK / lot tekshirilmoqda"
                         return@addOnCompleteListener
                     }
                     currentScreen = Mt5Screen.CHART
@@ -344,7 +372,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                         return@addOnCompleteListener
                     }
                     latestSignal = TurboEngine.onExnessTick(header.symbol, header.timeframe, quote.lot, quote.bid, quote.ask)
-                    lastStatusMsg = "VISION QA: kadr o'qildi | savdo bloklangan"
+                    lastStatusMsg = "VISION QA: ${elapsed}ms | savdo bloklangan"
                 } catch (e: Exception) {
                     latestSignal = null
                     screenContextLabel = "MT5: OCR xatosi"

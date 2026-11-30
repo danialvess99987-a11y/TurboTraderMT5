@@ -23,6 +23,7 @@ class FloatingOverlayService : Service() {
         private val mainHandler = Handler(Looper.getMainLooper())
 
         fun setXRayMode(hidden: Boolean) {
+            if (isXRayHidden == hidden) return
             isXRayHidden = hidden
             mainHandler.post { activeInstance?.applyXRay(hidden) }
         }
@@ -187,7 +188,7 @@ class FloatingOverlayService : Service() {
                 val totTp = Mt5AccessibilityService.totalTargetTp(cnt)
                 val totSl = Mt5AccessibilityService.totalTargetSl(cnt)
                 val alive = System.currentTimeMillis() - Mt5AccessibilityService.lastScanAliveMs < 3_500L
-                val dot = if (!alive) "◌" else if (pulseTick) "●" else "○"
+                val dot = if (!alive) "◌" else "●"
 
                 val borderColor = when {
                     !MarketIntelEngine.isNetworkOnline -> "#F59E0B"

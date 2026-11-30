@@ -45,4 +45,9 @@ class VisionGuardTest {
         assertNull(VisionGuard.lot("0.01 0.02"))
         assertEquals(5, VisionGuard.chartRegions.size)
     }
+    @Test fun adjacentSymbolAndTimeframe() {
+        assertEquals(VisionGuard.Header("XAGUSDm", "M5"), VisionGuard.header(listOf("XAGUSDmM5"), listOf("M5")))
+        assertNull(VisionGuard.header(listOf("XAGUSDmM5"), listOf("M15")))
+        assertNull(VisionGuard.header(listOf("XAGUSDm", "USOILm"), listOf("M5")))
+    }
 }
