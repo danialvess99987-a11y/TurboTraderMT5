@@ -76,9 +76,9 @@ class Mt5AccessibilityService : AccessibilityService() {
 
     private val decRegex = Regex("""\d{1,7}[.,]\d{1,8}""")
     private val intRegex = Regex("""(?<!\d)\d{4,8}(?!\d)""")
-    private val lotRegex = Regex("""(?<!\d)\d{1,2}[.,]\d{2}(?!\d)""")
+    private val lotRegex = Regex("""(?:^|\s)(\d{1,2}(?:[.,]\d{1,2})?)(?:\s|$)""")
     private val signedPnlRegex = Regex("""([+-]?\d{1,6}\.\d{2})""")
-    private val chartPnlRegex = Regex("""(?:BUY|SELL)\s+\d+[.,]\d+\s*,\s*([+-−–]?\s*\d+[.,]\d{2})\s*USD""", RegexOption.IGNORE_CASE)
+    private val chartPnlRegex = Regex("""(?:BUY|SELL)\s+\d+(?:[.,]\d+)?\s*,\s*([+-−–]?\s*\d+[.,]\d{2})\s*USD""", RegexOption.IGNORE_CASE)
     private val posRowRegex = Regex("""\b([A-Z]{5,10}[a-z0-9]{0,3})\s*,\s*(BUY|SELL)\b""", RegexOption.IGNORE_CASE)
     private val pureSymRegex = Regex("""\b([A-Z]{5,10}[a-z0-9]{0,3})\b""")
     private val symTfRegex = Regex("""\b([A-Z]{5,10}[a-z0-9]{0,3})\b(?:\s*[,.\-•v▼]?\s*(M1|M5|M15|M30|H1|H4|D1)\b)?""")
@@ -86,7 +86,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        lastStatusMsg = "APEX v10.0 tayyor — ▶ START bosing"
+        lastStatusMsg = "APEX v11.0 tayyor — ▶ START bosing"
         scannerJob?.cancel()
         scannerJob = CoroutineScope(Dispatchers.Default).launch {
             while (isActive) {
@@ -271,7 +271,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        // QAT'IY QOIDA: START bosilmagan bo'lsa HECH QANDAY HARAKAT QILMASLIK!
         if (!isTurboRunning && closeStage != CloseStage.IDLE) {
             resetClose()
         }
@@ -292,7 +291,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        // 0. ICHKI MENYU (Индикаторы va h.k.)
         if (screen == Mt5Screen.SUBSCREEN) {
             needXRayNextScan = false
             screenContextLabel = "MT5 (Ichki menyu)"
@@ -309,7 +307,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        // 1. TORGOVLYA OYNASI
         if (screen == Mt5Screen.TRADE) {
             needXRayNextScan = isTurboRunning
             screenContextLabel = "TORGOVLYA"
@@ -346,7 +343,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        // 2. KOTIROVKI RADAR
         if (screen == Mt5Screen.QUOTES) {
             needXRayNextScan = isTurboRunning
             screenContextLabel = "KOTIROVKI RADAR"
@@ -359,7 +355,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        // 3. GRAFIK (CHART) OYNASI
         val totalChartPnl = extractTotalChartPnl(nodes, boxes, full, w, h)
         liveFloatingPnlValue = totalChartPnl
         liveFloatingPnl = totalChartPnl?.let { fmtUsd(it) } ?: ""
@@ -384,7 +379,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
         }
 
-        // 4. Yuqori paneldagi SELL / BUY tugmalarini va Lotni o'qish
         var lot = 0.0
         var sym: String? = null
         var tf: String? = null
@@ -399,7 +393,10 @@ class Mt5AccessibilityService : AccessibilityService() {
                 when {
                     cx <= w * 0.35 -> { if (b.upper.contains("SELL")) sellRect = b.rect; sellParts.add(b) }
                     cx >= w * 0.65 -> { if (b.upper.contains("BUY")) buyRect = b.rect; buyParts.add(b) }
-                    lot == 0.0 -> lotRegex.find(b.upper.replace(",", "."))?.let { lot = it.value.toDoubleOrNull() ?: 0.0 }
+                    lot == 0.0 -> lotRegex.find(b.upper.replace(",", "."))?.let {
+                        val v = it.groupValues[1].toDoubleOrNull() ?: 0.0
+                        if (v > 0.0) lot = v
+                    }
                 }
             }
             if (sym == null && b.rect.top in (h * 0.15).toInt()..(h * 0.28).toInt() && cx < w * 0.65 && !b.upper.contains("SELL") && !b.upper.contains("BUY")) {
@@ -463,7 +460,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 }
                 val cnt = ordersPerSignal.coerceIn(1, 5)
                 if (lot * cnt > TurboEngine.maxAllowedLot + 0.0001) {
-                    lastStatusMsg = "XAVF: Jami lot ${fmt2(lot * cnt)} limitdan (${fmt2(TurboEngine.maxAllowedLot)}) katta!"
+                    lastStatusMsg = "XAVF: Jami lot ${fmt2(lot * cnt)} limitdan (${fmt2(TurboEngine.maxAllowedLot)}) katta! MT5 da 0.01 qo‘ying!"
                     return
                 }
 
