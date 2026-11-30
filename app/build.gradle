@@ -34,6 +34,7 @@ android {
 dependencies {
     testImplementation 'junit:junit:4.13.2'
     implementation 'org.ta4j:ta4j-core:0.15'
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.18.0'
     implementation 'com.tictactec:ta-lib:0.4.0'
     implementation 'androidx.core:core-ktx:1.12.0'
     implementation 'androidx.appcompat:appcompat:1.6.1'

@@ -61,6 +61,7 @@ object FreeMarketMonitor {
     private val crypto=ConcurrentHashMap<String,Snapshot>()
     @Volatile private var release:FreeMarketData.Release?=null
     @Volatile private var lastNewsRead=0L
+    @Volatile private var lastNewsSuccess=0L
     private val symbols=mapOf("BTCUSD" to "BTCUSDT","ETHBTC" to "ETHBTC")
     @Synchronized fun start(){
         if(job?.isActive==true)return
@@ -75,7 +76,10 @@ object FreeMarketMonitor {
                         if(System.currentTimeMillis()-lastNewsRead>=300_000L)launch{
                             lastNewsRead=System.currentTimeMillis()
                             val raw=fetch("https://www.federalreserve.gov/feeds/press_all.xml",2_000_000)
-                            if(raw!=null)release=FreeMarketData.parseFed(raw).firstOrNull{it.published<=System.currentTimeMillis()}
+                            if(raw!=null){
+                                val latest=FreeMarketData.parseFed(raw).firstOrNull{it.published<=System.currentTimeMillis()}
+                                if(latest!=null){release=latest;lastNewsSuccess=System.currentTimeMillis()}
+                            }
                         }
                     }
                 }
@@ -90,7 +94,7 @@ object FreeMarketMonitor {
         val depth=if(base in symbols) d?.let{
             String.format(Locale.US,"Binance spot (reference): spread %.2fbp | imbalance %+.2f",it.spreadBps,it.imbalance)
         }?:"Binance spot: yangi depth yo‘q" else "Broker likvidligi: mustaqil depth mavjud emas"
-        val news=release?.takeIf{FreeMarketData.fresh(lastNewsRead,now,600_000L)&&it.published<=now}
+        val news=release?.takeIf{FreeMarketData.fresh(lastNewsSuccess,now,600_000L)&&it.published<=now}
         return depth+"\nFed RSS (xabar, signal emas): "+(news?.let{
             "${it.title} | ${(now-it.published)/3600000L} soat oldin"
         }?:"tasdiqlangan xabar yo‘q")

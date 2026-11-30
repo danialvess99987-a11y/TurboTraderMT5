@@ -63,7 +63,8 @@ data class WebAssetPick(
     val forecastSummary: String = "",
     val validatedEdge: ProfitResearch.Evidence? = null,
     val validationSummary: String = "PROFIT: namuna yetarli emas",
-    val institutionalSummary: String = "X LAB: tarix kutilmoqda"
+    val institutionalSummary: String = "X LAB: tarix kutilmoqda",
+    val modelSummary: String = "ONNX: tasdiqlangan model yo‘q"
 )
 
 data class ExnessSignal(
@@ -151,6 +152,7 @@ object MarketIntelEngine {
     }
 
     fun bindNetworkMonitor(context: Context) {
+        OnDeviceModel.bind(context)
         if (!networkBound.compareAndSet(false, true)) return
         try {
             val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
@@ -279,7 +281,8 @@ object MarketIntelEngine {
         return pick.copy(observedAtMs=observed, researchSummary=researchSummary(bars.takeLast(42)),
             forecastSummary=forecastSummary(bars.takeLast(42)), validatedEdge=evidence,
             validationSummary=evidence?.summary() ?: "PROFIT: dalil yetarli emas yoki xarajatdan keyin manfiy",
-            institutionalSummary=InstitutionalLab.cachedReport(pick.baseSymbol,bars,observed))
+            institutionalSummary=InstitutionalLab.cachedReport(pick.baseSymbol,bars,observed),
+            modelSummary=OnDeviceModel.report(pick.baseSymbol,bars,observed))
     }
 
     private fun fetchBinance5m(binanceSym: String, base: String, mt5Sym: String): WebAssetPick? {

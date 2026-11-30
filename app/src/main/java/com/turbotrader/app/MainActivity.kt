@@ -167,7 +167,7 @@ class MainActivity : AppCompatActivity() {
                         "Rejim: %s %s | Ball: %d/100 | ADX: %.0f\nLot: %.2f | RSI: %.1f | ST: %.0f\nIzoh: %s",
                         sig.regime.shortLabel, sig.strategyTag, sig.confidence, sig.adx,
                         sig.detectedLot, sig.rsi, sig.stochK, sig.reasoning
-                    ) + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.researchSummary ?: "Reference research: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.forecastSummary ?: "M5 prognoz: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.validationSummary ?: "PROFIT: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.institutionalSummary ?: "X LAB: ma’lumot yo‘q")
+                    ) + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.researchSummary ?: "Reference research: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.forecastSummary ?: "M5 prognoz: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.validationSummary ?: "PROFIT: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.institutionalSummary ?: "X LAB: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.modelSummary ?: "ONNX: ma’lumot yo‘q")
                 } else { indTv.text = Mt5AccessibilityService.screenContextLabel }
                 delay(600)
             }
