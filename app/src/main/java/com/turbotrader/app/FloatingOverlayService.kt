@@ -43,12 +43,14 @@ class FloatingOverlayService : Service() {
     private var layoutParams: WindowManager.LayoutParams? = null
     private var uiJob: Job? = null
     private var minimized = false
+    private var pulseTick = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
+        MarketIntelEngine.bindNetworkMonitor(applicationContext)
         MarketIntelEngine.start()
         startNotif()
         buildUi()
@@ -73,11 +75,11 @@ class FloatingOverlayService : Service() {
 
     private fun startNotif() {
         try {
-            val chId = "apex_v17"
+            val chId = "apex_v18"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                    .createNotificationChannel(NotificationChannel(chId, "Apex v17.0 Avto-8", NotificationManager.IMPORTANCE_LOW))
-                startForeground(101, Notification.Builder(this, chId).setContentTitle("APEX v17.0 AVTO-8 PRO").setSmallIcon(android.R.drawable.ic_media_play).build())
+                    .createNotificationChannel(NotificationChannel(chId, "Apex v18.0 Quant", NotificationManager.IMPORTANCE_LOW))
+                startForeground(101, Notification.Builder(this, chId).setContentTitle("APEX QUANT v18.0 PRO").setSmallIcon(android.R.drawable.ic_media_play).build())
             }
         } catch (_: Exception) {}
     }
@@ -100,7 +102,7 @@ class FloatingOverlayService : Service() {
         }
 
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        titleTv = tv("⠿ APEX v17.0 [KUZATUV]", 11f, "#94A3B8", true).apply { setPadding(0, 0, 16, 0) }
+        titleTv = tv("⠿ APEX v18.0 [KUZATUV]", 11f, "#94A3B8", true).apply { setPadding(0, 0, 16, 0) }
         val minTv = tv("  —  ", 14f, "#FFFFFF", true).apply {
             setOnClickListener {
                 minimized = !minimized
@@ -127,7 +129,6 @@ class FloatingOverlayService : Service() {
                         return true
                     }
                     MotionEvent.ACTION_UP -> {
-                        // SELL/BUY tugmalari va chap tepa aktiv nomini (BTCUSDm ▾ M5) berkitmaslik uchun 23.5% chegara
                         val safeTopY = (resources.displayMetrics.heightPixels * 0.235).toInt()
                         if (params.y < safeTopY) {
                             params.y = safeTopY
@@ -144,17 +145,20 @@ class FloatingOverlayService : Service() {
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 6, 0, 0) }
         priceTv = tv("MT5 kutilmoqda...", 11.5f, "#FFFFFF", false, true)
         tpSlTv = tv("⏸ Kutish rejimi (START bosing)", 10.5f, "#94A3B8", false, true)
-        indTv = tv("Rejim: -- | Kuch: --% | Tarix: --%", 10.5f, "#38BDF8", false, true)
-        radarTv = tv("🌐 8 aktiv bozor tahlili yuklanmoqda...", 10.5f, "#FACC15", true)
-        msgTv = tv("APEX v17.0 tayyor — START bosing", 10.5f, "#E2E8F0").apply { setPadding(0, 2, 0, 8) }
+        indTv = tv("Rejim: -- | Kuch: --% | ADX: --", 10.5f, "#38BDF8", false, true)
+        radarTv = tv("🌐 8 aktiv Quant tahlili yuklanmoqda...", 10.5f, "#FACC15", true)
+        msgTv = tv("APEX v18.0 tayyor — START bosing", 10.5f, "#E2E8F0").apply { setPadding(0, 2, 0, 8) }
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         startBtn = miniBtn("▶ START", "#00E676", Color.BLACK) {
             val next = !Mt5AccessibilityService.isTurboRunning
             Mt5AccessibilityService.isTurboRunning = next
-            if (next) TurboEngine.reset()
+            if (next) {
+                TurboEngine.reset()
+                MarketIntelEngine.forceRefreshNow()
+            }
         }
-        modeBtn = miniBtn("AI AVTO", "#1E293B", Color.WHITE) {
+        modeBtn = miniBtn("QUANT", "#1E293B", Color.WHITE) {
             val all = BrainMode.values()
             TurboEngine.brainMode = all[(TurboEngine.brainMode.ordinal + 1) % all.size]
         }
@@ -172,6 +176,7 @@ class FloatingOverlayService : Service() {
     private fun startLoop() {
         uiJob = CoroutineScope(Dispatchers.Main).launch {
             while (isActive) {
+                pulseTick = !pulseTick
                 val run = Mt5AccessibilityService.isTurboRunning
                 val sig = Mt5AccessibilityService.latestSignal
                 val ctx = Mt5AccessibilityService.screenContextLabel
@@ -181,8 +186,15 @@ class FloatingOverlayService : Service() {
                 val cnt = Mt5AccessibilityService.activeOrderCount.coerceAtLeast(1)
                 val totTp = Mt5AccessibilityService.totalTargetTp(cnt)
                 val totSl = Mt5AccessibilityService.totalTargetSl(cnt)
+                val alive = System.currentTimeMillis() - Mt5AccessibilityService.lastScanAliveMs < 3_500L
+                val dot = if (!alive) "◌" else if (pulseTick) "●" else "○"
 
-                rootView.background = boxBg("#EE090D16", 24f, if (run) "#00E676" else "#475569")
+                val borderColor = when {
+                    !MarketIntelEngine.isNetworkOnline -> "#F59E0B"
+                    run -> "#00E676"
+                    else -> "#475569"
+                }
+                rootView.background = boxBg("#EE090D16", 24f, borderColor)
                 titleTv.setTextColor(Color.parseColor(if (run) "#00E676" else "#94A3B8"))
 
                 val isChartCtx = ctx.contains("[X3]") || ctx.startsWith("Grafik")
@@ -190,15 +202,17 @@ class FloatingOverlayService : Service() {
                     val lotS = if (sig.detectedLot > 0.0) " | L:${sig.detectedLot}" else ""
                     val pnlS = if (pnl.isNotEmpty()) " | $pnl" else ""
                     priceTv.text = "${TurboEngine.formatPrice(sig.bid)} / ${TurboEngine.formatPrice(sig.ask)}$lotS$pnlS"
-                    indTv.text = String.format(Locale.US, "%s | Kuch:%d%% | Tarix:%d%% | RSI:%.0f", sig.regime.shortLabel, sig.confidence, sig.historicalEdgePct, sig.rsi)
-                    titleTv.text = if (minimized) "⠿ ${sig.symbol} $pnl" else if (run) "⠿ $ctx" else "⠿ $ctx [KUZATUV]"
+                    val tagS = if (sig.strategyTag.isNotEmpty()) " ${sig.strategyTag}" else ""
+                    val adxS = if (sig.adx > 0.0) " | ADX:${sig.adx.toInt()}" else ""
+                    indTv.text = String.format(Locale.US, "%s%s | Kuch:%d%%%s | RSI:%.0f", sig.regime.shortLabel, tagS, sig.confidence, adxS, sig.rsi)
+                    titleTv.text = if (minimized) "$dot ${sig.symbol} $pnl" else if (run) "$dot $ctx" else "$dot $ctx [KUZATUV]"
                 } else {
                     priceTv.text = if (pnl.isNotEmpty() && ctx == "TORGOVLYA") "Oyna: $ctx | $pnl" else "Oyna: $ctx"
                     indTv.text = if (insight.isNotEmpty()) insight else String.format(
                         Locale.US, "Yopilgan: %d TP / %d SL | Sof: %+.2f$",
                         Mt5AccessibilityService.tpClosedCount, Mt5AccessibilityService.slClosedCount, Mt5AccessibilityService.sessionNetPnlUsd
                     )
-                    titleTv.text = if (run) "⠿ $ctx" else "⠿ $ctx [KUZATUV]"
+                    titleTv.text = if (run) "$dot $ctx" else "$dot $ctx [KUZATUV]"
                 }
 
                 priceTv.setTextColor(when {
@@ -222,7 +236,7 @@ class FloatingOverlayService : Service() {
                 startBtn.background = boxBg(if (run) "#FF1744" else "#00E676", 18f)
 
                 modeBtn.text = when (TurboEngine.brainMode) {
-                    BrainMode.AUTONOMOUS -> "AI AVTO"; BrainMode.TREND_HUNTER -> "TREND"
+                    BrainMode.AUTONOMOUS -> "QUANT"; BrainMode.TREND_HUNTER -> "TREND"
                     BrainMode.SNIPER_REVERSAL -> "SNIPER"; BrainMode.SIGNAL_ONLY -> "SIGNAL"
                 }
 
@@ -232,7 +246,7 @@ class FloatingOverlayService : Service() {
                 tpBtn.background = boxBg(if (tpOn) "#0F291E" else "#1E293B", 18f)
 
                 if (!isXRayHidden) updateBounds()
-                delay(350)
+                delay(400)
             }
         }
     }
