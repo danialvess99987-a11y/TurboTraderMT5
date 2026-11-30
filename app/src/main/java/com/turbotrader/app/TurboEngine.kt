@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.*
 
 enum class BrainMode(val title: String) {
-    AUTONOMOUS("🧠 QUANT v18 (VWAP+ST+ADX)"),
+    AUTONOMOUS("🧠 QUANT v19 (VWAP+ST+MEM)"),
     TREND_HUNTER("⚡ TREND + SQUEEZE (Impuls)"),
     SNIPER_REVERSAL("🎯 SNIPER (Pin-Bar + Kanal)"),
     SIGNAL_ONLY("👁 FAQAT SIGNAL (Qo‘lda bosish)")
@@ -35,6 +35,14 @@ data class MicroBar(val startMs: Long, val open: Double, var high: Double, var l
 data class HistPattern(val regime: MarketRegime, val rsiZ: Int, val bbZ: Int, val macdD: Int, val entry: Double, var ticks: Int = 0, var done: Boolean = false, var up: Boolean = false)
 data class QuoteRawItem(val symbol: String, val bid: Double, val ask: Double, val dayLow: Double, val dayHigh: Double)
 data class AssetScanResult(val symbol: String, val bid: Double, val ask: Double, val score: Int, val summary: String)
+
+data class AssetPerformance(
+    var wins: Int = 0,
+    var losses: Int = 0,
+    var consecutiveLosses: Int = 0,
+    var netPnl: Double = 0.0,
+    var cooldownUntilMs: Long = 0L
+)
 
 data class WebAssetPick(
     val baseSymbol: String,
@@ -113,12 +121,16 @@ object MarketIntelEngine {
     }
 
     fun getTopPick(excludedBases: Set<String> = emptySet()): WebAssetPick? {
+        val now = System.currentTimeMillis()
         return latestPicks.values
-            .filter { it.baseSymbol in ALLOWED_BASES && it.baseSymbol !in excludedBases }
-            .maxByOrNull { it.score }
+            .filter {
+                it.baseSymbol in ALLOWED_BASES &&
+                    it.baseSymbol !in excludedBases &&
+                    !TurboEngine.isAssetInCooldown(it.baseSymbol, now)
+            }
+            .maxByOrNull { it.score + TurboEngine.getMemoryBonus(it.baseSymbol) }
     }
 
-    // Internet o'chib-yonganda darhol avtomatik tiklanish kuzatuvchisi
     fun bindNetworkMonitor(context: Context) {
         if (!networkBound.compareAndSet(false, true)) return
         try {
@@ -154,9 +166,7 @@ object MarketIntelEngine {
                     }
                 })
             }
-        } catch (_: Exception) {
-            // ACCESS_NETWORK_STATE bo'lmasa ham ichki 12s avto-tiklanish ishlayveradi
-        }
+        } catch (_: Exception) {}
     }
 
     fun forceRefreshNow() {
@@ -192,8 +202,7 @@ object MarketIntelEngine {
                     }
                 }
 
-                // Internet uzilgan bo'lsa har 6 soniyada, normal holatda har 28 soniyada yangilash
-                val waitMs = if (!isNetworkOnline) 6_000L else 28_000L
+                val waitMs = if (!isNetworkOnline) 6_000L else 25_000L
                 withTimeoutOrNull(waitMs) { wakeChannel.receive() }
             }
         }
@@ -216,7 +225,7 @@ object MarketIntelEngine {
         latestPicks.clear()
         latestPicks.putAll(fresh)
 
-        val ranked = fresh.values.sortedByDescending { it.score }
+        val ranked = fresh.values.sortedByDescending { it.score + TurboEngine.getMemoryBonus(it.baseSymbol) }
         val top1 = ranked[0]
         val top2 = ranked.getOrNull(1)
         topWebBase = top1.baseSymbol
@@ -306,16 +315,9 @@ object MarketIntelEngine {
         }
     }
 
-    // INSTITUSIONAL M5 TAHLIL: VWAP + SuperTrend(10, 2.2) + ADX(14) + BB/KC Squeeze + Pin-Bar/Engulfing
     private fun analyzeInstitutionalM5(
-        base: String,
-        mt5Sym: String,
-        opens: List<Double>,
-        highs: List<Double>,
-        lows: List<Double>,
-        closes: List<Double>,
-        vols: List<Double>,
-        src: String
+        base: String, mt5Sym: String, opens: List<Double>, highs: List<Double>,
+        lows: List<Double>, closes: List<Double>, vols: List<Double>, src: String
     ): WebAssetPick? {
         val n = closes.size
         if (n < 20) return null
@@ -326,7 +328,6 @@ object MarketIntelEngine {
         val ema21 = ema(closes, 21)
         val rsi = rsi(closes, 14)
 
-        // 1. M5 VWAP (Volume-Weighted Average Price)
         var tpVolSum = 0.0; var volSum = 0.0; var tpSum = 0.0
         for (i in 0 until n) {
             val tp = (highs[i] + lows[i] + closes[i]) / 3.0
@@ -336,7 +337,6 @@ object MarketIntelEngine {
         val vwap = if (volSum > 0.0) tpVolSum / volSum else tpSum / n
         val aboveVwap = last >= vwap
 
-        // 2. ATR(10) & SuperTrend(10, 2.2)
         val trs = DoubleArray(n)
         for (i in 1 until n) {
             trs[i] = max(highs[i] - lows[i], max(abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1])))
@@ -344,11 +344,8 @@ object MarketIntelEngine {
         val atr10 = trs.takeLast(10).average()
         val atrPct = (atr10 / last) * 100.0
         val stDir = calcSuperTrendDir(highs, lows, closes, trs, 10, 2.2)
-
-        // 3. ADX(14) — Trend kuchi (ADX >= 22 = haqiqiy trend, ADX < 18 = flet)
         val (adx, plusDi, minusDi) = calcAdx(highs, lows, trs, 14)
 
-        // 4. Bollinger + Keltner Squeeze Breakout
         val bbSlice = closes.takeLast(20)
         val bbMean = bbSlice.average()
         val bbSd = sqrt(bbSlice.sumOf { (it - bbMean) * (it - bbMean) } / bbSlice.size)
@@ -368,7 +365,6 @@ object MarketIntelEngine {
             else -> 0
         }
 
-        // 5. Price Action: Pin-Bar va Engulfing shamcha naqshlari
         val o2 = opens[n - 1]; val h2 = highs[n - 1]; val l2 = lows[n - 1]; val c2 = closes[n - 1]
         val o1 = opens[n - 2]; val c1 = closes[n - 2]
         val body2 = abs(c2 - o2)
@@ -387,34 +383,28 @@ object MarketIntelEngine {
         var buyPts = 36; var sellPts = 36
         var tag = ""
 
-        // VWAP + SuperTrend + EMA uyg'unligi
         if (stDir > 0) buyPts += 16 else sellPts += 16
         if (aboveVwap) buyPts += 10 else sellPts += 10
         if (ema9 > ema21 && last >= ema9 * 0.999) buyPts += 10
         if (ema9 < ema21 && last <= ema9 * 1.001) sellPts += 10
 
-        // ADX yo'nalish kuchi
         if (adx >= 22.0) {
             val adxBonus = if (adx >= 30.0) 14 else 9
             if (plusDi > minusDi) buyPts += adxBonus else sellPts += adxBonus
         }
 
-        // Squeeze portlash
         if (squeezeBreak == 1) { buyPts += 14; tag = "SQZ" }
         else if (squeezeBreak == -1) { sellPts += 14; tag = "SQZ" }
 
-        // Price Action naqshlari
         if (bullEngulf || bullPin) { buyPts += 10; if (tag.isEmpty()) tag = if (bullEngulf) "ENG" else "PIN" }
         if (bearEngulf || bearPin) { sellPts += 10; if (tag.isEmpty()) tag = if (bearEngulf) "ENG" else "PIN" }
 
-        // RSI sog'lom zona + Hajm
         if (rsi in 50.0..71.0) buyPts += 7 else if (rsi > 76.0) buyPts -= 10
         if (rsi in 29.0..50.0) sellPts += 7 else if (rsi < 24.0) sellPts -= 10
         if (volRatio >= 1.30) {
             if (buyPts >= sellPts) buyPts += 6 else sellPts += 6
         }
 
-        // O'lik volatillik jarimasi
         val isForex = base in setOf("EURUSD", "GBPUSD", "USDJPY")
         val minAtrPct = if (isForex) 0.018 else 0.045
         if (atrPct < minAtrPct) { buyPts -= 14; sellPts -= 14 }
@@ -543,17 +533,55 @@ object TurboEngine {
     }
 
     private val memMap = ConcurrentHashMap<String, SymMem>()
+    private val perfMap = ConcurrentHashMap<String, AssetPerformance>()
     private var curSym = "EXNESS MT5"
     private var curTf = "M5"
 
     var brainMode = BrainMode.AUTONOMOUS
     var maxAllowedLot = 0.05
     var minConfidenceThreshold = 80
-    var minTicks = 6
+    var minTicks = 4
 
     @Volatile var bestAssetSummary = "🌐 8 aktiv Quant tahlili yuklanmoqda..."
     @Volatile var bestAssetSymbol = ""
     @Volatile var bestAssetScore = 0
+
+    // O'RGANUVCHI XOTIRA: Har bir yopilgan bitimdan xulosa chiqaradi
+    fun recordTradeOutcome(rawSym: String?, isWin: Boolean, pnlUsd: Double) {
+        val base = MarketIntelEngine.normalizeBase(rawSym)
+        if (base.isEmpty()) return
+        val st = perfMap.getOrPut(base) { AssetPerformance() }
+        synchronized(st) {
+            st.netPnl += pnlUsd
+            if (isWin) {
+                st.wins++
+                st.consecutiveLosses = 0
+                st.cooldownUntilMs = 0L
+            } else {
+                st.losses++
+                st.consecutiveLosses++
+                // Ketma-ket 2 marta SL bersa, bu aktivga 5 daqiqalik pauza berib boshqa aktivga o'tadi
+                if (st.consecutiveLosses >= 2) {
+                    st.cooldownUntilMs = System.currentTimeMillis() + 300_000L
+                }
+            }
+        }
+    }
+
+    fun isAssetInCooldown(base: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val st = perfMap[base] ?: return false
+        return st.cooldownUntilMs > nowMs
+    }
+
+    fun getMemoryBonus(base: String): Int {
+        val st = perfMap[base] ?: return 0
+        return when {
+            st.consecutiveLosses >= 2 -> -18
+            st.consecutiveLosses == 1 -> -6
+            st.wins >= 2 && st.wins > st.losses -> 6
+            else -> 0
+        }
+    }
 
     fun getBestRecommendation(): String {
         return if (MarketIntelEngine.lastUpdateMs > 0L || !MarketIntelEngine.isNetworkOnline) {
@@ -563,7 +591,6 @@ object TurboEngine {
         }
     }
 
-    // Internet qaytganda eskirgan narx outlier qulfini tozalash
     fun onNetworkReconnected() {
         for (m in memMap.values) {
             synchronized(m) {
@@ -637,7 +664,8 @@ object TurboEngine {
         val spread = max(0.0, cAsk - cBid)
         val nowMs = System.currentTimeMillis()
 
-        if (!MarketIntelEngine.isAllowedAsset(curSym)) {
+        val baseSym = MarketIntelEngine.normalizeBase(curSym)
+        if (baseSym.isEmpty()) {
             return ExnessSignal(
                 curSym, curTf, lot, cBid, cAsk, spread, rawMid, rawMid, rawMid,
                 50.0, 50.0, 50.0, 0.5, 0.0, 0.0, rawMid, rawMid, 50,
@@ -668,7 +696,7 @@ object TurboEngine {
             val barDurationMs = when (curTf) { "M1" -> 8_000L; "M5" -> 10_000L; else -> 15_000L }
             if (m.prices.isEmpty() || m.prices.last() != mid) {
                 m.prices.add(mid)
-                if (m.prices.size > 400) m.prices.removeAt(0)
+                if (m.prices.size > 500) m.prices.removeAt(0)
 
                 for (p in m.patterns) {
                     if (!p.done && ++p.ticks >= 10) {
@@ -680,7 +708,7 @@ object TurboEngine {
                 val lastBar = m.bars.lastOrNull()
                 if (lastBar == null || nowMs - lastBar.startMs >= barDurationMs) {
                     m.bars.add(MicroBar(nowMs, mid, mid, mid, mid, 1))
-                    if (m.bars.size > 120) m.bars.removeAt(0)
+                    if (m.bars.size > 150) m.bars.removeAt(0)
                 } else {
                     lastBar.high = max(lastBar.high, mid)
                     lastBar.low = min(lastBar.low, mid)
@@ -700,6 +728,7 @@ object TurboEngine {
             }
 
             val barCloses = if (m.bars.size >= 6) m.bars.map { it.close } else m.prices
+            val ema5 = calcEma(m.prices, min(5, cnt))
             val ema9 = calcEma(m.prices, min(9, cnt))
             val ema21 = calcEma(m.prices, min(21, cnt))
             val ema50 = calcEma(m.prices, min(55, cnt))
@@ -727,10 +756,9 @@ object TurboEngine {
                 )
             }
 
-            // Spred / Harakat samaradorligi himoyasi
             val recentRange = (m.prices.takeLast(min(15, cnt)).maxOrNull() ?: mid) - (m.prices.takeLast(min(15, cnt)).minOrNull() ?: mid)
             val effectiveMove = max(atr, recentRange)
-            if (spread > 0.0 && m.bars.size >= 4 && effectiveMove < spread * 0.80) {
+            if (spread > 0.0 && m.bars.size >= 4 && effectiveMove < spread * 0.75) {
                 return ExnessSignal(
                     curSym, curTf, lot, cBid, cAsk, spread, ema9, ema21, ema50,
                     rsi, stK, stD, bbPct, macd, atr, sup, res, 50,
@@ -741,7 +769,7 @@ object TurboEngine {
             }
 
             val gap = abs(ema9 - ema21)
-            val thr = if (atr > 0.0) atr * 0.28 else mid * 0.00010
+            val thr = if (atr > 0.0) atr * 0.25 else mid * 0.00009
             val reg = when {
                 ema9 > ema21 && ema21 >= ema50 && gap >= thr -> MarketRegime.STRONG_UP
                 ema9 < ema21 && ema21 <= ema50 && gap >= thr -> MarketRegime.STRONG_DOWN
@@ -755,7 +783,7 @@ object TurboEngine {
             val mD = if (macd >= 0.0) 1 else -1
             if (m.patterns.isEmpty() || m.patterns.last().ticks >= 4) {
                 m.patterns.add(HistPattern(reg, rZ, bZ, mD, mid))
-                if (m.patterns.size > 140) m.patterns.removeAt(0)
+                if (m.patterns.size > 160) m.patterns.removeAt(0)
             }
             val matched = m.patterns.filter { it.done && it.regime == reg && it.macdD == mD && (it.rsiZ == rZ || it.bbZ == bZ) }
             val upProb = if (matched.size >= 3) ((matched.count { it.up }.toDouble() / matched.size) * 100.0).toInt() else 55
@@ -776,19 +804,18 @@ object TurboEngine {
             val turnUp = lastDelta > 0.0 && prevDelta <= 0.0
             val turnDn = lastDelta < 0.0 && prevDelta >= 0.0
 
-            // Haqiqiy M5 Institusional kontekst (VWAP + SuperTrend + ADX + Squeeze + Price Action)
             val webPick = MarketIntelEngine.getPickFor(curSym)
             val m5Adx = webPick?.adx ?: 0.0
 
             var bSc = 0; var sSc = 0
             val bWhy = mutableListOf<String>(); val sWhy = mutableListOf<String>()
 
-            // 1. Mikro-Trend EMA tuzilmasi (22 ball)
-            if (ema9 > ema21) {
-                bSc += if (ema21 >= ema50 && mid >= ema9) 22 else 16
+            // 1. EMA 5/9/21/50 Ribbon (24 ball)
+            if (ema5 > ema9 && ema9 >= ema21) {
+                bSc += if (ema21 >= ema50 && mid >= ema5) 24 else 18
                 bWhy.add("EMA▲")
-            } else if (ema9 < ema21) {
-                sSc += if (ema21 <= ema50 && mid <= ema9) 22 else 16
+            } else if (ema5 < ema9 && ema9 <= ema21) {
+                sSc += if (ema21 <= ema50 && mid <= ema5) 24 else 18
                 sWhy.add("EMA▼")
             }
 
@@ -797,19 +824,19 @@ object TurboEngine {
             else if (macd < 0.0 && macd <= prevMacd * 0.90) { sSc += 16; sWhy.add("MACD-") }
 
             // 3. Buyurtma Oqimi bosimi (16 ball)
-            if (buyFlowPct >= 60) { bSc += 16; bWhy.add("Oqim:$buyFlowPct%") }
-            else if (sellFlowPct >= 60) { sSc += 16; sWhy.add("Oqim:$sellFlowPct%") }
+            if (buyFlowPct >= 58) { bSc += 16; bWhy.add("Oqim:$buyFlowPct%") }
+            else if (sellFlowPct >= 58) { sSc += 16; sWhy.add("Oqim:$sellFlowPct%") }
 
-            // 4. Institusional M5 Uyg'unlik: VWAP + SuperTrend + ADX + Squeeze (30 ballgacha!)
+            // 4. Institusional M5 Uyg'unlik: VWAP + SuperTrend + ADX + Squeeze (34 ballgacha)
             var stratTag = ""
             if (webPick != null) {
                 if (webPick.superTrendDir > 0 && webPick.aboveVwap) {
-                    bSc += 16; bWhy.add("VWAP+ST▲")
-                    if (webPick.adx >= 22.0) { bSc += 8; bWhy.add("ADX${webPick.adx.toInt()}") }
+                    bSc += 18; bWhy.add("VWAP+ST▲")
+                    if (webPick.adx >= 22.0) { bSc += 10; bWhy.add("ADX${webPick.adx.toInt()}") }
                     stratTag = "VWAP▲"
                 } else if (webPick.superTrendDir < 0 && !webPick.aboveVwap) {
-                    sSc += 16; sWhy.add("VWAP+ST▼")
-                    if (webPick.adx >= 22.0) { sSc += 8; sWhy.add("ADX${webPick.adx.toInt()}") }
+                    sSc += 18; sWhy.add("VWAP+ST▼")
+                    if (webPick.adx >= 22.0) { sSc += 10; sWhy.add("ADX${webPick.adx.toInt()}") }
                     stratTag = "VWAP▼"
                 } else if (webPick.superTrendDir > 0) {
                     bSc += 8; stratTag = "ST▲"
@@ -817,8 +844,8 @@ object TurboEngine {
                     sSc += 8; stratTag = "ST▼"
                 }
 
-                if (webPick.squeezeBreak == 1 && buyFlowPct >= 55) { bSc += 12; bWhy.add("SQZ▲"); stratTag = "SQUEEZE▲" }
-                if (webPick.squeezeBreak == -1 && sellFlowPct >= 55) { sSc += 12; sWhy.add("SQZ▼"); stratTag = "SQUEEZE▼" }
+                if (webPick.squeezeBreak == 1 && buyFlowPct >= 52) { bSc += 12; bWhy.add("SQZ▲"); stratTag = "SQZ▲" }
+                if (webPick.squeezeBreak == -1 && sellFlowPct >= 52) { sSc += 12; sWhy.add("SQZ▼"); stratTag = "SQZ▼" }
 
                 if (webPick.patternTag.isNotEmpty()) {
                     if (webPick.direction.startsWith("BUY")) { bSc += 6; bWhy.add(webPick.patternTag) }
@@ -826,11 +853,11 @@ object TurboEngine {
                 }
             }
 
-            // 5. Anti-Chasing (Qizigan cho'qqida kirmaslik) + Tasdiqlangan Sniper Qaytish
+            // 5. Anti-Chasing + Tasdiqlangan Sniper Qaytish
             val overboughtReversal = rsi >= 78.0 && bbPct >= 0.88 && (turnDn || stK < stD)
             val oversoldReversal = rsi <= 22.0 && bbPct <= 0.12 && (turnUp || stK > stD)
-            val chasingTop = bbPct >= 0.93 && rsi >= 75.0 && (webPick?.squeezeBreak ?: 0) != 1
-            val chasingBot = bbPct <= 0.07 && rsi <= 25.0 && (webPick?.squeezeBreak ?: 0) != -1
+            val chasingTop = bbPct >= 0.94 && rsi >= 76.0 && (webPick?.squeezeBreak ?: 0) != 1
+            val chasingBot = bbPct <= 0.06 && rsi <= 24.0 && (webPick?.squeezeBreak ?: 0) != -1
 
             when {
                 oversoldReversal -> {
@@ -842,26 +869,27 @@ object TurboEngine {
                     sWhy.add("SNIPER-TEPA"); stratTag = "SNIPER▼"
                 }
                 else -> {
-                    if (rsi in 47.0..72.0 && rsi >= prevRsi - 0.5) { bSc += 12; bWhy.add("RSI${rsi.toInt()}") }
-                    else if (rsi in 28.0..53.0 && rsi <= prevRsi + 0.5) { sSc += 12; sWhy.add("RSI${rsi.toInt()}") }
+                    if (rsi in 47.0..73.0 && rsi >= prevRsi - 0.5) { bSc += 12; bWhy.add("RSI${rsi.toInt()}") }
+                    else if (rsi in 27.0..53.0 && rsi <= prevRsi + 0.5) { sSc += 12; sWhy.add("RSI${rsi.toInt()}") }
 
                     if (stK > stD && stK < 82.0) { bSc += 8; bWhy.add("ST▲") }
                     else if (stK < stD && stK > 18.0) { sSc += 8; sWhy.add("ST▼") }
                 }
             }
 
-            // Qizigan cho'qqida kechikib kirishga jarima (yutqazishni keskin kamaytiradi!)
-            if (chasingTop) bSc -= 18
-            if (chasingBot) sSc -= 18
+            if (chasingTop) bSc -= 16
+            if (chasingBot) sSc -= 16
 
-            // 6. Tarixiy naqsh statistikasi (10 ball)
-            if (upProb >= 68) { bSc += 10; bWhy.add("Tarix:$upProb%") }
-            if (dnProb >= 68) { sSc += 10; sWhy.add("Tarix:$dnProb%") }
+            // 6. Tarixiy naqsh + O'rganuvchi xotira bonusi
+            if (upProb >= 66) { bSc += 10; bWhy.add("Tarix:$upProb%") }
+            if (dnProb >= 66) { sSc += 10; sWhy.add("Tarix:$dnProb%") }
+
+            val memBonus = getMemoryBonus(baseSym)
+            if (bSc >= sSc) bSc += memBonus else sSc += memBonus
 
             bSc = bSc.coerceIn(0, 100)
             sSc = sSc.coerceIn(0, 100)
 
-            // Qarshi M5 SuperTrend ga qarshi tasodifiy kirishni cheklash (yuqori FIK kafolati)
             val m5St = webPick?.superTrendDir ?: 0
             val allowBuy = m5St >= 0 || oversoldReversal || bSc >= 90
             val allowSell = m5St <= 0 || overboughtReversal || sSc >= 90
