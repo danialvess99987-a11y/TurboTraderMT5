@@ -25,7 +25,11 @@ def validate(raw):
         raise ValueError("bad volume")
     return d
 
-def prepare_freqai(raw,out,pair,synthetic):
+def prepare_freqai(raw,out,pair,synthetic,exchange="kraken"):
+    if exchange not in ("kraken","coinbase","binance"):
+        raise ValueError("unsupported exchange")
+    if exchange=="coinbase" and pair!="BTC/USDT":
+        raise ValueError("pair not verified for Coinbase")
     if pair not in ("BTC/USDT","ETH/BTC"):
         raise ValueError("spot reference pairs only")
     d=validate(raw)
@@ -46,7 +50,7 @@ def prepare_freqai(raw,out,pair,synthetic):
     cfg={"dry_run":True,"trading_mode":"spot","max_open_trades":1,"stake_currency":quote,
          "stake_amount":0.01 if quote=="BTC" else 100,"dry_run_wallet":1 if quote=="BTC" else 1000,
          "tradable_balance_ratio":.99,"timeframe":"5m","dataformat_ohlcv":"json",
-         "exchange":{"name":"binance","key":"","secret":"","pair_whitelist":[pair],"pair_blacklist":[]},
+         "exchange":{"name":exchange,"key":"","secret":"","pair_whitelist":[pair],"pair_blacklist":[]},
          "pairlists":[{"method":"StaticPairList"}],"entry_pricing":{"price_side":"same","use_order_book":False},
          "exit_pricing":{"price_side":"other","use_order_book":False},"unfilledtimeout":{"entry":10,"exit":10},
          "freqai":{"enabled":True,"train_period_days":3,"backtest_period_days":1,"identifier":"turbo-reference",
@@ -74,6 +78,7 @@ def main():
     p.add_argument("--synthetic",action="store_true")
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--pair",default="BTC/USDT")
+    p.add_argument("--exchange",choices=["kraken","binance"],default="kraken")
     p.add_argument("--lean-data",type=Path)
     p.add_argument("--cost-bps",type=float,default=10.)
     p.add_argument("--prepare-only",action="store_true")
@@ -83,7 +88,7 @@ def main():
     raw=smoke_data(2304) if a.synthetic else pd.read_csv(a.csv)
     out=a.out.resolve();out.mkdir(parents=True,exist_ok=True)
     if a.engine=="freqai":
-        timerange=prepare_freqai(raw,out,a.pair,a.synthetic)
+        timerange=prepare_freqai(raw,out,a.pair,a.synthetic,a.exchange)
         image="freqtradeorg/freqtrade:stable_freqai"
         cmd=["docker","run","--rm","--cpus","2","--memory","4g","-v",str(out)+":/freqtrade/user_data",image,
              "backtesting","--config","/freqtrade/user_data/config.json","--strategy","TurboFreqAI",

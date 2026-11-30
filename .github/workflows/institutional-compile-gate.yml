@@ -32,7 +32,7 @@ jobs:
       - name: Actual FreqAI synthetic backtest
         run: |
           set -o pipefail
-          python research/external_engines.py freqai --synthetic --out /tmp/turbo-freqai 2>&1 | tee /tmp/freqai.log
+          python research/external_engines.py freqai --exchange kraken --synthetic --out /tmp/turbo-freqai 2>&1 | tee /tmp/freqai.log
           test -d /tmp/turbo-freqai/models
           test -n "$(find /tmp/turbo-freqai/models -type f -name '*model*' -print -quit)"
           python -c 'import json; assert json.load(open("/tmp/turbo-freqai/status.json"))["executed"]'

@@ -58,28 +58,28 @@ object FreeMarketMonitor {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
     private var job:Job?=null
     private data class Snapshot(val received:Long,val depth:FreeMarketData.Depth)
-    private val crypto=ConcurrentHashMap<String,Snapshot>()
-    @Volatile private var release:FreeMarketData.Release?=null
+    private data class NewsSnapshot(val received:Long,val release:FreeMarketData.Release)
+    private val crypto=ConcurrentHashMap<PublicSourceRegistry.Book,Snapshot>()
+    private val news=ConcurrentHashMap<PublicSourceRegistry.Feed,NewsSnapshot>()
     @Volatile private var lastNewsRead=0L
-    @Volatile private var lastNewsSuccess=0L
-    private val symbols=mapOf("BTCUSD" to "BTCUSDT","ETHBTC" to "ETHBTC")
     @Synchronized fun start(){
         if(job?.isActive==true)return
         job=scope.launch {
             while(isActive){
                 if(MarketIntelEngine.isNetworkOnline){
                     coroutineScope{
-                        symbols.forEach{(base,pair)->launch{
-                            val value=fetchDepth(pair)
-                            if(value!=null)crypto[base]=Snapshot(System.currentTimeMillis(),value)
+                        PublicSourceRegistry.books.forEach{source->launch{
+                            val raw=fetch(source.url,500_000)
+                            val value=raw?.let{PublicSourceRegistry.decodeBook(it.toString(Charsets.UTF_8),source.format)}
+                            if(value!=null)crypto[source]=Snapshot(System.currentTimeMillis(),value)
                         }}
-                        if(System.currentTimeMillis()-lastNewsRead>=300_000L)launch{
+                        if(System.currentTimeMillis()-lastNewsRead>=300_000L){
                             lastNewsRead=System.currentTimeMillis()
-                            val raw=fetch("https://www.federalreserve.gov/feeds/press_all.xml",2_000_000)
-                            if(raw!=null){
-                                val latest=FreeMarketData.parseFed(raw).firstOrNull{it.published<=System.currentTimeMillis()}
-                                if(latest!=null){release=latest;lastNewsSuccess=System.currentTimeMillis()}
-                            }
+                            PublicSourceRegistry.feeds.forEach{source->launch{
+                                val raw=fetch(source.url,2_000_000)
+                                val latest=raw?.let{FreeMarketData.parseFed(it).firstOrNull{r->r.published<=System.currentTimeMillis()}}
+                                if(latest!=null)news[source]=NewsSnapshot(System.currentTimeMillis(),latest)
+                            }}
                         }
                     }
                 }
@@ -90,27 +90,19 @@ object FreeMarketMonitor {
     fun summary(symbol:String?):String{
         val base=MarketIntelEngine.normalizeBase(symbol)
         val now=System.currentTimeMillis()
-        val d=crypto[base]?.takeIf{FreeMarketData.fresh(it.received,now,90_000L)}?.depth
-        val depth=if(base in symbols) d?.let{
-            String.format(Locale.US,"Binance spot (reference): spread %.2fbp | imbalance %+.2f",it.spreadBps,it.imbalance)
-        }?:"Binance spot: yangi depth yo‘q" else "Broker likvidligi: mustaqil depth mavjud emas"
-        val news=release?.takeIf{FreeMarketData.fresh(lastNewsSuccess,now,600_000L)&&it.published<=now}
-        return depth+"\nFed RSS (xabar, signal emas): "+(news?.let{
-            "${it.title} | ${(now-it.published)/3600000L} soat oldin"
-        }?:"tasdiqlangan xabar yo‘q")
-    }
-    private fun fetchDepth(pair:String):FreeMarketData.Depth?=try{
-        val raw=fetch("https://data-api.binance.vision/api/v3/depth?symbol=$pair&limit=20",100_000)
-        if(raw==null)null else {
-            val o=JSONObject(raw.toString(Charsets.UTF_8))
-            fun side(k:String):List<FreeMarketData.Level>{
-                val a=o.getJSONArray(k)
-                return (0 until a.length()).map{i->val row=a.getJSONArray(i)
-                    FreeMarketData.Level(row.getString(0).toDouble(),row.getString(1).toDouble())}
+        val venues=PublicSourceRegistry.books.filter{it.asset==base}
+        val available=venues.mapNotNull{s->crypto[s]?.takeIf{PublicSourceRegistry.usable(it.received,now)}?.let{s to it.depth}}
+        val depth=if(venues.isEmpty())"Broker depth: mustaqil manba yo‘q" else
+            "Spot reference depth: ${available.size}/${venues.size}\n"+available.joinToString("\n"){(s,d)->
+                String.format(Locale.US,"%s %s: %.2fbp | imbalance %+.2f",s.source,s.pair,d.spreadBps,d.imbalance)
             }
-            FreeMarketData.depth(side("bids"),side("asks"))
-        }
-    }catch(_:Exception){null}
+        val headlines=PublicSourceRegistry.feeds.mapNotNull{s->news[s]?.takeIf{
+            FreeMarketData.fresh(it.received,now,600_000L)&&it.release.published<=now
+        }?.let{s to it.release}}
+        val latest=headlines.sortedByDescending{it.second.published}.take(3)
+        return depth+"\nNews RSS: ${headlines.size}/${PublicSourceRegistry.feeds.size} | signal emas\n"+
+            latest.joinToString("\n"){(s,r)->"${s.source}: ${r.title} | ${(now-r.published)/3600000L}h"}
+    }
     private fun fetch(url:String,limit:Int):ByteArray? {
         var conn:HttpURLConnection?=null
         return try {
