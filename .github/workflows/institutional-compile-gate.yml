@@ -20,22 +20,6 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install -r research/requirements.txt
       - run: python -m pytest -q research
-  freqai:
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - run: python -m pip install -r research/requirements.txt
-      - name: Actual FreqAI synthetic backtest
-        run: |
-          set -o pipefail
-          python research/external_engines.py freqai --exchange kraken --synthetic --out /tmp/turbo-freqai 2>&1 | tee /tmp/freqai.log
-          test -d /tmp/turbo-freqai/models
-          test -n "$(find /tmp/turbo-freqai/models -type f -name '*model*' -print -quit)"
-          python -c 'import json; assert json.load(open("/tmp/turbo-freqai/status.json"))["executed"]'
   lean:
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -57,7 +41,7 @@ jobs:
           grep -E 'TURBO_LEAN_AUDIT trades=[1-9][0-9]*' /tmp/lean.log
           python -c 'import json; assert json.load(open("/tmp/turbo-lean/status.json"))["executed"]'
   compile:
-    needs: [research, freqai, lean]
+    needs: [research, lean]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -71,7 +55,13 @@ jobs:
           gradle-version: "8.7"
       - name: Android regression tests
         run: gradle testDebugUnitTest
-      - name: Compile APK for validation only
+      - name: Compile Android APK for demo validation
         run: gradle assembleDebug
-      - name: Record APK checksum (no intermediate distribution)
+      - name: Record APK checksum
         run: sha256sum app/build/outputs/apk/debug/app-debug.apk
+      - name: Upload validated demo candidate APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TurboTrader-X-v8-demo-validation
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

@@ -1,5 +1,5 @@
 # TurboTrader X — complete acceptance register
-No intermediate APKs. Preserve v7.0 and current order/close code. All claims require actual evidence. A dependency declaration, an adapter, an offline synthetic test and a live Android integration are distinct stages.
+Only a tested demo validation candidate may be built; final production acceptance remains separate. Preserve v7.0 and current order/close code. All claims require actual evidence. A dependency declaration, an adapter, an offline synthetic test and a live Android integration are distinct stages.
 
 | Requirement | Current evidence | Final acceptance |
 |---|---|---|
@@ -29,8 +29,8 @@ No intermediate APKs. Preserve v7.0 and current order/close code. All claims req
 | Optuna | Offline code | Successful CI and independent search evaluation |
 | XGBoost | Offline code | Actual training, out-of-sample validation |
 | ONNX Runtime | Offline code | Python parity then Android inference with signed verified model |
-| FreqAI | Pending | Isolated crypto backtest, official supported environment |
-| QuantConnect LEAN | Pending | Independent backtest with authorized data, Docker environment |
+| FreqAI | Removed by owner request after repeated upstream incompatibilities | Not a release dependency; XGBoost/Optuna/ONNX research remains |
+| QuantConnect LEAN | Synthetic event audit passed on run 46478464907 | Real authorized data and independent evaluation pending |
 | TradingView | Manual use only under current terms | Written authorization required for automated use; otherwise remain manual, not machine-fed |
 | Twelve Data | Optional only; no paid subscription required or authorized | Substitute authorized free history and broker observations; free tier only if terms and limits suffice |
 | Binance | Existing REST candle feed | Venue-aware tick/depth, authorized access and rate compliance |
