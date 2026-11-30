@@ -6,7 +6,9 @@ import android.content.Intent
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.view.*
 import android.widget.*
 import kotlinx.coroutines.*
@@ -16,6 +18,16 @@ class FloatingOverlayService : Service() {
 
     companion object {
         @Volatile var overlayBounds = Rect()
+        @Volatile var isXRayHidden = false
+        @Volatile private var activeInstance: FloatingOverlayService? = null
+        private val mainHandler = Handler(Looper.getMainLooper())
+
+        fun setXRayMode(hidden: Boolean) {
+            isXRayHidden = hidden
+            mainHandler.post {
+                activeInstance?.applyXRay(hidden)
+            }
+        }
     }
 
     private lateinit var wm: WindowManager
@@ -30,6 +42,7 @@ class FloatingOverlayService : Service() {
     private lateinit var startBtn: Button
     private lateinit var modeBtn: Button
     private lateinit var tpBtn: Button
+    private var layoutParams: WindowManager.LayoutParams? = null
     private var uiJob: Job? = null
     private var minimized = false
 
@@ -37,18 +50,35 @@ class FloatingOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         startNotif()
         buildUi()
         startLoop()
     }
 
+    private fun applyXRay(hidden: Boolean) {
+        val p = layoutParams ?: return
+        try {
+            p.alpha = if (hidden) 0f else 1f
+            p.flags = if (hidden) {
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            } else {
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            }
+            wm.updateViewLayout(rootView, p)
+        } catch (_: Exception) {}
+    }
+
     private fun startNotif() {
         try {
-            val chId = "apex_v7"
+            val chId = "apex_v7_xray"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                    .createNotificationChannel(NotificationChannel(chId, "Apex v7.0", NotificationManager.IMPORTANCE_LOW))
-                startForeground(101, Notification.Builder(this, chId).setContentTitle("APEX v7.0 PRO").setSmallIcon(android.R.drawable.ic_media_play).build())
+                    .createNotificationChannel(NotificationChannel(chId, "Apex v7.3 X-Ray", NotificationManager.IMPORTANCE_LOW))
+                startForeground(101, Notification.Builder(this, chId).setContentTitle("APEX v7.3 PRO").setSmallIcon(android.R.drawable.ic_media_play).build())
             }
         } catch (_: Exception) {}
     }
@@ -60,7 +90,8 @@ class FloatingOverlayService : Service() {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = 22; y = 320 }
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 22; y = 340 }
+        layoutParams = params
 
         rootView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -69,7 +100,7 @@ class FloatingOverlayService : Service() {
         }
 
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        titleTv = tv("⠿ APEX v7.0", 11f, "#00E676", true).apply { setPadding(0, 0, 16, 0) }
+        titleTv = tv("⠿ APEX v7.3", 11f, "#00E676", true).apply { setPadding(0, 0, 16, 0) }
         val minTv = tv("  —  ", 14f, "#FFFFFF", true).apply {
             setOnClickListener {
                 minimized = !minimized
@@ -89,8 +120,22 @@ class FloatingOverlayService : Service() {
                 when (e.action) {
                     MotionEvent.ACTION_DOWN -> { ix = params.x; iy = params.y; tx = e.rawX; ty = e.rawY; return true }
                     MotionEvent.ACTION_MOVE -> {
-                        params.x = ix + (e.rawX - tx).toInt(); params.y = iy + (e.rawY - ty).toInt()
-                        wm.updateViewLayout(rootView, params); updateBounds(); return true
+                        params.x = ix + (e.rawX - tx).toInt()
+                        params.y = iy + (e.rawY - ty).toInt()
+                        wm.updateViewLayout(rootView, params)
+                        updateBounds()
+                        return true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        // Yuqoridagi SELL/BUY tugmalari ustiga qo'yilsa, avtomatik pastga sirpanish
+                        val sh = resources.displayMetrics.heightPixels
+                        val safeTopY = (sh * 0.18).toInt()
+                        if (params.y < safeTopY) {
+                            params.y = safeTopY
+                            wm.updateViewLayout(rootView, params)
+                            updateBounds()
+                        }
+                        return true
                     }
                 }
                 return false
@@ -173,7 +218,7 @@ class FloatingOverlayService : Service() {
                 tpBtn.setTextColor(Color.parseColor(if (tpOn) "#00E676" else "#94A3B8"))
                 tpBtn.background = boxBg(if (tpOn) "#0F291E" else "#1E293B", 18f)
 
-                updateBounds()
+                if (!isXRayHidden) updateBounds()
                 delay(400)
             }
         }
@@ -205,7 +250,11 @@ class FloatingOverlayService : Service() {
     private fun space(w: Int) = View(this).apply { layoutParams = LinearLayout.LayoutParams(w, 1) }
 
     override fun onDestroy() {
-        super.onDestroy(); uiJob?.cancel(); overlayBounds = Rect()
+        super.onDestroy()
+        if (activeInstance === this) activeInstance = null
+        isXRayHidden = false
+        uiJob?.cancel()
+        overlayBounds = Rect()
         try { wm.removeView(rootView) } catch (_: Exception) {}
     }
 }
