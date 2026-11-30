@@ -73,11 +73,11 @@ class FloatingOverlayService : Service() {
 
     private fun startNotif() {
         try {
-            val chId = "apex_v15"
+            val chId = "apex_v16"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                    .createNotificationChannel(NotificationChannel(chId, "Apex v15.0 Live Intel", NotificationManager.IMPORTANCE_LOW))
-                startForeground(101, Notification.Builder(this, chId).setContentTitle("APEX v15.0 LIVE INTEL").setSmallIcon(android.R.drawable.ic_media_play).build())
+                    .createNotificationChannel(NotificationChannel(chId, "Apex v16.0 Avto-9", NotificationManager.IMPORTANCE_LOW))
+                startForeground(101, Notification.Builder(this, chId).setContentTitle("APEX v16.0 AVTO-9 PRO").setSmallIcon(android.R.drawable.ic_media_play).build())
             }
         } catch (_: Exception) {}
     }
@@ -99,7 +99,7 @@ class FloatingOverlayService : Service() {
         }
 
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        titleTv = tv("⠿ APEX v15.0 [KUZATUV]", 11f, "#94A3B8", true).apply { setPadding(0, 0, 16, 0) }
+        titleTv = tv("⠿ APEX v16.0 [KUZATUV]", 11f, "#94A3B8", true).apply { setPadding(0, 0, 16, 0) }
         val minTv = tv("  —  ", 14f, "#FFFFFF", true).apply {
             setOnClickListener {
                 minimized = !minimized
@@ -143,8 +143,8 @@ class FloatingOverlayService : Service() {
         priceTv = tv("MT5 kutilmoqda...", 11.5f, "#FFFFFF", false, true)
         tpSlTv = tv("⏸ Kutish rejimi (START bosing)", 10.5f, "#94A3B8", false, true)
         indTv = tv("Rejim: -- | Kuch: --% | Tarix: --%", 10.5f, "#38BDF8", false, true)
-        radarTv = tv("🌐 Internet bozor tahlili yuklanmoqda...", 10.5f, "#FACC15", true)
-        msgTv = tv("APEX v15.0 tayyor — START bosing", 10.5f, "#E2E8F0").apply { setPadding(0, 2, 0, 8) }
+        radarTv = tv("🌐 9 aktiv bozor tahlili yuklanmoqda...", 10.5f, "#FACC15", true)
+        msgTv = tv("APEX v16.0 tayyor — START bosing", 10.5f, "#E2E8F0").apply { setPadding(0, 2, 0, 8) }
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         startBtn = miniBtn("▶ START", "#00E676", Color.BLACK) {
@@ -176,6 +176,9 @@ class FloatingOverlayService : Service() {
                 val insight = Mt5AccessibilityService.screenInsightLine
                 val pnl = Mt5AccessibilityService.liveFloatingPnl
                 val pVal = Mt5AccessibilityService.liveFloatingPnlValue
+                val cnt = Mt5AccessibilityService.activeOrderCount.coerceAtLeast(1)
+                val totTp = Mt5AccessibilityService.totalTargetTp(cnt)
+                val totSl = Mt5AccessibilityService.totalTargetSl(cnt)
 
                 rootView.background = boxBg("#EE090D16", 24f, if (run) "#00E676" else "#475569")
                 titleTv.setTextColor(Color.parseColor(if (run) "#00E676" else "#94A3B8"))
@@ -203,8 +206,8 @@ class FloatingOverlayService : Service() {
                 })
 
                 tpSlTv.text = when {
-                    !run -> String.format(Locale.US, "⏸ TO‘XTATILGAN (TP:+$%.2f / SL:-$%.2f) [X3]", Mt5AccessibilityService.takeProfitUsd, Mt5AccessibilityService.stopLossUsd)
-                    Mt5AccessibilityService.autoCloseEnabled -> String.format(Locale.US, "🎯 TP: +$%.2f | 🛡 SL: -$%.2f [X3 FAOL]", Mt5AccessibilityService.takeProfitUsd, Mt5AccessibilityService.stopLossUsd)
+                    !run -> String.format(Locale.US, "⏸ TO‘XTATILGAN (TP:+$%.2f / SL:-$%.2f) [%dx]", totTp, totSl, cnt)
+                    Mt5AccessibilityService.autoCloseEnabled -> String.format(Locale.US, "🎯 TP: +$%.2f (%dx%.2f) | 🛡 SL: -$%.2f", totTp, cnt, Mt5AccessibilityService.takeProfitUsd, totSl)
                     else -> "🎯 TP / 🛡 SL: O‘chirilgan [X3]"
                 }
                 tpSlTv.setTextColor(Color.parseColor(if (run && Mt5AccessibilityService.autoCloseEnabled) "#4ADE80" else "#94A3B8"))
