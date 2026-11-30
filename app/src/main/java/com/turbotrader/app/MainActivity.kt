@@ -72,7 +72,7 @@ class MainActivity : AppCompatActivity() {
             "TP: +$1.00 / bitim (3 ta = +$3.00)",
             "TP: +$2.00 / bitim (3 ta = +$6.00)",
             "TP: +$5.00 / bitim (3 ta = +$15.00)"
-        ), tpVals.indexOf(Mt5AccessibilityService.takeProfitUsd).coerceAtLeast(0)) {
+        ), tpVals.indexOfFirst { it == Mt5AccessibilityService.takeProfitUsd }.coerceAtLeast(0)) {
             Mt5AccessibilityService.takeProfitUsd = tpVals[it]
         })
 
@@ -84,7 +84,7 @@ class MainActivity : AppCompatActivity() {
             "SL: -$3.00 / bitim (3 ta = -$9.00)",
             "SL: -$5.00 / bitim (3 ta = -$15.00)",
             "SL: -$10.00 / bitim (3 ta = -$30.00)"
-        ), slVals.indexOf(Mt5AccessibilityService.stopLossUsd).coerceAtLeast(0)) {
+        ), slVals.indexOfFirst { it == Mt5AccessibilityService.stopLossUsd }.coerceAtLeast(0)) {
             Mt5AccessibilityService.stopLossUsd = slVals[it]
         })
 
@@ -101,7 +101,7 @@ class MainActivity : AppCompatActivity() {
 
         val lotVals = doubleArrayOf(0.03, 0.05, 0.30, 1.50)
         card.addView(gap())
-        card.addView(spinner(listOf("Maksimal Jami Lot: 0.03 (3 x 0.01)", "Maksimal Jami Lot: 0.05", "Maksimal Jami Lot: 0.30 (3 x 0.10)", "Maksimal Jami Lot: 1.50 (3 x 0.50)"), lotVals.indexOf(TurboEngine.maxAllowedLot).coerceAtLeast(0)) {
+        card.addView(spinner(listOf("Maksimal Jami Lot: 0.03 (3 x 0.01)", "Maksimal Jami Lot: 0.05", "Maksimal Jami Lot: 0.30 (3 x 0.10)", "Maksimal Jami Lot: 1.50 (3 x 0.50)"), lotVals.indexOfFirst { it == TurboEngine.maxAllowedLot }.coerceAtLeast(0)) {
             TurboEngine.maxAllowedLot = lotVals[it]
         })
 
