@@ -17,24 +17,9 @@ import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var metricsText: TextView
-    private lateinit var indicatorBoard: TextView
-    private lateinit var modeSpinner: Spinner
-    private lateinit var lotLimitSpinner: Spinner
-    private lateinit var cooldownSpinner: Spinner
+    private lateinit var metricsTv: TextView
+    private lateinit var indTv: TextView
     private var monitorJob: Job? = null
-
-    private val modes = BrainMode.values()
-    private val lotOptions = arrayOf("Maksimal Lot: 0.01", "Maksimal Lot: 0.05", "Maksimal Lot: 0.10", "Maksimal Lot: 0.50")
-    private val lotValues = doubleArrayOf(0.01, 0.05, 0.10, 0.50)
-
-    private val cooldownOptions = arrayOf(
-        "Tanaffus: 5 soniya (Ultra)",
-        "Tanaffus: 15 soniya (Skalping)",
-        "Tanaffus: 30 soniya (O‘rtacha)",
-        "Tanaffus: 60 soniya (Xavfsiz)"
-    )
-    private val cooldownValues = longArrayOf(5_000L, 15_000L, 30_000L, 60_000L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,193 +27,95 @@ class MainActivity : AppCompatActivity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#090D16"))
-            setPadding(34, 46, 34, 34)
+            setPadding(30, 36, 30, 30)
         }
 
-        val title = TextView(this).apply {
-            text = "APEX AI TRADER v5.0"
-            textSize = 23f
-            setTextColor(Color.parseColor("#00E676"))
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-        }
-
-        val subtitle = TextView(this).apply {
-            text = "ONGLI EKRAN KO‘RISH VA AVTO-SKALPING TIZIMI"
-            textSize = 11.5f
-            setTextColor(Color.parseColor("#94A3B8"))
-            gravity = Gravity.CENTER
-            setPadding(0, 6, 0, 20)
-        }
+        root.addView(label("APEX QUANT v7.0 PRO", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("AVTO TAKE-PROFIT ($0.50) & STOP-LOSS ($2.00)", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(28, 28, 28, 28)
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#131B2E"))
-                cornerRadius = 26f
-            }
+            setPadding(24, 24, 24, 24)
+            background = bg("#131B2E", 24f)
         }
 
-        modeSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                modes.map { it.title }
-            )
-            setSelection(0)
-            setBackgroundColor(Color.parseColor("#1E293B"))
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                    TurboEngine.brainMode = modes[pos]
-                    TurboEngine.reset()
-                }
-                override fun onNothingSelected(p: AdapterView<*>?) {}
-            }
-        }
+        card.addView(label("💰 FOYDA VA ZARARNI AVTOMATIK YOPISH", 11.5f, "#00E676", true).apply { setPadding(0, 0, 0, 8) })
 
-        lotLimitSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                lotOptions
-            )
-            setSelection(1)
-            setBackgroundColor(Color.parseColor("#1E293B"))
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                    TurboEngine.maxAllowedLot = lotValues[pos]
-                }
-                override fun onNothingSelected(p: AdapterView<*>?) {}
-            }
-        }
+        card.addView(Switch(this).apply {
+            text = "Avto-Yopish (TP / SL) rejimi"; textSize = 13.5f; setTextColor(Color.WHITE)
+            isChecked = Mt5AccessibilityService.autoCloseEnabled
+            setOnCheckedChangeListener { _, c -> Mt5AccessibilityService.autoCloseEnabled = c }
+        })
+        card.addView(Switch(this).apply {
+            text = "Yopilgandan so‘ng Grafikga qaytish"; textSize = 13f; setTextColor(Color.parseColor("#CBD5E1"))
+            isChecked = Mt5AccessibilityService.autoReturnToChart
+            setOnCheckedChangeListener { _, c -> Mt5AccessibilityService.autoReturnToChart = c }
+        })
 
-        cooldownSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                cooldownOptions
-            )
-            setSelection(1)
-            setBackgroundColor(Color.parseColor("#1E293B"))
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                    Mt5AccessibilityService.cooldownMs = cooldownValues[pos]
-                }
-                override fun onNothingSelected(p: AdapterView<*>?) {}
-            }
-        }
+        val tpVals = doubleArrayOf(0.30, 0.50, 1.00, 2.00, 5.00)
+        card.addView(gap())
+        card.addView(spinner(listOf("Foyda (TP): +$0.30 (30 cent)", "Foyda (TP): +$0.50 (50 cent - Tavsiya)", "Foyda (TP): +$1.00", "Foyda (TP): +$2.00", "Foyda (TP): +$5.00"), 1) {
+            Mt5AccessibilityService.takeProfitUsd = tpVals[it]
+        })
 
-        metricsText = TextView(this).apply {
-            text = "Holat tekshirilmoqda..."
-            textSize = 12.5f
-            setTextColor(Color.WHITE)
-            setPadding(0, 16, 0, 10)
-            typeface = Typeface.MONOSPACE
-        }
+        val slVals = doubleArrayOf(1.00, 2.00, 3.00, 5.00, 10.00)
+        card.addView(gap())
+        card.addView(spinner(listOf("Zarar (SL): -$1.00", "Zarar (SL): -$2.00 (2 dollar - Tavsiya)", "Zarar (SL): -$3.00", "Zarar (SL): -$5.00", "Zarar (SL): -$10.00"), 1) {
+            Mt5AccessibilityService.stopLossUsd = slVals[it]
+        })
 
-        indicatorBoard = TextView(this).apply {
-            text = "Rejim: --- | Ishonch: ---\nEMA 9/21/50: ---\nRSI: --- | Stoch: --- | BB: ---"
-            textSize = 12f
-            setTextColor(Color.parseColor("#38BDF8"))
-            setPadding(18, 14, 18, 14)
-            typeface = Typeface.MONOSPACE
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#0B1120"))
-                cornerRadius = 18f
-            }
-        }
+        card.addView(label("🧠 SKALPING STRATEGIYASI VA HIMOYA", 11.5f, "#38BDF8", true).apply { setPadding(0, 14, 0, 8) })
 
-        val overlayPermBtn = Button(this).apply {
-            text = "1. EKRAN USTIDA PANEL RUXSATI"
-            textSize = 13f
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#2563EB"))
-                cornerRadius = 20f
-            }
-            setOnClickListener {
-                if (!Settings.canDrawOverlays(this@MainActivity)) {
-                    val intent = Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:$packageName")
-                    )
-                    startActivity(intent)
-                } else {
-                    Toast.makeText(this@MainActivity, "Ruxsat yoqilgan!", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
+        val modes = BrainMode.values()
+        card.addView(spinner(modes.map { it.title }, 0) { TurboEngine.brainMode = modes[it]; TurboEngine.reset() })
 
-        val accPermBtn = Button(this).apply {
-            text = "2. MT5 KO‘RISH VA BOSHQARISH RUXSATI"
-            textSize = 13f
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#334155"))
-                cornerRadius = 20f
-            }
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
-        }
+        val ordVals = intArrayOf(3, 2, 1)
+        card.addView(gap())
+        card.addView(spinner(listOf("Signalda: 3 ta bitim (X3 Turbo)", "Signalda: 2 ta bitim (X2)", "Signalda: 1 ta bitim (X1)"), 0) {
+            Mt5AccessibilityService.ordersPerSignal = ordVals[it]
+        })
 
-        val launchBtn = Button(this).apply {
-            text = "3. APEX AI PANELNI YOQISH VA MT5 OCHISH"
-            textSize = 13.5f
-            setTextColor(Color.BLACK)
-            typeface = Typeface.DEFAULT_BOLD
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#00E676"))
-                cornerRadius = 20f
-            }
-            setOnClickListener {
-                if (!Settings.canDrawOverlays(this@MainActivity)) {
-                    Toast.makeText(this@MainActivity, "Avval 1-tugma orqali ruxsat bering!", Toast.LENGTH_LONG).show()
-                    return@setOnClickListener
-                }
-                if (Mt5AccessibilityService.instance == null) {
-                    Toast.makeText(this@MainActivity, "Avval 2-tugma orqali MT5 ruxsatini yoqing!", Toast.LENGTH_LONG).show()
-                    return@setOnClickListener
-                }
+        val confVals = intArrayOf(75, 80, 85)
+        card.addView(gap())
+        card.addView(spinner(listOf("Aniqlik: 75% (Tezkor)", "Aniqlik: 80% (Yuqori FIK)", "Aniqlik: 85% (Sniper)"), 1) {
+            TurboEngine.minConfidenceThreshold = confVals[it]
+        })
 
-                val serviceIntent = Intent(this@MainActivity, FloatingOverlayService::class.java)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    startForegroundService(serviceIntent)
-                } else {
-                    startService(serviceIntent)
-                }
+        val lotVals = doubleArrayOf(0.03, 0.05, 0.15, 0.50)
+        card.addView(gap())
+        card.addView(spinner(listOf("Maksimal Jami Lot: 0.03", "Maksimal Jami Lot: 0.05", "Maksimal Jami Lot: 0.15", "Maksimal Jami Lot: 0.50"), 1) {
+            TurboEngine.maxAllowedLot = lotVals[it]
+        })
 
-                val mt5Intent = packageManager.getLaunchIntentForPackage("net.metaquotes.metatrader5")
-                if (mt5Intent != null) {
-                    startActivity(mt5Intent)
-                } else {
-                    Toast.makeText(this@MainActivity, "Panel yoqildi! Endi MetaTrader 5 ni oching.", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
+        val cdVals = longArrayOf(5_000L, 15_000L, 30_000L, 60_000L)
+        card.addView(gap())
+        card.addView(spinner(listOf("Tanaffus: 5 soniya", "Tanaffus: 15 soniya", "Tanaffus: 30 soniya", "Tanaffus: 60 soniya"), 1) {
+            Mt5AccessibilityService.cooldownMs = cdVals[it]
+        })
 
-        val spacer = { View(this).apply { layoutParams = LinearLayout.LayoutParams(1, 14) } }
+        metricsTv = label("Holat tekshirilmoqda...", 12f, "#FFFFFF").apply { setPadding(0, 14, 0, 10); typeface = Typeface.MONOSPACE }
+        indTv = label("Indikatorlar kutilmoqda...", 11.5f, "#38BDF8").apply { setPadding(16, 14, 16, 14); typeface = Typeface.MONOSPACE; background = bg("#0B1120", 18f) }
+        card.addView(metricsTv); card.addView(indTv); card.addView(gap())
 
-        card.addView(modeSpinner)
-        card.addView(spacer())
-        card.addView(lotLimitSpinner)
-        card.addView(spacer())
-        card.addView(cooldownSpinner)
-        card.addView(metricsText)
-        card.addView(indicatorBoard)
-        card.addView(spacer())
-        card.addView(overlayPermBtn)
-        card.addView(spacer())
-        card.addView(accPermBtn)
-        card.addView(spacer())
-        card.addView(launchBtn)
+        card.addView(actionBtn("1. EKRAN USTIDA PANEL RUXSATI", "#2563EB", Color.WHITE) {
+            if (!Settings.canDrawOverlays(this)) startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            else Toast.makeText(this, "Ruxsat yoqilgan!", Toast.LENGTH_SHORT).show()
+        })
+        card.addView(gap())
+        card.addView(actionBtn("2. MT5 KO‘RISH VA BOSHQARISH RUXSATI", "#334155", Color.WHITE) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        })
+        card.addView(gap())
+        card.addView(actionBtn("3. APEX v7.0 YOQISH VA MT5 OCHISH", "#00E676", Color.BLACK, true) {
+            if (!Settings.canDrawOverlays(this)) { Toast.makeText(this, "Avval 1-tugma ruxsatini bering!", Toast.LENGTH_LONG).show(); return@actionBtn }
+            if (Mt5AccessibilityService.instance == null) { Toast.makeText(this, "Avval 2-tugma ruxsatini yoqing!", Toast.LENGTH_LONG).show(); return@actionBtn }
+            val si = Intent(this, FloatingOverlayService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(si) else startService(si)
+            packageManager.getLaunchIntentForPackage("net.metaquotes.metatrader5")?.let { startActivity(it) }
+                ?: Toast.makeText(this, "Panel yoqildi! Endi MT5 ni oching.", Toast.LENGTH_LONG).show()
+        })
 
-        val scroll = ScrollView(this).apply { addView(card) }
-
-        root.addView(title)
-        root.addView(subtitle)
-        root.addView(scroll)
+        root.addView(ScrollView(this).apply { addView(card) })
         setContentView(root)
     }
 
@@ -237,43 +124,52 @@ class MainActivity : AppCompatActivity() {
         monitorJob?.cancel()
         monitorJob = CoroutineScope(Dispatchers.Main).launch {
             while (isActive) {
-                val overlayOk = if (Settings.canDrawOverlays(this@MainActivity)) "✓ YOQILGAN" else "✕ YO‘Q"
-                val accOk = if (Mt5AccessibilityService.instance != null) "✓ YOQILGAN" else "✕ YO‘Q"
+                val ov = if (Settings.canDrawOverlays(this@MainActivity)) "✓ YOQILGAN" else "✕ YO‘Q"
+                val ac = if (Mt5AccessibilityService.instance != null) "✓ YOQILGAN" else "✕ YO‘Q"
                 val sig = Mt5AccessibilityService.latestSignal
-                val priceLine = if (sig != null) {
-                    "${sig.symbol} (${sig.timeframe}): ${TurboEngine.formatPrice(sig.bid)} / ${TurboEngine.formatPrice(sig.ask)}"
-                } else {
-                    Mt5AccessibilityService.screenContextLabel
-                }
+                val cur = if (sig != null) "${sig.symbol} (${sig.timeframe}): ${TurboEngine.formatPrice(sig.bid)} / ${TurboEngine.formatPrice(sig.ask)}" else Mt5AccessibilityService.screenContextLabel
 
-                metricsText.text = "Ekran ustida panel: $overlayOk\n" +
-                                   "MT5 Ko‘rish ruxsati: $accOk\n" +
-                                   "Ochilgan bitimlar:  ${Mt5AccessibilityService.tradesExecutedCount} ta\n" +
-                                   "Aniqlangan oyna:    $priceLine"
-
+                metricsTv.text = String.format(
+                    Locale.US,
+                    "Ekran paneli: %s | MT5: %s\nOchilgan: %d | Yopilgan: %d TP / %d SL\nSessiya sof natija: %+.2f USD\nTavsiya: %s\nOyna: %s",
+                    ov, ac, Mt5AccessibilityService.tradesExecutedCount, Mt5AccessibilityService.tpClosedCount,
+                    Mt5AccessibilityService.slClosedCount, Mt5AccessibilityService.sessionNetPnlUsd, TurboEngine.bestAssetSummary, cur
+                )
                 if (sig != null) {
-                    indicatorBoard.text = String.format(
+                    indTv.text = String.format(
                         Locale.US,
-                        "Rejim: %s | Ishonch: %d%%\nEMA 9/21/50: %s / %s / %s\nRSI: %.1f | Stoch: %.0f/%.0f | BB: %.0f%%\nIzoh: %s",
-                        sig.regime.shortLabel,
-                        sig.confidence,
-                        TurboEngine.formatPrice(sig.ema9),
-                        TurboEngine.formatPrice(sig.ema21),
-                        TurboEngine.formatPrice(sig.ema50),
-                        sig.rsi,
-                        sig.stochK,
-                        sig.stochD,
-                        sig.bbPercent * 100.0,
-                        sig.reasoning
+                        "Rejim: %s | Kuch: %d%% | Tarix: %d%%\nS/R: %s / %s | RSI: %.1f | ST: %.0f\nIzoh: %s",
+                        sig.regime.shortLabel, sig.confidence, sig.historicalEdgePct,
+                        TurboEngine.formatPrice(sig.supportLevel), TurboEngine.formatPrice(sig.resistanceLevel),
+                        sig.rsi, sig.stochK, sig.reasoning
                     )
                 }
-                delay(500)
+                delay(600)
             }
         }
     }
 
-    override fun onPause() {
-        super.onPause()
-        monitorJob?.cancel()
+    override fun onPause() { super.onPause(); monitorJob?.cancel() }
+
+    private fun label(t: String, s: Float, c: String, bold: Boolean = false, grav: Int = Gravity.START) = TextView(this).apply {
+        text = t; textSize = s; setTextColor(Color.parseColor(c)); gravity = grav
+        if (bold) typeface = Typeface.DEFAULT_BOLD
     }
+
+    private fun spinner(items: List<String>, def: Int, onSel: (Int) -> Unit) = Spinner(this).apply {
+        adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, items)
+        setSelection(def); setBackgroundColor(Color.parseColor("#1E293B"))
+        onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) = onSel(pos)
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+    }
+
+    private fun actionBtn(t: String, fill: String, fg: Int, bold: Boolean = false, click: () -> Unit) = Button(this).apply {
+        text = t; textSize = 13f; setTextColor(fg); background = bg(fill, 18f)
+        if (bold) typeface = Typeface.DEFAULT_BOLD; setOnClickListener { click() }
+    }
+
+    private fun bg(c: String, r: Float) = GradientDrawable().apply { setColor(Color.parseColor(c)); cornerRadius = r }
+    private fun gap() = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, 10) }
 }
