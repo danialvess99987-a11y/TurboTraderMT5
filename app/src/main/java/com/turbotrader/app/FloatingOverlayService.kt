@@ -49,6 +49,7 @@ class FloatingOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
+        MarketIntelEngine.start()
         startNotif()
         buildUi()
         startLoop()
@@ -72,11 +73,11 @@ class FloatingOverlayService : Service() {
 
     private fun startNotif() {
         try {
-            val chId = "apex_v13"
+            val chId = "apex_v15"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                    .createNotificationChannel(NotificationChannel(chId, "Apex v13.0 Quant", NotificationManager.IMPORTANCE_LOW))
-                startForeground(101, Notification.Builder(this, chId).setContentTitle("APEX QUANT v13.0 PRO").setSmallIcon(android.R.drawable.ic_media_play).build())
+                    .createNotificationChannel(NotificationChannel(chId, "Apex v15.0 Live Intel", NotificationManager.IMPORTANCE_LOW))
+                startForeground(101, Notification.Builder(this, chId).setContentTitle("APEX v15.0 LIVE INTEL").setSmallIcon(android.R.drawable.ic_media_play).build())
             }
         } catch (_: Exception) {}
     }
@@ -98,7 +99,7 @@ class FloatingOverlayService : Service() {
         }
 
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        titleTv = tv("⠿ APEX v13.0 [KUZATUV]", 11f, "#94A3B8", true).apply { setPadding(0, 0, 16, 0) }
+        titleTv = tv("⠿ APEX v15.0 [KUZATUV]", 11f, "#94A3B8", true).apply { setPadding(0, 0, 16, 0) }
         val minTv = tv("  —  ", 14f, "#FFFFFF", true).apply {
             setOnClickListener {
                 minimized = !minimized
@@ -142,8 +143,8 @@ class FloatingOverlayService : Service() {
         priceTv = tv("MT5 kutilmoqda...", 11.5f, "#FFFFFF", false, true)
         tpSlTv = tv("⏸ Kutish rejimi (START bosing)", 10.5f, "#94A3B8", false, true)
         indTv = tv("Rejim: -- | Kuch: --% | Tarix: --%", 10.5f, "#38BDF8", false, true)
-        radarTv = tv("🏆 Tavsiya: Kotirovki skanerlanmoqda", 10.5f, "#FACC15", true)
-        msgTv = tv("APEX v13.0 tayyor — START bosing", 10.5f, "#E2E8F0").apply { setPadding(0, 2, 0, 8) }
+        radarTv = tv("🌐 Internet bozor tahlili yuklanmoqda...", 10.5f, "#FACC15", true)
+        msgTv = tv("APEX v15.0 tayyor — START bosing", 10.5f, "#E2E8F0").apply { setPadding(0, 2, 0, 8) }
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         startBtn = miniBtn("▶ START", "#00E676", Color.BLACK) {
@@ -172,38 +173,43 @@ class FloatingOverlayService : Service() {
                 val run = Mt5AccessibilityService.isTurboRunning
                 val sig = Mt5AccessibilityService.latestSignal
                 val ctx = Mt5AccessibilityService.screenContextLabel
+                val insight = Mt5AccessibilityService.screenInsightLine
                 val pnl = Mt5AccessibilityService.liveFloatingPnl
                 val pVal = Mt5AccessibilityService.liveFloatingPnlValue
 
                 rootView.background = boxBg("#EE090D16", 24f, if (run) "#00E676" else "#475569")
                 titleTv.setTextColor(Color.parseColor(if (run) "#00E676" else "#94A3B8"))
 
-                if (sig != null && ctx != "KOTIROVKI RADAR" && ctx != "TORGOVLYA") {
+                val isChartCtx = ctx.contains("[X3]") || ctx.startsWith("Grafik")
+                if (sig != null && isChartCtx) {
                     val lotS = if (sig.detectedLot > 0.0) " | L:${sig.detectedLot}" else ""
                     val pnlS = if (pnl.isNotEmpty()) " | $pnl" else ""
                     priceTv.text = "${TurboEngine.formatPrice(sig.bid)} / ${TurboEngine.formatPrice(sig.ask)}$lotS$pnlS"
                     indTv.text = String.format(Locale.US, "%s | Kuch:%d%% | Tarix:%d%% | RSI:%.0f", sig.regime.shortLabel, sig.confidence, sig.historicalEdgePct, sig.rsi)
                     titleTv.text = if (minimized) "⠿ ${sig.symbol} $pnl" else if (run) "⠿ $ctx" else "⠿ $ctx [KUZATUV]"
                 } else {
-                    priceTv.text = if (pnl.isNotEmpty()) "Oyna: $ctx | $pnl" else "Oyna: $ctx"
-                    indTv.text = String.format(Locale.US, "Yopilgan: %d TP / %d SL | Sof: %+.2f$", Mt5AccessibilityService.tpClosedCount, Mt5AccessibilityService.slClosedCount, Mt5AccessibilityService.sessionNetPnlUsd)
+                    priceTv.text = if (pnl.isNotEmpty() && ctx == "TORGOVLYA") "Oyna: $ctx | $pnl" else "Oyna: $ctx"
+                    indTv.text = if (insight.isNotEmpty()) insight else String.format(
+                        Locale.US, "Yopilgan: %d TP / %d SL | Sof: %+.2f$",
+                        Mt5AccessibilityService.tpClosedCount, Mt5AccessibilityService.slClosedCount, Mt5AccessibilityService.sessionNetPnlUsd
+                    )
                     titleTv.text = if (run) "⠿ $ctx" else "⠿ $ctx [KUZATUV]"
                 }
 
                 priceTv.setTextColor(when {
-                    pVal != null && pVal > 0.001 -> Color.parseColor("#00E676")
-                    pVal != null && pVal < -0.001 -> Color.parseColor("#FF5252")
+                    pVal != null && pVal > 0.001 && (isChartCtx || ctx == "TORGOVLYA") -> Color.parseColor("#00E676")
+                    pVal != null && pVal < -0.001 && (isChartCtx || ctx == "TORGOVLYA") -> Color.parseColor("#FF5252")
                     else -> Color.WHITE
                 })
 
                 tpSlTv.text = when {
-                    !run -> String.format(Locale.US, "⏸ TO‘XTATILGAN (TP:+$%.2f / SL:-$%.2f)", Mt5AccessibilityService.takeProfitUsd, Mt5AccessibilityService.stopLossUsd)
-                    Mt5AccessibilityService.autoCloseEnabled -> String.format(Locale.US, "🎯 TP: +$%.2f | 🛡 SL: -$%.2f [FAOL]", Mt5AccessibilityService.takeProfitUsd, Mt5AccessibilityService.stopLossUsd)
-                    else -> "🎯 TP / 🛡 SL: O‘chirilgan"
+                    !run -> String.format(Locale.US, "⏸ TO‘XTATILGAN (TP:+$%.2f / SL:-$%.2f) [X3]", Mt5AccessibilityService.takeProfitUsd, Mt5AccessibilityService.stopLossUsd)
+                    Mt5AccessibilityService.autoCloseEnabled -> String.format(Locale.US, "🎯 TP: +$%.2f | 🛡 SL: -$%.2f [X3 FAOL]", Mt5AccessibilityService.takeProfitUsd, Mt5AccessibilityService.stopLossUsd)
+                    else -> "🎯 TP / 🛡 SL: O‘chirilgan [X3]"
                 }
                 tpSlTv.setTextColor(Color.parseColor(if (run && Mt5AccessibilityService.autoCloseEnabled) "#4ADE80" else "#94A3B8"))
 
-                radarTv.text = "🏆 Tavsiya: ${TurboEngine.bestAssetSummary}"
+                radarTv.text = TurboEngine.getBestRecommendation()
                 msgTv.text = Mt5AccessibilityService.lastStatusMsg
 
                 startBtn.text = if (run) "■ STOP" else "▶ START"
