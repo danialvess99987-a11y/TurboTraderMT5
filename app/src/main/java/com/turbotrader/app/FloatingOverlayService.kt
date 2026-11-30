@@ -73,23 +73,24 @@ class FloatingOverlayService : Service() {
 
     private fun startNotif() {
         try {
-            val chId = "apex_v16"
+            val chId = "apex_v17"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                    .createNotificationChannel(NotificationChannel(chId, "Apex v16.0 Avto-9", NotificationManager.IMPORTANCE_LOW))
-                startForeground(101, Notification.Builder(this, chId).setContentTitle("APEX v16.0 AVTO-9 PRO").setSmallIcon(android.R.drawable.ic_media_play).build())
+                    .createNotificationChannel(NotificationChannel(chId, "Apex v17.0 Avto-8", NotificationManager.IMPORTANCE_LOW))
+                startForeground(101, Notification.Builder(this, chId).setContentTitle("APEX v17.0 AVTO-8 PRO").setSmallIcon(android.R.drawable.ic_media_play).build())
             }
         } catch (_: Exception) {}
     }
 
     private fun buildUi() {
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val startY = (resources.displayMetrics.heightPixels * 0.245).toInt()
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = 22; y = 340 }
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 22; y = startY }
         layoutParams = params
 
         rootView = LinearLayout(this).apply {
@@ -99,7 +100,7 @@ class FloatingOverlayService : Service() {
         }
 
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        titleTv = tv("⠿ APEX v16.0 [KUZATUV]", 11f, "#94A3B8", true).apply { setPadding(0, 0, 16, 0) }
+        titleTv = tv("⠿ APEX v17.0 [KUZATUV]", 11f, "#94A3B8", true).apply { setPadding(0, 0, 16, 0) }
         val minTv = tv("  —  ", 14f, "#FFFFFF", true).apply {
             setOnClickListener {
                 minimized = !minimized
@@ -126,7 +127,8 @@ class FloatingOverlayService : Service() {
                         return true
                     }
                     MotionEvent.ACTION_UP -> {
-                        val safeTopY = (resources.displayMetrics.heightPixels * 0.18).toInt()
+                        // SELL/BUY tugmalari va chap tepa aktiv nomini (BTCUSDm ▾ M5) berkitmaslik uchun 23.5% chegara
+                        val safeTopY = (resources.displayMetrics.heightPixels * 0.235).toInt()
                         if (params.y < safeTopY) {
                             params.y = safeTopY
                             wm.updateViewLayout(rootView, params)
@@ -143,8 +145,8 @@ class FloatingOverlayService : Service() {
         priceTv = tv("MT5 kutilmoqda...", 11.5f, "#FFFFFF", false, true)
         tpSlTv = tv("⏸ Kutish rejimi (START bosing)", 10.5f, "#94A3B8", false, true)
         indTv = tv("Rejim: -- | Kuch: --% | Tarix: --%", 10.5f, "#38BDF8", false, true)
-        radarTv = tv("🌐 9 aktiv bozor tahlili yuklanmoqda...", 10.5f, "#FACC15", true)
-        msgTv = tv("APEX v16.0 tayyor — START bosing", 10.5f, "#E2E8F0").apply { setPadding(0, 2, 0, 8) }
+        radarTv = tv("🌐 8 aktiv bozor tahlili yuklanmoqda...", 10.5f, "#FACC15", true)
+        msgTv = tv("APEX v17.0 tayyor — START bosing", 10.5f, "#E2E8F0").apply { setPadding(0, 2, 0, 8) }
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         startBtn = miniBtn("▶ START", "#00E676", Color.BLACK) {
