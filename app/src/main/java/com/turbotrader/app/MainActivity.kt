@@ -32,7 +32,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("TurboTrader v6.6 RC", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("TurboTrader v6.6.1 Fast Close", 22f, "#00E676", true, Gravity.CENTER))
         root.addView(label("VWAP + SUPERTREND + ADX + ANTI-FREEZE", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
@@ -158,7 +158,7 @@ class MainActivity : AppCompatActivity() {
                     Mt5AccessibilityService.slClosedCount, Mt5AccessibilityService.sessionNetPnlUsd, TurboEngine.getBestRecommendation(), cur
                 )
                 val risk = RiskEngine.basket(Mt5AccessibilityService.totalTargetTp(),Mt5AccessibilityService.totalTargetSl(),Mt5AccessibilityService.knownAccountBalance)
-                metricsTv.append("\n" + Mt5AccessibilityService.executionSummary + "\n" + Mt5AccessibilityService.visionMetrics + "\n" + LocalLearningJournal.summary() +
+                metricsTv.append("\n" + Mt5AccessibilityService.executionSummary + "\n" + Mt5AccessibilityService.visionMetrics + "\n" + Mt5AccessibilityService.closeLatency + "\n" + LocalLearningJournal.summary() +
                     (risk?.let { "\nRisk: break-even ${(it.breakEven*100).toInt()}% (xarajatsiz)" +
                         (it.lossPct?.let { pct -> " | SL/balans ${String.format(Locale.US,"%.1f",pct)}%" } ?: "") } ?: ""))
                 if (sig != null) {

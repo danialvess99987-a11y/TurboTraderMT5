@@ -23,10 +23,20 @@ class CloseRecoveryTest {
     }
     @Test fun retriesAreBoundedAndSpaced() {
         assertTrue(CloseRecovery.canRetry(0L,1L,0))
-        assertFalse(CloseRecovery.canRetry(100L,1100L,1))
-        assertTrue(CloseRecovery.canRetry(100L,1300L,1))
+        assertFalse(CloseRecovery.canRetry(100L,599L,1))
+        assertTrue(CloseRecovery.canRetry(100L,600L,1))
         assertFalse(CloseRecovery.canRetry(100L,2000L,4))
         assertEquals(20_000L,CloseRecovery.stageTimeout(true))
+    }
+    @Test fun freeMarginIsNotUsedMargin() {
+        assertFalse(CloseRecovery.exactLabel("Свободная маржа:",listOf("МАРЖА","MARGIN")))
+        assertFalse(CloseRecovery.exactLabel("Free Margin:",listOf("МАРЖА","MARGIN")))
+        assertTrue(CloseRecovery.exactLabel("Маржа:",listOf("МАРЖА","MARGIN")))
+        assertTrue(CloseRecovery.exactLabel("Margin",listOf("МАРЖА","MARGIN")))
+    }
+    @Test fun fasterPollingDoesNotChangeNormalCaptureInterval() {
+        assertEquals(40L,CloseRecovery.captureInterval(true))
+        assertEquals(400L,CloseRecovery.captureInterval(false))
     }
     @Test fun latencyWindowIsBounded() {
         val f=FrameLatency()
