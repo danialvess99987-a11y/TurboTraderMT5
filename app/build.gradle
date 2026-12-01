@@ -11,8 +11,8 @@ android {
         applicationId "com.turbotrader.app"
         minSdk 26
         targetSdk 34
-        versionCode 43
-        versionName "9.19-digital-quant-pro"
+        versionCode 44
+        versionName "9.20-stable-rc1"
     }
 
     buildTypes {
