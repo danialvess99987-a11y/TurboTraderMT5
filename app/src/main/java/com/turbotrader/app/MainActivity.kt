@@ -58,7 +58,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("TurboTrader X v9.13 SCREEN QUANT", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("TurboTrader X v9.14 SCREEN QUANT", 22f, "#00E676", true, Gravity.CENTER))
         root.addView(label("M5 | 7 STRATEGIYA | LOKAL SCREEN QUANT", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
@@ -93,7 +93,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
-        card.addView(label("SCREEN QUANT M5: ekran shamlari, EMA/RSI/ATR/MACD/ADX. API talab qilinmaydi. Grafik dalillari taxminiy; demo qurilma sinovi yakunlanmaguncha signal-only.",11f,"#CBD5E1"))
+        card.addView(label("SCREEN QUANT M5: lokal indikatorlar, 8-aktiv ekran radari, avtomatik BUY/SELL. Hisob turiga bog‘lanmaydi. Grafik narxlari piksel taxmini.",11f,"#CBD5E1"))
         screenResult=label("MT5 grafik kutilmoqda",11f,"#CBD5E1")
         card.addView(screenResult)
         card.addView(gap())
@@ -105,7 +105,7 @@ class MainActivity : AppCompatActivity() {
             setOnCheckedChangeListener { _, c -> Mt5AccessibilityService.autoCloseEnabled = c }
         })
         card.addView(Switch(this).apply {
-            text = "Internet signalida 8 aktivga avto-o‘tish"; textSize = 13.5f; setTextColor(Color.parseColor("#FACC15"))
+            text = "8 aktivga avto-o‘tish (SCREEN QUANT: ekran radari)"; textSize = 13.5f; setTextColor(Color.parseColor("#FACC15"))
             isChecked = Mt5AccessibilityService.autoSwitchAssetEnabled
             setOnCheckedChangeListener { _, c -> Mt5AccessibilityService.autoSwitchAssetEnabled = c }
         })

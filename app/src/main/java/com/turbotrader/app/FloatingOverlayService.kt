@@ -288,7 +288,7 @@ class FloatingOverlayService : Service() {
                 screenTv.visibility=if(local) android.view.View.VISIBLE else android.view.View.GONE
                 screenReasonTv.visibility=if(local) android.view.View.VISIBLE else android.view.View.GONE
                 screenTv.text=if(local) "SCREEN QUANT | LOKAL | ${sig?.action ?: "WAIT"}" else ""
-                screenReasonTv.text=if(local) sig?.reasoning ?: "MT5 M5 kutilmoqda" else ""
+                screenReasonTv.text=if(local && sig!=null) String.format(Locale.US,"ATR %.5f | ADX %.1f | EMA9 %.5f | EMA21 %.5f",sig.atr,sig.adx,sig.ema9,sig.ema21) else ""
 
                 if (lastStartAppearance != run) {
                     startBtn.text = if (run) "■ STOP" else "▶ START"

@@ -10,7 +10,8 @@ object ScreenMathStrategy {
     const val MIN_BARS=30
     data class Result(val action:String="WAIT",val reason:String="",val count:Int=0,val score:Int=0,
         val trend:Int=0,val ema9:Double=0.0,val ema21:Double=0.0,val rsi:Double=50.0,val atr:Double=0.0,
-        val macd:Double=0.0,val adx:Double=0.0,val support:Double=0.0,val resistance:Double=0.0)
+        val macd:Double=0.0,val adx:Double=0.0,val support:Double=0.0,val resistance:Double=0.0,
+        val spreadAtr:Double=Double.POSITIVE_INFINITY,val impulse:Double=0.0)
     private fun ema(xs:List<Double>,n:Int):Double {
         val k=2.0/(n+1);var v=xs.first()
         for(x in xs.drop(1))v+=k*(x-v)
@@ -36,8 +37,6 @@ object ScreenMathStrategy {
         val atr=smoothed(tr,14).last()
         if(!atr.isFinite()||atr<=0)return wait("ATR yaroqsiz",b.size)
         val cost=ask-bid
-        if(cost>atr*.20)return wait("Spread ATR ning 20% dan katta",b.size)
-        if(abs(bid-p)>atr*1.5)return wait("Joriy kotirovka grafikdan uzoq",b.size)
         val f=ema(c,9);val m=ema(c,21);val prev=ema(c.dropLast(1),9)
         val delta=c.zipWithNext{a,z->z-a}
         val up=smoothed(delta.map{max(it,0.0)},14).last()
@@ -50,16 +49,30 @@ object ScreenMathStrategy {
         val dx=pp.indices.map{i->val a=if(tt[i]>0)100*pp[i]/tt[i] else 0.0;val z=if(tt[i]>0)100*mm[i]/tt[i] else 0.0;if(a+z>0)100*abs(a-z)/(a+z) else 0.0}
         val adx=smoothed(dx,14).last()
         val prior=b.dropLast(1).takeLast(20);val hi=prior.maxOf{it.high};val lo=prior.minOf{it.low}
-        val trend=when{f>m&&f>prev->1;f<m&&f<prev->-1;else->0}
-        val momentum=if(trend==1)macd>0&&rsi in 48.0..72.0 else if(trend== -1)macd<0&&rsi in 28.0..52.0 else false
+        val mid=(bid+ask)/2
+        val slope=(f-prev)/atr
+        val impulse=(mid-c[c.lastIndex-2])/atr
+        val trend=when{f>m&&slope>0->1;f<m&&slope<0->-1;else->0}
+        val momentum=if(trend==1)macd>0&&rsi in 47.0..78.0 else if(trend== -1)macd<0&&rsi in 22.0..53.0 else false
         val body=if(trend==1)last.close>last.open else if(trend== -1)last.close<last.open else false
-        val breakout=if(trend==1)p>hi&&p-hi<=.5*atr else if(trend== -1)p<lo&&lo-p<=.5*atr else false
-        val pullback=if(trend==1)last.low<=f+.15*atr&&p>f&&hi-p>=.4*atr else if(trend== -1)last.high>=f-.15*atr&&p<f&&p-lo>=.4*atr else false
-        val structure=breakout||pullback
-        val stable=abs(f-m)>=.15*atr&&abs(p-m)<=1.8*atr&&tr.last()<=2*atr
-        val score=(if(trend!=0)25 else 0)+(if(momentum)20 else 0)+(if(adx>=20)20 else 0)+(if(body)10 else 0)+(if(structure)15 else 0)+(if(stable)10 else 0)
-        val action=if(trend!=0&&momentum&&adx>=20&&body&&structure&&stable)if(trend==1)"BUY" else "SELL" else "WAIT"
-        val reason=String.format(Locale.US,"%s | %d/100 | EMA9/21 %.5f/%.5f | RSI %.1f ADX %.1f ATR %.5f | %s",action,score,f,m,rsi,adx,atr,if(breakout)"BREAKOUT" else if(pullback)"PULLBACK" else "SETUP YO‘Q")
-        return Result(action,reason,b.size,score,trend,f,m,rsi,atr,macd,adx,lo,hi)
+        val breakout=if(trend==1)bid>hi&&bid-hi<=.65*atr else if(trend== -1)bid<lo&&lo-bid<=.65*atr else false
+        val pullback=if(trend==1)last.low<=f+.25*atr&&bid>f&&hi-bid>=.35*atr else if(trend== -1)last.high>=f-.25*atr&&bid<f&&bid-lo>=.35*atr else false
+        val continuation=if(trend==1)bid>f&&impulse>.15&&hi-bid>=.35*atr else if(trend== -1)bid<f&&impulse<-.15&&bid-lo>=.35*atr else false
+        val structure=breakout||pullback||continuation
+        val stable=abs(f-m)>=.12*atr&&abs(bid-m)<=2.0*atr&&tr.last()<=2.5*atr
+        val flow=trend!=0&&trend*impulse>0
+        val spreadAtr=cost/atr
+        val score=(if(trend!=0)25 else 0)+(if(momentum)20 else 0)+(if(adx>=18)15 else 0)+(if(body)10 else 0)+(if(structure)15 else 0)+(if(stable)10 else 0)+(if(flow)5 else 0)
+        val block=when{
+            spreadAtr>.35->"Spread ATR ning 35% dan katta"
+            abs(bid-p)>atr*1.5->"Joriy kotirovka grafikdan uzoq"
+            !stable->"Volatillik yoki narx uzoqlashgan"
+            trend==0||!momentum||!structure||!flow||adx<18->"Setup yetarli emas"
+            else->""
+        }
+        val action=if(block.isEmpty())if(trend==1)"BUY" else "SELL" else "WAIT"
+        val setup=when{breakout->"BREAKOUT";pullback->"PULLBACK";continuation->"CONTINUATION";else->"SETUP YO‘Q"}
+        val reason=String.format(Locale.US,"%s | %d/100 | RSI %.1f ADX %.1f ATR %.5f | EMA9/21 %.5f/%.5f | SP/ATR %.0f%% | %s %s",action,score,rsi,adx,atr,f,m,spreadAtr*100,setup,block)
+        return Result(action,reason,b.size,score,trend,f,m,rsi,atr,macd,adx,lo,hi,spreadAtr,impulse)
     }
 }
