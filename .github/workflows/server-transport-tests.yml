@@ -15,4 +15,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r server/requirements.txt
-      - run: python -m pytest -q server/test_app.py
+      - run: python -m pytest -q server/test_app.py server/test_latency_probe.py
