@@ -58,7 +58,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("TurboTrader X v9.14 SCREEN QUANT", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("TurboTrader X v9.15 SCREEN QUANT", 22f, "#00E676", true, Gravity.CENTER))
         root.addView(label("M5 | 7 STRATEGIYA | LOKAL SCREEN QUANT", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
@@ -124,7 +124,7 @@ class MainActivity : AppCompatActivity() {
         batchSummary=label("",12f,"#38BDF8",true)
         batchSpinner=spinner(batchChoices.map{"Har signalda "+it+"x bitim"},batchChoices.indexOf(Mt5AccessibilityService.ordersPerSignal).coerceAtLeast(0)) { idx ->
             if(!Mt5AccessibilityService.selectOrderCount(this,batchChoices[idx]))
-                Toast.makeText(this,"Avval STOP bosing va ochiq bitimlar yopilishini kuting",Toast.LENGTH_LONG).show()
+                Toast.makeText(this,"Bitim soni yaroqsiz",Toast.LENGTH_LONG).show()
         }
         card.addView(batchSpinner)
         card.addView(batchSummary)
@@ -235,8 +235,8 @@ class MainActivity : AppCompatActivity() {
                 val configuredCount=Mt5AccessibilityService.ordersPerSignal
                 val wanted=batchChoices.indexOf(configuredCount)
                 if(wanted>=0 && batchSpinner.selectedItemPosition!=wanted)batchSpinner.setSelection(wanted)
-                batchSpinner.isEnabled=!Mt5AccessibilityService.isTurboRunning
-                batchSummary.text=String.format(Locale.US,"%dx | jami TP +$%.2f / SL -$%.2f",configuredCount,
+                batchSpinner.isEnabled=true
+                batchSummary.text=String.format(Locale.US,"Keyingi signal: %dx | jami TP +$%.2f / SL -$%.2f",configuredCount,
                     Mt5AccessibilityService.takeProfitUsd*configuredCount,Mt5AccessibilityService.stopLossUsd*configuredCount)
                 screenResult.text=ScreenChartResearch.summary(Mt5AccessibilityService.latestSignal?.symbol.orEmpty())
                 delay(600)

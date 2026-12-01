@@ -53,13 +53,14 @@ object ScreenMathStrategy {
         val slope=(f-prev)/atr
         val impulse=(mid-c[c.lastIndex-2])/atr
         val trend=when{f>m&&slope>0->1;f<m&&slope<0->-1;else->0}
-        val momentum=if(trend==1)macd>0&&rsi in 47.0..78.0 else if(trend== -1)macd<0&&rsi in 22.0..53.0 else false
+        val momentum=if(trend==1)macd>0&&rsi in 47.0..85.0 else if(trend== -1)macd<0&&rsi in 15.0..53.0 else false
         val body=if(trend==1)last.close>last.open else if(trend== -1)last.close<last.open else false
         val breakout=if(trend==1)bid>hi&&bid-hi<=.65*atr else if(trend== -1)bid<lo&&lo-bid<=.65*atr else false
         val pullback=if(trend==1)last.low<=f+.25*atr&&bid>f&&hi-bid>=.35*atr else if(trend== -1)last.high>=f-.25*atr&&bid<f&&bid-lo>=.35*atr else false
         val continuation=if(trend==1)bid>f&&impulse>.15&&hi-bid>=.35*atr else if(trend== -1)bid<f&&impulse<-.15&&bid-lo>=.35*atr else false
-        val structure=breakout||pullback||continuation
-        val stable=abs(f-m)>=.12*atr&&abs(bid-m)<=2.0*atr&&tr.last()<=2.5*atr
+        val retest=if(trend==1)bid>=f&&last.low<=f+.4*atr&&bid<=hi-.20*atr else if(trend== -1)bid<=f&&last.high>=f-.4*atr&&bid>=lo+.20*atr else false
+        val structure=breakout||pullback||continuation||retest
+        val stable=abs(f-m)>=.10*atr&&abs(bid-m)<=2.5*atr&&tr.last()<=2.5*atr
         val flow=trend!=0&&trend*impulse>0
         val spreadAtr=cost/atr
         val score=(if(trend!=0)25 else 0)+(if(momentum)20 else 0)+(if(adx>=18)15 else 0)+(if(body)10 else 0)+(if(structure)15 else 0)+(if(stable)10 else 0)+(if(flow)5 else 0)
@@ -71,7 +72,7 @@ object ScreenMathStrategy {
             else->""
         }
         val action=if(block.isEmpty())if(trend==1)"BUY" else "SELL" else "WAIT"
-        val setup=when{breakout->"BREAKOUT";pullback->"PULLBACK";continuation->"CONTINUATION";else->"SETUP YO‘Q"}
+        val setup=when{breakout->"BREAKOUT";pullback->"PULLBACK";continuation->"CONTINUATION";retest->"RETEST";else->"SETUP YO‘Q"}
         val reason=String.format(Locale.US,"%s | %d/100 | RSI %.1f ADX %.1f ATR %.5f | EMA9/21 %.5f/%.5f | SP/ATR %.0f%% | %s %s",action,score,rsi,adx,atr,f,m,spreadAtr*100,setup,block)
         return Result(action,reason,b.size,score,trend,f,m,rsi,atr,macd,adx,lo,hi,spreadAtr,impulse)
     }

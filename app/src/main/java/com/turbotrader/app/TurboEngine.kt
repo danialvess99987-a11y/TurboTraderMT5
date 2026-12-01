@@ -758,7 +758,7 @@ object TurboEngine {
             val lotOk=lot>0.0 && OrderBatchPolicy.allows(lot,Mt5AccessibilityService.ordersPerSignal,maxAllowedLot)
             val action=if(!lotOk) "LOT_BLOCKED" else if(r.score>=minConfidenceThreshold) r.action else "WAIT"
             val reg=when(r.trend){1->MarketRegime.STRONG_UP;-1->MarketRegime.STRONG_DOWN;else->MarketRegime.RANGING}
-            return ExnessSignal(curSym,curTf,lot,cBid,cAsk,spread,r.ema9,r.ema21,r.ema21,r.rsi,50.0,50.0,0.5,r.macd,r.atr,r.support,r.resistance,50,reg,r.score,if(lotOk) r.reason else "LOT LIMIT | "+r.reason,r.count,30,action,adx=r.adx,strategyTag="SCREEN QUANT")
+            return ExnessSignal(curSym,curTf,lot,cBid,cAsk,spread,r.ema9,r.ema21,r.ema21,r.rsi,50.0,50.0,0.5,r.macd,r.atr,r.support,r.resistance,50,reg,r.score,if(!lotOk) "LOT LIMIT: "+Mt5AccessibilityService.ordersPerSignal+"x"+lot+" > "+maxAllowedLot+" | "+r.reason else if(r.action in listOf("BUY","SELL") && r.score<minConfidenceThreshold) "Ball ${r.score}/$minConfidenceThreshold | "+r.reason else r.reason,r.count,30,action,adx=r.adx,strategyTag="SCREEN QUANT")
         }
         synchronized(m) {
             if (m.prices.size >= 3) {

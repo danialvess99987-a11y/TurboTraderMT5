@@ -50,9 +50,9 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
         fun selectOrderCount(context:android.content.Context,count:Int):Boolean {
             if(count==ordersPerSignal)return true
-            if(!OrderBatchPolicy.valid(count)||isTurboRunning||instance?.countChangeBlocked()==true)return false
+            if(!OrderBatchPolicy.valid(count))return false
             ordersPerSignal=count
-            activeOrderCount=count
+            if(instance?.countChangeBlocked()!=true)activeOrderCount=count
             context.getSharedPreferences("turbo_order_batch",0).edit().putInt("count",count).apply()
             return true
         }
@@ -83,9 +83,9 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var visionMetrics = "OCR: namuna yo‘q"
         @Volatile var closeLatency = "Yopish: namuna yo‘q"
 
-        // Basket limits follow the configured batch, not the number of open positions.
-        fun totalTargetTp(count: Int = activeOrderCount): Double = VisionGuard.basketLimit(takeProfitUsd, ordersPerSignal)
-        fun totalTargetSl(count: Int = activeOrderCount): Double = VisionGuard.basketLimit(stopLossUsd, ordersPerSignal)
+        // Existing positions use the observed active count; next batch is independent.
+        fun totalTargetTp(count: Int = activeOrderCount): Double = VisionGuard.basketLimit(takeProfitUsd, count)
+        fun totalTargetSl(count: Int = activeOrderCount): Double = VisionGuard.basketLimit(stopLossUsd, count)
     }
 
     private enum class Mt5Screen {
@@ -113,8 +113,12 @@ class Mt5AccessibilityService : AccessibilityService() {
     private var closeConfirmStreak = 0
     private var closeThresholdVerified = false
     private var pendingExecution: ExecutionEngine.Request? = null
+    @Volatile private var burstInProgress=false
+    private var pendingDesiredCount=0
+    private var lastAcceptedFrameAt=0L
+    private var lastAcceptedWindow:WindowCaptureGeometry.Target?=null
     private var executionTradeNavAt = 0L
-    private fun countChangeBlocked()=positionsLockedInMemory || pendingExecution!=null || closeStage!=CloseStage.IDLE || System.currentTimeMillis()<positionLockUntilMs
+    private fun countChangeBlocked()=burstInProgress || positionsLockedInMemory || pendingExecution!=null || closeStage!=CloseStage.IDLE || System.currentTimeMillis()<positionLockUntilMs
     private var lastCloseDir = ""
     private var openSignalStreak = 0
     private var lastOpenSignalAction = ""
@@ -210,6 +214,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 if(radarLastMode!=TurboEngine.brainMode || radarWasRunning!=isTurboRunning){
                     screenRadar.clear();radarLastMode=TurboEngine.brainMode;radarWasRunning=isTurboRunning
                 }
+                if(burstInProgress){delay(40L);continue}
                 val fast = isTurboRunning && (closeStage != CloseStage.IDLE || returnAfterCloseRequested)
                 if (fast) tryFastCloseMenu()
                 if (now >= retryCaptureAfter &&
@@ -510,11 +515,9 @@ class Mt5AccessibilityService : AccessibilityService() {
                         lastStatusMsg=BrokerHistoryStore.summary(header?.symbol)
                         return@addOnCompleteListener
                     }
-                    if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT){
-                        ScreenChartResearch.clear()
-                        if(header!=null && header.timeframe=="M5" && quote!=null && !fastOcr && closeStage==CloseStage.IDLE && switchStage==SwitchStage.IDLE)
-                            ScreenChartResearch.capture(header.symbol,frame,fullTask.result,frameStartedAt)
-                    }
+                    lastAcceptedFrameAt=frameStartedAt
+                    lastAcceptedWindow=target
+                    if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT) ScreenChartResearch.clear()
                     analyzeVision(fullTask.result, frame, frame.width, frame.height, 1f, wasXRay, pkg, visibleNodes, header, quote, values[5], fastOcr)
                     if(header!=null && header.timeframe=="M5" && currentScreen==Mt5Screen.CHART && !fastOcr && closeStage==CloseStage.IDLE && switchStage==SwitchStage.IDLE){
                         if(quote!=null)LiveMt5History.offer(header.symbol,header.timeframe,frameStartedAt,quote.bid,quote.ask)
@@ -996,7 +999,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             liveFloatingPnl = verifiedPnl?.let { fmtUsd(it) } ?: ""
 
             observeExecution(nodes, boxes, w, h)
-            val nPos = positions.size.coerceAtLeast(1)
+            val nPos = if(positions.isNotEmpty()) positions.size else activeOrderCount.coerceAtLeast(1)
             val reqTp = totalTargetTp(nPos)
             val reqSl = totalTargetSl(nPos)
 
@@ -1171,6 +1174,9 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
         screenContextLabel = "$sym ($tf) [X${ordersPerSignal}]"
+        if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT){
+            ScreenChartResearch.capture(sym,bmp,vision,lastAcceptedFrameAt)
+        }
 
         val sig = TurboEngine.onExnessTick(sym, tf, lot, bid, ask)
         BrokerObservationLog.offer(sym,tf,bid,ask,sig,TurboEngine.brainMode)
@@ -1298,6 +1304,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                     return
                 }
                 val cnt = ordersPerSignal
+                if(burstInProgress || !VisionGuard.frameFresh(lastAcceptedFrameAt,System.currentTimeMillis())){lastStatusMsg="Yangi ijro kadri kutilmoqda";return}
                 if (!OrderBatchPolicy.allows(lot, cnt, TurboEngine.maxAllowedLot)) {
                     lastStatusMsg = "XAVF: ${cnt}x${fmt2(lot)} = ${fmt2(lot * cnt)} > limit (${fmt2(TurboEngine.maxAllowedLot)})! 0.01 qo‘ying!"
                     return
@@ -1315,7 +1322,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 val cy = rect.centerY().toFloat()
                 val priceStr = TurboEngine.formatPrice(if (sig.action == "BUY") ask else bid)
 
-                if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT)screenRadar.clear()
+                if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT)screenRadar.invalidate(curBase)
                 executeOrdersBurst(cx, cy, sig.action, priceStr, curBase, lot, cnt, tf, TurboEngine.brainMode)
             }
         } else {
@@ -1455,41 +1462,67 @@ class Mt5AccessibilityService : AccessibilityService() {
     }
 
     private fun executeOrdersBurst(cx: Float, cy: Float, side: String, priceStr: String, base: String, lot: Double, cnt:Int, tf:String, mode:BrainMode) {
-        if (!OrderBatchPolicy.allows(lot,cnt,TurboEngine.maxAllowedLot)) return
-        val ob = FloatingOverlayService.overlayBounds
-        val needPass = !ob.isEmpty && ob.contains(cx.toInt(), cy.toInt())
-        if (needPass) {
-            val holdMs = cnt * 320L + 350L
-            xrayHoldUntilMs = max(xrayHoldUntilMs, System.currentTimeMillis() + holdMs)
+        if (burstInProgress || !OrderBatchPolicy.allows(lot,cnt,TurboEngine.maxAllowedLot)) return
+        val frameAt=lastAcceptedFrameAt
+        val frameWindow=lastAcceptedWindow ?: return
+        val started=System.currentTimeMillis()
+        if(!VisionGuard.frameFresh(frameAt,started))return
+        burstInProgress=true
+        val ob=FloatingOverlayService.overlayBounds
+        val needPass=!ob.isEmpty && ob.contains(cx.toInt(),cy.toInt())
+        if(needPass){
+            xrayHoldUntilMs=max(xrayHoldUntilMs,started+4000L)
             FloatingOverlayService.setXRayMode(true)
         }
-        serviceScope.launch(Dispatchers.Main) {
-            if (needPass) delay(60L)
-            var opened = 0
-            for (i in 1..cnt) {
-                if (!isTurboRunning || currentScreen != Mt5Screen.CHART || closeStage != CloseStage.IDLE ||
-                    MarketIntelEngine.normalizeBase(lastObservedChartSym) != base ||
-                    TurboEngine.brainMode!=mode || ordersPerSignal!=cnt ||
-                    !OrderBatchPolicy.allows(lot,cnt,TurboEngine.maxAllowedLot) ||
-                    (mode==BrainMode.SCREEN_QUANT && (latestSignal?.action!=side || !VisionGuard.frameFresh(captureStartedAt,System.currentTimeMillis())))) break
-                if (dispatchDirectTap(cx, cy)) {
-                    opened++
-                    lastStatusMsg = "SO'ROV ($opened/$cnt): $side @ $priceStr — broker tasdig'i kutilmoqda"
+        serviceScope.launch(Dispatchers.Main){
+            var sent=0
+            var completed=0
+            try{
+                if(needPass)delay(70L)
+                for(i in 1..cnt){
+                    val now=System.currentTimeMillis()
+                    if(!isTurboRunning || currentScreen!=Mt5Screen.CHART || closeStage!=CloseStage.IDLE ||
+                        switchStage!=SwitchStage.IDLE || VisionGuard.exactBase(lastObservedChartSym)!=base ||
+                        TurboEngine.brainMode!=mode || !OrderBatchPolicy.allows(lot,cnt,TurboEngine.maxAllowedLot) ||
+                        !VisionGuard.frameFresh(frameAt,now) || captureTarget()!=frameWindow)break
+                    val (pkg,nodes)=collectVisibleNodes(frameWindow.width,frameWindow.height)
+                    if(!VisionGuard.isMt5Package(pkg))break
+                    val text=nodes.joinToString(" "){it.upper}
+                    if(listOf("NEW ORDER","НОВЫЙ ОРДЕР","MARKET EXECUTION","ИСПОЛНЕНИЕ ПО РЫНКУ","CLOSE ALL POSITIONS","ЗАКРЫТЬ ВСЕ ПОЗИЦИИ").any{text.contains(it)})break
+                    val observed=VisionGuard.header(nodes.filter{it.rect.centerY() in (frameWindow.height*.155).toInt()..(frameWindow.height*.205).toInt()}.map{it.text},
+                        nodes.filter{it.rect.centerY() in (frameWindow.height*.04).toInt()..(frameWindow.height*.11).toInt()}.map{it.text})
+                    if(observed!=null && (VisionGuard.exactBase(observed.symbol)!=base || observed.timeframe!=tf))break
+                    val result=CompletableDeferred<Boolean>()
+                    val gesture=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(Path().apply{moveTo(cx,cy)},0L,60L)).build()
+                    val accepted=dispatchGesture(gesture,object:GestureResultCallback(){
+                        override fun onCompleted(gestureDescription:GestureDescription){result.complete(true)}
+                        override fun onCancelled(gestureDescription:GestureDescription){result.complete(false)}
+                    },uiHandler)
+                    if(!accepted)break
+                    sent++
+                    val ok=withTimeoutOrNull(600L){result.await()}==true
+                    if(!ok)break
+                    completed++
+                    lastStatusMsg="SO'ROV ${completed}/$cnt: $side @ $priceStr"
+                    if(i<cnt)delay(110L)
                 }
-                if (i < cnt) delay(280L)
-            }
-            if (opened > 0) {
-                pendingExecution = ExecutionEngine.Request(base,side,lot,opened,System.currentTimeMillis())
-                executionTradeNavAt = 0L
-                executionSummary = "Ijro: $opened so‘rov | pozitsiya tekshirilmoqda"
-            }
-            if (needPass && closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE) {
-                delay(150L)
-                if (closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE && System.currentTimeMillis() >= xrayHoldUntilMs - 20L) {
+            } finally {
+                if(sent>0){
+                    pendingDesiredCount=cnt
+                    activeOrderCount=sent
+                    pendingExecution=ExecutionEngine.Request(base,side,lot,sent,System.currentTimeMillis())
+                    executionTradeNavAt=0L
+                    executionSummary="Ijro: $sent/$cnt yuborildi, $completed gesture yakunlandi | broker tekshirilmoqda"
+                }else{
+                    executionSummary="Ijro: 0/$cnt | yangi xavfsiz kadr kerak"
+                }
+                lastStatusMsg=executionSummary
+                if(needPass && closeStage==CloseStage.IDLE && switchStage==SwitchStage.IDLE){
+                    xrayHoldUntilMs=0L
                     FloatingOverlayService.setXRayMode(false)
                 }
+                burstInProgress=false
             }
-            // A gesture dispatch is not a broker fill.
         }
     }
 
@@ -1504,13 +1537,13 @@ class Mt5AccessibilityService : AccessibilityService() {
             }.map { it.first }
         val obs = ExecutionEngine.observe(request,rows)
         if (obs.matchesRequestedVolume) {
-            executionSummary = "Ijro: ${obs.matchingRows} mos qator, ${fmt2(obs.matchingVolume)} lot | broker ID tekshirilmagan"
+            executionSummary = "Ijro: ${obs.matchingRows}/$pendingDesiredCount mos qator, ${fmt2(obs.matchingVolume)} lot | broker ID tekshirilmagan"
             pendingExecution = null
         } else if (System.currentTimeMillis()-request.sentAt>12_000L) {
-            executionSummary = "Ijro: ${obs.matchingRows} mos qator | to‘liq tasdiq yo‘q"
+            executionSummary = "Ijro: ${obs.matchingRows}/$pendingDesiredCount mos qator | to‘liq tasdiq yo‘q, qayta yuborilmadi"
             pendingExecution = null
         } else {
-            executionSummary = "Ijro: ${obs.matchingRows} mos qator | tekshirilmoqda"
+            executionSummary = "Ijro: ${obs.matchingRows}/$pendingDesiredCount mos qator | tekshirilmoqda"
         }
     }
 
