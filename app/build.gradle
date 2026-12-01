@@ -11,8 +11,8 @@ android {
         applicationId "com.turbotrader.app"
         minSdk 26
         targetSdk 34
-        versionCode 29
-        versionName "9.5-gpt-strategy-batch"
+        versionCode 30
+        versionName "9.6-mt5-history"
     }
 
     buildTypes {

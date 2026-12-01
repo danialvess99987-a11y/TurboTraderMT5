@@ -70,7 +70,9 @@ data class WebAssetPick(
     val scalpEvidence: ScalpResearch.Evidence? = null,
     val structure: MarketStructure.Report? = null,
     val fusionSummary: String = "FUSION: tarix kutilmoqda",
-    val gptEvidence: GptScalpStrategy.Evidence? = null
+    val gptEvidence: GptScalpStrategy.Evidence? = null,
+    val gptBrokerSymbol: String? = null,
+    val gptBrokerStructure: MarketStructure.Report? = null
 )
 
 data class ExnessSignal(
@@ -291,6 +293,9 @@ object MarketIntelEngine {
 
     private fun validatedPick(pick:WebAssetPick, bars:List<AdaptiveResearch.Bar>, observed:Long):WebAssetPick {
         val evidence = ProfitResearch.evaluate(bars, observed)
+        val now=System.currentTimeMillis()
+        val native=BrokerHistoryStore.snapshot(pick.mt5Symbol)
+        val nativeEvidence=native?.let{GptScalpStrategy.cached("MT5_NATIVE:"+it.symbol,it.bars,now)}
         return pick.copy(observedAtMs=observed, researchSummary=researchSummary(bars.takeLast(42)),
             forecastSummary=forecastSummary(bars.takeLast(42)), validatedEdge=evidence,
             validationSummary=evidence?.summary() ?: "PROFIT: dalil yetarli emas yoki xarajatdan keyin manfiy",
@@ -299,7 +304,8 @@ object MarketIntelEngine {
             scalpEvidence=ScalpResearch.cached(pick.baseSymbol+":"+pick.source,bars,System.currentTimeMillis()),
             structure=MarketStructure.analyze(bars,System.currentTimeMillis()),
             fusionSummary=StrategyFusion.summary(bars,System.currentTimeMillis()),
-            gptEvidence=GptScalpStrategy.cached(pick.baseSymbol+":"+pick.source,bars,System.currentTimeMillis()))
+            gptEvidence=nativeEvidence,gptBrokerSymbol=native?.symbol,
+            gptBrokerStructure=native?.let{MarketStructure.analyze(it.bars,now)})
     }
 
     private fun fetchBinance5m(binanceSym: String, base: String, mt5Sym: String): WebAssetPick? {
@@ -653,7 +659,7 @@ object TurboEngine {
     fun getBestRecommendation(): String {
         if (brainMode == BrainMode.GPT_STRATEGY) {
             val p=MarketIntelEngine.getTopPick()
-            return p?.let{"GPT STRATEGY: "+it.mt5Symbol+" | "+it.gptEvidence!!.summary()} ?: "GPT STRATEGY: tarixiy dalil kutilmoqda"
+            return p?.let{"GPT STRATEGY: "+it.mt5Symbol+" | "+it.gptEvidence!!.summary()} ?: "GPT STRATEGY: MT5 CSV tarixiy dalili kutilmoqda"
         }
         if (brainMode == BrainMode.SCALP_RESEARCH) {
             val now=System.currentTimeMillis()
@@ -991,8 +997,9 @@ object TurboEngine {
                             sSc>=minConfidenceThreshold && sSc>=bSc+12 && m5Adx>=20 -> -1
                         else -> 0
                     }
-                    if(curTf=="M5" && GptScalpStrategy.allows(webPick?.gptEvidence,side,cost,nowMs) &&
-                        MarketStructure.supports(webPick?.structure,side,cost,nowMs))
+                    if(curTf=="M5" && webPick!=null && webPick.gptBrokerSymbol!=null && webPick.gptBrokerSymbol==BrokerHistoryFormat.exactSymbol(curSym) &&
+                        GptScalpStrategy.allows(webPick.gptEvidence,side,cost,nowMs) &&
+                        MarketStructure.supports(webPick.gptBrokerStructure,side,cost,nowMs))
                         if(side==1)"BUY" else "SELL" else "WAIT"
                 }
                 BrainMode.SCALP_RESEARCH -> {
@@ -1037,7 +1044,7 @@ object TurboEngine {
             }
 
             val why = when {
-                brainMode == BrainMode.GPT_STRATEGY -> "GPT STRATEGY: $act | "+(webPick?.gptEvidence?.summary()?:"tarixiy dalil yetarli emas")+" | lokal/AI filtr"
+                brainMode == BrainMode.GPT_STRATEGY -> "GPT STRATEGY: $act | "+(webPick?.gptEvidence?.summary()?:"tarixiy dalil yetarli emas")+" | MT5 tarix + lokal/AI filtr"
                 brainMode == BrainMode.SCALP_RESEARCH -> "SCALP X: $act | ${webPick?.scalpEvidence?.summary() ?: "mustaqil tarixiy dalil yo‘q"} | ${webPick?.structure?.summary() ?: "STRUCTURE: ma’lumot yetarli emas"} | signal-only"
                 act == "BUY" -> "BUY X${Mt5AccessibilityService.ordersPerSignal} ($topSc%): ${bWhy.take(4).joinToString("+")}"
                 act == "SELL" -> "SELL X${Mt5AccessibilityService.ordersPerSignal} ($topSc%): ${sWhy.take(4).joinToString("+")}"

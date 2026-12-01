@@ -169,6 +169,8 @@ class Mt5AccessibilityService : AccessibilityService() {
         ordersPerSignal = OrderBatchPolicy.normalized(getSharedPreferences("turbo_order_batch",0).getInt("count",3))
         activeOrderCount = ordersPerSignal
         LocalLearningJournal.bind(applicationContext)
+        BrokerHistoryStore.bind(applicationContext)
+        BrokerObservationLog.bind(applicationContext)
         MarketIntelEngine.bindNetworkMonitor(applicationContext)
         MarketIntelEngine.start()
         lastStatusMsg = "APEX v19.0 QUANT — ▶ START bosing"
@@ -492,6 +494,12 @@ class Mt5AccessibilityService : AccessibilityService() {
                     consecutiveCaptureFailures = 0
                     frameLatency.record(elapsed)
                     visionMetrics = frameLatency.summary()
+                    if(BrokerHistoryStore.collecting && !isTurboRunning){
+                        if(header!=null)BrokerHistoryStore.observe(header.symbol,header.timeframe,fullTask.result.textBlocks.map{it.text},frameStartedAt)
+                        screenContextLabel="MT5 TARIX O‘QISH (STOP)"
+                        lastStatusMsg=BrokerHistoryStore.summary(header?.symbol)
+                        return@addOnCompleteListener
+                    }
                     analyzeVision(fullTask.result, frame, frame.width, frame.height, 1f, wasXRay, pkg, visibleNodes, header, quote, values[5], fastOcr)
                     if (header != null && quote != null && currentScreen == Mt5Screen.CHART) {
                         screenInsightLine = "${header.symbol} ${header.timeframe} | ${elapsed}ms | $captureMode"

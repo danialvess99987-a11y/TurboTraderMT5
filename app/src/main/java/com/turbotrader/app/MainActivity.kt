@@ -24,6 +24,15 @@ class MainActivity : AppCompatActivity() {
     private val batchChoices=OrderBatchPolicy.choices
     private lateinit var batchSummary:TextView
     private lateinit var batchSpinner:Spinner
+    private val importMt5History = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if(uri!=null){
+            val app=applicationContext
+            CoroutineScope(Dispatchers.Main).launch{
+                val message=withContext(Dispatchers.IO){BrokerHistoryStore.importNative(app,uri)}
+                Toast.makeText(this@MainActivity,message,Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     private val exportQuotes = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if(uri != null) {
             val app=applicationContext
@@ -37,6 +46,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         BrokerObservationLog.bind(applicationContext)
+        BrokerHistoryStore.bind(applicationContext)
         MarketIntelEngine.bindNetworkMonitor(applicationContext)
         MarketIntelEngine.start()
         GptAdvisorSession.bind(applicationContext)
@@ -47,7 +57,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("TurboTrader X v9.5 Fusion GPT Strategy", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("TurboTrader X v9.6 MT5 History", 22f, "#00E676", true, Gravity.CENTER))
         root.addView(label("M5/M15/H1 | 9 STRATEGIYA + GPT STRATEGY", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
@@ -64,6 +74,24 @@ class MainActivity : AppCompatActivity() {
         card.addView(actionBtn("TADQIQOT CSV SAQLASH", "#334155", Color.WHITE) {
             exportQuotes.launch("turbotrader-broker-observations.csv")
         })
+        card.addView(gap())
+        card.addView(label("MT5 BROKER TARIXI",12f,"#38BDF8",true))
+        card.addView(actionBtn("MT5 M5 TARIX CSV IMPORT", "#334155", Color.WHITE) {
+            if(Mt5AccessibilityService.isTurboRunning)
+                Toast.makeText(this,"Avval STOP bosing",Toast.LENGTH_LONG).show()
+            else importMt5History.launch(arrayOf("text/*","application/octet-stream"))
+        })
+        card.addView(Switch(this).apply{
+            text="MT5 Data Window o‘qish (STOP; tarixiy shamni qo‘lda tanlang)"
+            textSize=12f;setTextColor(Color.WHITE);isChecked=BrokerHistoryStore.collecting
+            setOnCheckedChangeListener{_,checked->
+                if(!BrokerHistoryStore.setCollecting(checked)){
+                    isChecked=false
+                    Toast.makeText(this@MainActivity,"Avval STOP bosing",Toast.LENGTH_LONG).show()
+                }
+            }
+        })
+        card.addView(label("OCR alohida tadqiqot uchun. GPT STRATEGY uchun yangi, aniq MT5 CSV tarixi talab qilinadi.",11f,"#CBD5E1"))
         card.addView(gap())
         card.addView(label("GPT-5.4 mini | TADQIQOT", 12f, "#38BDF8", true))
         gptResult=label(GptAdvisorSession.result,11f,"#CBD5E1")
@@ -243,7 +271,7 @@ class MainActivity : AppCompatActivity() {
                     Mt5AccessibilityService.slClosedCount, TurboEngine.getBestRecommendation(), cur
                 )
                 val risk = RiskEngine.basket(Mt5AccessibilityService.totalTargetTp(),Mt5AccessibilityService.totalTargetSl(),Mt5AccessibilityService.knownAccountBalance)
-                metricsTv.append("\n" + BrokerObservationLog.summary() + "\n" + FreeMarketMonitor.summary(sig?.symbol) + "\n" + Mt5AccessibilityService.executionSummary + "\n" + Mt5AccessibilityService.visionMetrics + "\n" + Mt5AccessibilityService.closeLatency + "\n" + LocalLearningJournal.summary() +
+                metricsTv.append("\n" + BrokerObservationLog.summary() + "\n" + BrokerHistoryStore.summary(sig?.symbol) + "\n" + FreeMarketMonitor.summary(sig?.symbol) + "\n" + Mt5AccessibilityService.executionSummary + "\n" + Mt5AccessibilityService.visionMetrics + "\n" + Mt5AccessibilityService.closeLatency + "\n" + LocalLearningJournal.summary() +
                     (risk?.let { "\nRisk: break-even ${String.format(Locale.US,"%.2f",it.breakEven*100)}% (xarajatsiz) | TP/SL ${String.format(Locale.US,"%.2f",it.tp/it.sl)}" +
                         (it.lossPct?.let { pct -> " | SL/balans ${String.format(Locale.US,"%.1f",pct)}%" } ?: "") } ?: ""))
                 if (sig != null) {

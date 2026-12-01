@@ -201,6 +201,7 @@ class FloatingOverlayService : Service() {
             val next = !Mt5AccessibilityService.isTurboRunning
             Mt5AccessibilityService.isTurboRunning = next
             if (next) {
+                BrokerHistoryStore.setCollecting(false)
                 TurboEngine.reset()
                 MarketIntelEngine.forceRefreshNow()
             }
