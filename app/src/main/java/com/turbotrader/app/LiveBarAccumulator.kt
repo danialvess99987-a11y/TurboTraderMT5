@@ -15,11 +15,13 @@ class LiveBarAccumulator {
         val open:Double,var high:Double,var low:Double,var close:Double,var count:Int,
         var maxSpread:Double,var gap:Boolean,var changes:Int)
     private var pending:Pending?=null
-    fun reset(){pending=null}
+    private var reason="Birinchi to‘liq M5 sham kutilmoqda"
+    fun progress():String = pending?.let{"namuna ${it.count} | "+reason}?:reason
+    fun reset(){if(pending!=null)reason="Kadr/aktiv uzildi";pending=null}
     fun offer(symbol:String,at:Long,bid:Double,ask:Double):Completed?{
         val key=BrokerHistoryFormat.exactSymbol(symbol)?:run{reset();return null}
         if(at<=0||!bid.isFinite()||!ask.isFinite()||bid<=0||ask<=bid||(ask-bid)/bid>.03){
-            reset();return null
+            reset();reason="Narx rad etildi";return null
         }
         val bucket=at/STEP*STEP
         val spread=(ask-bid)/bid*10000
@@ -33,6 +35,15 @@ class LiveBarAccumulator {
             return null
         }
         pending=Pending(key,bucket,at,at,bid,bid,bid,bid,1,spread,false,0)
+        reason=when{
+            old==null -> "Birinchi to‘liq M5 sham kutilmoqda"
+            old.symbol!=key -> "Aktiv almashdi"
+            bucket-old.bucket!=STEP||at-old.last>MAX_GAP||old.gap -> "Kadrlar oralig‘i katta"
+            old.first-old.bucket>EDGE||old.bucket+STEP-old.last>EDGE -> "Sham chegarasi to‘liq emas"
+            old.count<MIN_SAMPLES -> "Namuna yetarli emas"
+            old.changes<2 -> "Narx o‘zgarishi yetarli emas"
+            else -> "Sham qabul qilindi"
+        }
         if(old==null||old.symbol!=key||bucket-old.bucket!=STEP||at-old.last>MAX_GAP||
             old.first-old.bucket>EDGE||old.bucket+STEP-old.last>EDGE||
             old.gap||old.count<MIN_SAMPLES||old.changes<2)return null

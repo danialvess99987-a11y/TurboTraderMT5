@@ -32,9 +32,10 @@ object AdaptiveResearch {
     data class Result(val trades: Int, val wins: Int, val netBps: Double, val maxDrawdownBps: Double,
                       val profitFactor: Double?)
     fun valid(bars: List<Bar>): Boolean = bars.isNotEmpty() && bars.all {
-        it.timeMs > 0 && listOf(it.open,it.high,it.low,it.close).all { p -> p.isFinite() && p > 0 } &&
+        it.timeMs > 0 && it.open.isFinite() && it.open>0 && it.high.isFinite() && it.high>0 &&
+        it.low.isFinite() && it.low>0 && it.close.isFinite() && it.close>0 &&
         it.high >= max(it.open,it.close) && it.low <= minOf(it.open,it.close) && it.high >= it.low
-    } && bars.zipWithNext().all { (a,b) -> b.timeMs - a.timeMs == 300_000L }
+    } && (1 until bars.size).all { bars[it].timeMs - bars[it-1].timeMs == 300_000L }
 
     // For index i, all inputs stop at the close of i. Entry occurs at i+1 open.
     fun votes(bars: List<Bar>, i: Int): List<Vote> {

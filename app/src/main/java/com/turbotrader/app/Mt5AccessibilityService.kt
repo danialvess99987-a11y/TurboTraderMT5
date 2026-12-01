@@ -212,7 +212,8 @@ class Mt5AccessibilityService : AccessibilityService() {
                 }
 
                 val busy = isTurboRunning && switchStage != SwitchStage.IDLE
-                delay(if (fast) 40L else if (busy) 400L else 550L)
+                // Keep the exit/transaction lane unchanged; idle vision need not flood OCR.
+                delay(if (fast) 40L else if (busy) 400L else if(!isTurboRunning && !BrokerHistoryStore.collecting) 1000L else 550L)
             }
         }
     }
@@ -288,6 +289,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             if (token != captureStartedAt || !isCapturing.get()) return@post
             val target = try { captureTarget() } catch (_:Exception) { null }
             if (target == null) {
+                LiveMt5History.interrupt()
                 latestSignal = null
                 liveFloatingPnlValue = null
                 liveFloatingPnl = ""
@@ -503,8 +505,11 @@ class Mt5AccessibilityService : AccessibilityService() {
                         return@addOnCompleteListener
                     }
                     analyzeVision(fullTask.result, frame, frame.width, frame.height, 1f, wasXRay, pkg, visibleNodes, header, quote, values[5], fastOcr)
-                    if(header!=null && quote!=null && currentScreen==Mt5Screen.CHART && !fastOcr && closeStage==CloseStage.IDLE && switchStage==SwitchStage.IDLE){
-                        LiveMt5History.offer(header.symbol,header.timeframe,frameStartedAt,quote.bid,quote.ask)
+                    if(header!=null && header.timeframe=="M5" && currentScreen==Mt5Screen.CHART && !fastOcr && closeStage==CloseStage.IDLE && switchStage==SwitchStage.IDLE){
+                        BrokerHistoryStore.requestSync(header.symbol)
+                        if(quote!=null)LiveMt5History.offer(header.symbol,header.timeframe,frameStartedAt,quote.bid,quote.ask)
+                        // A single unreadable quote is not a valid observation. The existing
+                        // MAX_GAP and boundary gates still reject incomplete sampled candles.
                     }else LiveMt5History.interrupt()
                     if (header != null && quote != null && currentScreen == Mt5Screen.CHART) {
                         screenInsightLine = "${header.symbol} ${header.timeframe} | ${elapsed}ms | $captureMode"

@@ -108,6 +108,8 @@ object MarketIntelEngine {
     private val wakeChannel = Channel<Unit>(Channel.CONFLATED)
     private var job: Job? = null
     private var consecutiveFailures = 0
+    private data class HistoryCalculation(val bars:List<AdaptiveResearch.Bar>,val costOk:Boolean,val pick:WebAssetPick)
+    private val historyCalculations=HashMap<String,HistoryCalculation>()
 
     val latestPicks = ConcurrentHashMap<String, WebAssetPick>()
     @Volatile var liveRecommendation = "🌐 8 aktiv Quant tahlili yuklanmoqda..."
@@ -226,14 +228,15 @@ object MarketIntelEngine {
 
                 if (ok) {
                     val wasOffline = !isNetworkOnline
-                    isNetworkOnline = true
+                    // Local history calculations do not prove that the internet is available.
+                    if(TurboEngine.brainMode!=BrainMode.GPT_STRATEGY)isNetworkOnline = true
                     consecutiveFailures = 0
-                    if (wasOffline) {
+                    if (wasOffline && isNetworkOnline) {
                         TurboEngine.onNetworkReconnected()
                         Mt5AccessibilityService.instance?.onNetworkRestored()
                     }
                 } else {
-                    if (++consecutiveFailures >= 2) {
+                    if (TurboEngine.brainMode!=BrainMode.GPT_STRATEGY && ++consecutiveFailures >= 2) {
                         isNetworkOnline = false
                         liveRecommendation = "🌐 Internet qayta ulanmoqda..."
                     }
@@ -247,7 +250,9 @@ object MarketIntelEngine {
 
     private suspend fun refreshLiveMarket(): Boolean = coroutineScope {
         if(TurboEngine.brainMode==BrainMode.GPT_STRATEGY){
-            val symbols=(LiveMt5History.symbols()+(binancePairs+yahooPairs).map{it.third}).distinctBy{it.uppercase(Locale.US)}
+            val current=Mt5AccessibilityService.latestSignal?.symbol
+            val symbols=(listOfNotNull(current)+BrokerHistoryStore.symbols()+LiveMt5History.symbols()+(binancePairs+yahooPairs).map{it.third})
+                .distinctBy{normalizeBase(it)}
             val now=System.currentTimeMillis()
             for(symbol in symbols){
                 val base=normalizeBase(symbol)
@@ -256,21 +261,29 @@ object MarketIntelEngine {
                 val local=sampled.map{it.bar}
                 val imported=BrokerHistoryStore.snapshot(symbol)
                 // Use one provenance at a time; no native/sample candle blending.
-                val useLocal=local.size>=42 && now-local.last().timeMs in 300000L..600000L
-                val bars=if(useLocal)local else imported?.bars?:continue
+                val nativeFresh=imported!=null && imported.bars.size>=42 && now-imported.bars.last().timeMs in 300000L..600000L
+                val sampledFresh=local.size>=42 && now-local.last().timeMs in 300000L..600000L
+                // Prefer broker-native evidence; never hide complete native data behind a small OCR sample.
+                val useLocal=sampledFresh && (!nativeFresh || (imported!!.bars.size<750 && local.size>=750))
+                val bars=if(useLocal)local else if(nativeFresh)imported!!.bars else continue
                 val source=if(useLocal)"MT5_LIVE_SAMPLED" else "MT5_HISTORY"
                 if(bars.size<42||now-bars.last().timeMs !in 300000L..600000L)continue
                 val recent=bars.takeLast(42)
                 if(!AdaptiveResearch.valid(recent))continue
-                val pick=analyzeInstitutionalM5(base,symbol,recent.map{it.open},recent.map{it.high},recent.map{it.low},
-                    recent.map{it.close},List(recent.size){0.0},source)?:continue
                 // High sampled spread invalidates evidence rather than understating costs.
                 val costOk=!useLocal || sampled.all{it.maxSpreadBps<=GptScalpStrategy.STRESS_BPS}
                 val key=BrokerHistoryFormat.exactSymbol(symbol)?:continue
-                val evidence=if(costOk)GptScalpStrategy.cached(source+":"+key,bars,now) else null
-                if(TurboEngine.brainMode==BrainMode.GPT_STRATEGY)
-                    publishPick(pick.copy(observedAtMs=bars.last().timeMs+300000L,gptEvidence=evidence,
-                        gptBrokerSymbol=key,gptBrokerStructure=MarketStructure.analyze(bars,now)))
+                val cacheKey=source+":"+key
+                val previous=historyCalculations[cacheKey]
+                val result=if(previous!=null && previous.bars==bars && previous.costOk==costOk)previous.pick else withContext(Dispatchers.Default){
+                    val pick=analyzeInstitutionalM5(base,symbol,recent.map{it.open},recent.map{it.high},recent.map{it.low},
+                        recent.map{it.close},List(recent.size){0.0},source)?:return@withContext null
+                    val evidence=if(costOk)GptScalpStrategy.cached(cacheKey,bars,now) else null
+                    pick.copy(observedAtMs=bars.last().timeMs+300000L,gptEvidence=evidence,
+                        gptBrokerSymbol=key,gptBrokerStructure=MarketStructure.analyze(bars,now))
+                }?:continue
+                historyCalculations[cacheKey]=HistoryCalculation(bars,costOk,result)
+                if(TurboEngine.brainMode==BrainMode.GPT_STRATEGY && latestPicks[base]!=result)publishPick(result)
             }
             // Missing history is not a network outage. Connectivity callback/GPT still check network.
             return@coroutineScope true

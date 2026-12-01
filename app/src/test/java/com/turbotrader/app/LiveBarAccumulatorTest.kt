@@ -23,6 +23,15 @@ class LiveBarAccumulatorTest {
             assertNull(a.offer("XAUUSDm",start+300000,100.0,100.05))
         }
     }
+    @Test fun diagnosticShowsIncompleteBucket(){
+        val a=LiveBarAccumulator()
+        a.offer("ETHBTCm",start+25000,0.028,0.02801)
+        assertTrue(a.progress().contains("namuna 1"))
+        a.offer("ETHBTCm",start+300000,0.028,0.02801)
+        assertTrue(a.progress().contains("oralig‘i"))
+        a.reset()
+        assertTrue(a.progress().contains("uzildi"))
+    }
     @Test fun assetChangeNeverCompletesPriorAsset(){
         val a=LiveBarAccumulator()
         for(i in 0..59)a.offer("XAUUSDm",start+i*5000,100.0+(i%5)*.01,100.1)

@@ -82,10 +82,10 @@ object LiveMt5History {
         val key=BrokerHistoryFormat.exactSymbol(symbol.orEmpty())?:return emptyList()
         return history[key].orEmpty()
     }
-    fun summary(symbol:String?):String{
+    @Synchronized fun summary(symbol:String?):String{
         val key=BrokerHistoryFormat.exactSymbol(symbol.orEmpty())?:lastSymbol
         val rows=snapshot(key)
         val state=if(!enabled)"OFF" else if(System.currentTimeMillis()-lastAt in 0L..12000L)"YIG‘ILMOQDA" else "GRAFIK KUTILMOQDA"
-        return "MT5 LIVE "+state+" | "+key+" "+rows.size+"/750 sham | OCR namuna"+if(dropped>0)" | xato "+dropped else ""
+        return BrokerHistoryStore.liveSummary(key)+"\nOCR "+state+" | "+key+" "+rows.size+"/750 | "+reducer.progress()+if(dropped>0)" | xato "+dropped else ""
     }
 }
