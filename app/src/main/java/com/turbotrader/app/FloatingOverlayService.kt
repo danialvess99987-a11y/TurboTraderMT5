@@ -187,11 +187,11 @@ class FloatingOverlayService : Service() {
         radarTv = tv("🌐 8 aktiv Quant tahlili yuklanmoqda...", 10.5f, "#FACC15", true)
         msgTv = tv("APEX v18.0 tayyor — START bosing", 10.5f, "#E2E8F0").apply { setPadding(0, 2, 0, 8) }
 
-        screenTv = tv("SCREEN QUANT: KUTILMOQDA", 10f, "#94A3B8", true).apply {
+        screenTv = tv("QUANT PRO: KUTILMOQDA", 10f, "#94A3B8", true).apply {
             maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END
             maxWidth=(resources.displayMetrics.widthPixels-100).coerceAtLeast(120)
         }
-        screenReasonTv = tv("Ekran tahlili hali yo‘q", 9.5f, "#CBD5E1").apply {
+        screenReasonTv = tv("Raqamli tarix kutilmoqda", 9.5f, "#CBD5E1").apply {
             maxLines=2; ellipsize=android.text.TextUtils.TruncateAt.END
             maxWidth=(resources.displayMetrics.widthPixels-100).coerceAtLeast(120)
         }
@@ -287,7 +287,7 @@ class FloatingOverlayService : Service() {
                 val local=TurboEngine.brainMode==BrainMode.SCREEN_QUANT
                 screenTv.visibility=if(local) android.view.View.VISIBLE else android.view.View.GONE
                 screenReasonTv.visibility=if(local) android.view.View.VISIBLE else android.view.View.GONE
-                screenTv.text=if(local) "HYBRID QUANT | EKRAN | ${sig?.action ?: "WAIT"}" else ""
+                screenTv.text=if(local) "QUANT PRO | RAQAMLI | ${sig?.action ?: "WAIT"}" else ""
                 screenReasonTv.text=if(local) Mt5AccessibilityService.chartFitStatus+(sig?.let{String.format(Locale.US,"\nATR %.5f | ADX %.1f | EMA9 %.5f | EMA21 %.5f",it.atr,it.adx,it.ema9,it.ema21)}?:"") else ""
 
                 if (lastStartAppearance != run) {
@@ -302,7 +302,7 @@ class FloatingOverlayService : Service() {
                     BrainMode.SNIPER_REVERSAL -> "SNIPER"; BrainMode.SIGNAL_ONLY -> "SIGNAL"
                     BrainMode.PROFIT_VALIDATED -> "PROFIT"
                     BrainMode.SCALP_RESEARCH -> "SCALP X"
-                    BrainMode.SCREEN_QUANT -> "SCREEN QUANT"
+                    BrainMode.SCREEN_QUANT -> "QUANT PRO"
                 }
 
                 val tpOn = Mt5AccessibilityService.autoCloseEnabled

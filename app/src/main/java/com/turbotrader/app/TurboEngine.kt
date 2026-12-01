@@ -23,7 +23,7 @@ enum class BrainMode(val title: String) {
     SIGNAL_ONLY("👁 FAQAT SIGNAL (Qo‘lda bosish)"),
     PROFIT_VALIDATED("📊 PROFIT v7 (tarixiy tekshiruv + xarajat)"),
     SCALP_RESEARCH("🛡 SCALP X (tekshirilgan signal, avto-ochish yo‘q)"),
-    SCREEN_QUANT("SCREEN QUANT M5 (lokal matematik tahlil)")
+    SCREEN_QUANT("TURBO QUANT PRO (raqamli M1/M5/M15)")
 }
 
 enum class MarketRegime(val shortLabel: String) {
@@ -107,6 +107,20 @@ object MarketIntelEngine {
     private var consecutiveFailures = 0
 
     val latestPicks = ConcurrentHashMap<String, WebAssetPick>()
+    private val digitalReports = ConcurrentHashMap<String, DigitalQuant.Report>()
+    fun digitalReport(base:String)=digitalReports[normalizeBase(base)]
+    fun digitalSummary():String {
+        val now=System.currentTimeMillis()
+        val valid=digitalReports.values.count{DigitalQuant.fresh(it,now)}
+        val top=getTopPick()
+        return "QUANT PRO | yangi manba $valid/8 | "+(top?.let{"${it.baseSymbol} ${it.direction} ${it.score}/100"}?:"mos signal yo‘q")
+    }
+    private fun digitalPick(base:String,r:DigitalQuant.Report,now:Long):WebAssetPick? {
+        if(!DigitalQuant.fresh(r,now))return null
+        val i=r.indicators?:return null
+        return WebAssetPick(base,base+"m",r.score,r.side,i.atr/r.reference*100,i.rsi,i.adx,i.trend,i.trend>0,0,"DIGITAL",r.source,r.referenceAt,researchSummary=r.reason)
+    }
+    fun digitalCandidates():List<WebAssetPick>{val now=System.currentTimeMillis();return digitalReports.entries.mapNotNull{digitalPick(it.key,it.value,now)}}
     @Volatile var liveRecommendation = "🌐 8 aktiv Quant tahlili yuklanmoqda..."
     @Volatile var topWebBase = ""
     @Volatile var topWebSymbol = ""
@@ -130,6 +144,7 @@ object MarketIntelEngine {
 
     fun getPickFor(rawSym: String?): WebAssetPick? {
         val base = normalizeBase(rawSym)
+        if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT)return digitalReports[base]?.let{digitalPick(base,it,System.currentTimeMillis())}
         return if (base.isNotEmpty()) latestPicks[base]?.takeIf { isFresh(it) } else null
     }
 
@@ -143,7 +158,8 @@ object MarketIntelEngine {
 
     fun getTopPick(excludedBases: Set<String> = emptySet()): WebAssetPick? {
         val now = System.currentTimeMillis()
-        return latestPicks.values
+        val source=if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT)digitalCandidates() else latestPicks.values
+        return source
             .filter {
                 isFresh(it) && it.source !in setOf("MT5_HISTORY","MT5_LIVE_SAMPLED") && (it.direction.startsWith("BUY") || it.direction.startsWith("SELL")) && it.baseSymbol in ALLOWED_BASES &&
                     it.baseSymbol !in excludedBases &&
@@ -231,13 +247,14 @@ object MarketIntelEngine {
                     }
                 }
 
-                val waitMs = if (!isNetworkOnline) 6_000L else if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT) 8_000L else 25_000L
+                val waitMs = if (!isNetworkOnline) 6_000L else if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT) 12_000L else 25_000L
                 withTimeoutOrNull(waitMs) { wakeChannel.receive() }
             }
         }
     }
 
     private suspend fun refreshLiveMarket(): Boolean = coroutineScope {
+        if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT)return@coroutineScope refreshDigital()
         // Independent requests publish as soon as they complete; no clear/putAll gap.
         val requests = binancePairs.map { (s,b,m) ->
             async(Dispatchers.IO) { fetchBinance5m(s,b,m)?.also { publishPick(it) } }
@@ -245,6 +262,53 @@ object MarketIntelEngine {
             async(Dispatchers.IO) { fetchYahoo5m(s,b,m)?.also { publishPick(it) } }
         }
         requests.awaitAll().any { it != null }
+    }
+
+    // Public reference candles, no API key or paid service. Separate from legacy modes.
+    private fun digitalFeed(ticker:String,source:String,interval:Long):DigitalQuant.Feed?{
+        val tf=if(interval==DigitalQuant.M1)"1m" else "5m"
+        val urls=if(source=="BINANCE")listOf(
+            "https://data-api.binance.vision/api/v3/klines?symbol=$ticker&interval=$tf&limit=320",
+            "https://api.binance.com/api/v3/klines?symbol=$ticker&interval=$tf&limit=320")
+        else listOf("https://query1.finance.yahoo.com/v8/finance/chart/$ticker?interval=$tf&range="+if(tf=="1m")"1d" else "5d")
+        for(url in urls){
+            val raw=httpGet(url)?:continue
+            try{
+                val bars=mutableListOf<DigitalQuant.Bar>()
+                if(source=="BINANCE"){
+                    val a=JSONArray(raw)
+                    for(j in 0 until a.length()){
+                        val r=a.getJSONArray(j)
+                        bars.add(DigitalQuant.Bar(r.optLong(0),r.optDouble(1),r.optDouble(2),r.optDouble(3),r.optDouble(4)))
+                    }
+                }else{
+                    val r=JSONObject(raw).optJSONObject("chart")?.optJSONArray("result")?.optJSONObject(0)?:continue
+                    val ts=r.optJSONArray("timestamp")?:continue
+                    val q=r.optJSONObject("indicators")?.optJSONArray("quote")?.optJSONObject(0)?:continue
+                    val o=q.optJSONArray("open")?:continue;val h=q.optJSONArray("high")?:continue
+                    val l=q.optJSONArray("low")?:continue;val cl=q.optJSONArray("close")?:continue
+                    for(j in 0 until ts.length()){
+                        if(o.isNull(j)||h.isNull(j)||l.isNull(j)||cl.isNull(j))continue
+                        bars.add(DigitalQuant.Bar(ts.optLong(j)*1000L,o.optDouble(j),h.optDouble(j),l.optDouble(j),cl.optDouble(j)))
+                    }
+                }
+                if(bars.size>=30)return DigitalQuant.Feed(bars.sortedBy{it.at},interval,System.currentTimeMillis())
+            }catch(_:Exception){}
+        }
+        return null
+    }
+    private suspend fun refreshDigital():Boolean=coroutineScope{
+        val assets=binancePairs.map{Triple(it.first,it.second,"BINANCE")}+yahooPairs.map{Triple(it.first,it.second,"YAHOO")}
+        assets.map{(ticker,base,source)->async(Dispatchers.IO){
+            val a=async{digitalFeed(ticker,source,DigitalQuant.M1)}
+            val b=async{digitalFeed(ticker,source,DigitalQuant.M5)}
+            val one=a.await();val five=b.await()
+            if(one!=null&&five!=null){
+                val r=DigitalQuant.analyze(source,one,five,System.currentTimeMillis())
+                digitalReports[base]=r
+                true
+            }else{digitalReports.remove(base);false}
+        }}.awaitAll().any{it}
     }
 
     @Synchronized private fun publishPick(pick: WebAssetPick) {
@@ -647,8 +711,7 @@ object TurboEngine {
 
     fun getBestRecommendation(): String {
         if (brainMode == BrainMode.SCREEN_QUANT) {
-            val p=MarketIntelEngine.getTopPick()
-            return if(!MarketIntelEngine.isNetworkOnline) "NET: aloqa kutilmoqda" else p?.let{"NET: ${it.mt5Symbol} ${it.direction} ${it.score}/100 | ${it.source}"} ?: "NET: 8 aktiv | yangi signal yo‘q"
+            return if(!MarketIntelEngine.isNetworkOnline) "QUANT PRO: internet aloqa kutilmoqda" else MarketIntelEngine.digitalSummary()
         }
         if (brainMode == BrainMode.SCALP_RESEARCH) {
             val now=System.currentTimeMillis()
@@ -757,11 +820,16 @@ object TurboEngine {
         }
 
         if (brainMode == BrainMode.SCREEN_QUANT) {
-            val r=ScreenChartResearch.result(curSym,curTf,cBid,cAsk,nowMs)
+            val r=MarketIntelEngine.digitalReport(baseSym)
+            val i=r?.indicators
+            val dec=DigitalQuant.brokerCheck(r,cBid,cAsk,nowMs,minConfidenceThreshold)
             val lotOk=lot>0.0 && OrderBatchPolicy.allows(lot,Mt5AccessibilityService.ordersPerSignal,maxAllowedLot)
-            val action=if(!lotOk) "LOT_BLOCKED" else if(r.score>=minConfidenceThreshold) r.action else "WAIT"
-            val reg=when(r.trend){1->MarketRegime.STRONG_UP;-1->MarketRegime.STRONG_DOWN;else->MarketRegime.RANGING}
-            return ExnessSignal(curSym,curTf,lot,cBid,cAsk,spread,r.ema9,r.ema21,r.ema21,r.rsi,50.0,50.0,0.5,r.macd,r.atr,r.support,r.resistance,50,reg,r.score,if(!lotOk) "LOT LIMIT: "+Mt5AccessibilityService.ordersPerSignal+"x"+lot+" > "+maxAllowedLot+" | "+r.reason else if(r.action in listOf("BUY","SELL") && r.score<minConfidenceThreshold) "Ball ${r.score}/$minConfidenceThreshold | "+r.reason else r.reason,r.count,30,action,adx=r.adx,strategyTag="SCREEN QUANT")
+            val action=if(!lotOk)"LOT_BLOCKED" else if(curTf!="M5")"WAIT" else dec.side
+            val reg=when(i?.trend){1->MarketRegime.STRONG_UP;-1->MarketRegime.STRONG_DOWN;else->MarketRegime.RANGING}
+            return ExnessSignal(curSym,curTf,lot,cBid,cAsk,spread,i?.fast?:0.0,i?.slow?:0.0,i?.long?:0.0,
+                i?.rsi?:50.0,50.0,50.0,i?.bb?:.5,i?.macd?:0.0,i?.atr?:0.0,i?.low?:0.0,i?.high?:0.0,0,
+                reg,r?.score?:0,if(!lotOk)"LOT LIMIT: "+Mt5AccessibilityService.ordersPerSignal+"x"+lot+" > "+maxAllowedLot else dec.reason,
+                r?.m5?:0,90,action,adx=i?.adx?:0.0,strategyTag="QUANT PRO")
         }
         synchronized(m) {
             if (m.prices.size >= 3) {

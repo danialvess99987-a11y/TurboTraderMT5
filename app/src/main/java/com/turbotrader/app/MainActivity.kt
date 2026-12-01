@@ -58,8 +58,8 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("TurboTrader X v9.18 AUTO-FIT VISION", 22f, "#00E676", true, Gravity.CENTER))
-        root.addView(label("M5 | 7 STRATEGIYA | INTERNET + SCREEN QUANT", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
+        root.addView(label("TurboTrader X v9.19 QUANT PRO", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("M5 | 7 STRATEGIYA | DIGITAL QUANT PRO", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -93,7 +93,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
-        card.addView(label("SCREEN QUANT: internet 8 aktivdan signal tanlaydi; MT5 M5 ekranidagi EMA/RSI/MACD/ATR/ADX tasdiqlasa avtomatik BUY/SELL. GPT yo‘q. Grafik narxlari piksel taxmini.",11f,"#CBD5E1"))
+        card.addView(label("QUANT PRO: 8 aktiv raqamli M1/M5/M15 OHLC, EMA/RSI/MACD/ATR/ADX/Bollinger. MT5 BID/ASK/lot tekshiriladi. Grafik masshtabi talab qilinmaydi. Manba broker narxidan farqlanishi mumkin.",11f,"#CBD5E1"))
         screenResult=label("MT5 grafik kutilmoqda",11f,"#CBD5E1")
         card.addView(screenResult)
         card.addView(gap())
@@ -238,7 +238,7 @@ class MainActivity : AppCompatActivity() {
                 batchSpinner.isEnabled=true
                 batchSummary.text=String.format(Locale.US,"Keyingi signal: %dx | jami TP +$%.2f / SL -$%.2f",configuredCount,
                     Mt5AccessibilityService.takeProfitUsd*configuredCount,Mt5AccessibilityService.stopLossUsd*configuredCount)
-                screenResult.text=Mt5AccessibilityService.chartFitStatus+"\n"+ScreenChartResearch.summary(Mt5AccessibilityService.latestSignal?.symbol.orEmpty())
+                screenResult.text=Mt5AccessibilityService.chartFitStatus
                 delay(600)
             }
         }
