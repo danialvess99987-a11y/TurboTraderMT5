@@ -1,0 +1,17 @@
+name: GPT advisor gateway offline validation
+on:
+  push:
+    branches: [ 'pro/fusion-gpt-advisor' ]
+    paths: [ 'gateway/**', '.github/workflows/gpt-gateway.yml' ]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline tests (no API calls)
+        run: python3 -m unittest discover -s gateway -p 'test_*.py' -v
