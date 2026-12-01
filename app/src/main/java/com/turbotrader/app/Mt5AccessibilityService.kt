@@ -606,13 +606,26 @@ class Mt5AccessibilityService : AccessibilityService() {
     // PopupWindow / Dropdown ochilganda ham MT5 oynasini hech qachon yo'qotmaslik!
     private fun findActiveAppRoot(): AccessibilityNodeInfo? {
         val active = try { rootInActiveWindow } catch (_: Exception) { null }
-        // Prefer the top application window, not a background MT5 window.
-
         try {
             val allWins = windows ?: emptyList()
-            val topApp = allWins.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root != null }
-                .maxByOrNull { it.layer }
-            if (topApp?.root != null) return topApp.root
+            val topApp = allWins.filter {
+                it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root != null
+            }.maxByOrNull { it.layer } ?: return active
+            val foreground = topApp.root ?: return active
+            val foregroundPkg = foreground.packageName?.toString().orEmpty()
+            // Never select an MT5 window behind another foreground application.
+            if (!isMetaTraderPkg(foregroundPkg)) return foreground
+            // When MT5 owns the foreground, its popup/dropdown may be layered
+            // above the chart. Prefer the highest MT5-owned window at or above
+            // the foreground app layer, without including our floating overlay.
+            val topMt5 = allWins.asSequence().filter { it.layer >= topApp.layer }
+                .mapNotNull { win ->
+                    val root = win.root ?: return@mapNotNull null
+                    if (isMetaTraderPkg(root.packageName?.toString().orEmpty())) {
+                        win.layer to root
+                    } else null
+                }.maxByOrNull { it.first }
+            return topMt5?.second ?: foreground
         } catch (_: Exception) {}
         return active
     }
