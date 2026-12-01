@@ -68,6 +68,8 @@ class FloatingOverlayService : Service() {
     private lateinit var indTv: TextView
     private lateinit var radarTv: TextView
     private lateinit var msgTv: TextView
+    private lateinit var gptTv: TextView
+    private lateinit var gptReasonTv: TextView
     private lateinit var startBtn: Button
     private lateinit var modeBtn: Button
     private lateinit var tpBtn: Button
@@ -86,6 +88,7 @@ class FloatingOverlayService : Service() {
         activeInstance = this
         MarketIntelEngine.bindNetworkMonitor(applicationContext)
         MarketIntelEngine.start()
+        GptAdvisorSession.bind(applicationContext)
         startNotif()
         buildUi()
         startLoop()
@@ -184,6 +187,15 @@ class FloatingOverlayService : Service() {
         radarTv = tv("🌐 8 aktiv Quant tahlili yuklanmoqda...", 10.5f, "#FACC15", true)
         msgTv = tv("APEX v18.0 tayyor — START bosing", 10.5f, "#E2E8F0").apply { setPadding(0, 2, 0, 8) }
 
+        gptTv = tv("GPT: TEKSHIRILMOQDA", 10f, "#94A3B8", true).apply {
+            maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END
+            maxWidth=(resources.displayMetrics.widthPixels-100).coerceAtLeast(120)
+        }
+        gptReasonTv = tv("GPT: tahlil hali yo‘q", 9.5f, "#CBD5E1").apply {
+            maxLines=2; ellipsize=android.text.TextUtils.TruncateAt.END
+            maxWidth=(resources.displayMetrics.widthPixels-100).coerceAtLeast(120)
+        }
+
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         startBtn = miniBtn("▶ START", "#00E676", Color.BLACK) {
             val next = !Mt5AccessibilityService.isTurboRunning
@@ -202,7 +214,7 @@ class FloatingOverlayService : Service() {
         }
 
         row.addView(startBtn); row.addView(space(8)); row.addView(modeBtn); row.addView(space(8)); row.addView(tpBtn)
-        listOf(priceTv, tpSlTv, indTv, radarTv, msgTv, row).forEach { body.addView(it) }
+        listOf(priceTv, tpSlTv, indTv, radarTv, gptTv, gptReasonTv, msgTv, row).forEach { body.addView(it) }
         rootView.addView(header); rootView.addView(body)
         wm.addView(rootView, params)
         rootView.post { updateBounds() }
@@ -268,6 +280,10 @@ class FloatingOverlayService : Service() {
 
                 radarTv.text = TurboEngine.getBestRecommendation()
                 msgTv.text = Mt5AccessibilityService.lastStatusMsg
+                val gpt=GptAdvisorSession.panel(sig?.symbol)
+                if(gptTv.text.toString()!=gpt.line)gptTv.text=gpt.line
+                if(gptReasonTv.text.toString()!=gpt.detail)gptReasonTv.text=gpt.detail
+                gptTv.setTextColor(Color.parseColor(if(gpt.online) "#38BDF8" else "#FACC15"))
 
                 if (lastStartAppearance != run) {
                     startBtn.text = if (run) "■ STOP" else "▶ START"

@@ -14,9 +14,38 @@ object GptAdvisorSession {
     @Volatile private var review:GptReview?=null
     private var generation=0L
     private var lastRequestElapsed:Long?=null
+    @Volatile private var configured=false
+    @Volatile private var link:GptLink?=null
+    @Volatile private var analysis:GptPanelAnalysis?=null
+    @Volatile private var lastStatusCheck:Long?=null
+    @Synchronized fun panel(symbol:String?):GptPanelText {
+        val base=MarketIntelEngine.normalizeBase(symbol)
+        val allowed=gate && GptDecisionPolicy.allows(currentSnapshot(base),review,System.currentTimeMillis())
+        return GptPanelPolicy.render(configured,link,SystemClock.elapsedRealtime(),gate,allowed,analysis,base)
+    }
+    private fun refreshStatus(c:GptGatewayConfig):String {
+        val now=SystemClock.elapsedRealtime()
+        lastStatusCheck=now
+        val version=synchronized(this){generation}
+        var usage:GptUsage?=null
+        val text=GptResearchClient.status(c){usage=it}
+        synchronized(this){
+            if(generation==version)link=GptLink(usage,SystemClock.elapsedRealtime())
+        }
+        return text
+    }
+    private suspend fun pollStatus(){
+        if(!lock.tryLock())return
+        try{
+            val c=ctx?.let{GptGatewayStore.load(it)}
+            configured=c!=null
+            if(c!=null)refreshStatus(c)
+            else link=null
+        }finally{lock.unlock()}
+    }
     fun gateEnabled()=gate
     @Synchronized fun setGate(enabled:Boolean){gate=enabled;review=null;generation++}
-    @Synchronized fun invalidate(){review=null;generation++}
+    @Synchronized fun invalidate(){review=null;link=null;analysis=null;lastStatusCheck=null;generation++}
     @Volatile var result="GPT: sozlanmagan"
         private set
     private var lastAuto:Long?=null
@@ -24,7 +53,8 @@ object GptAdvisorSession {
     @Synchronized fun bind(context:Context){
         if(ctx!=null)return
         ctx=context.applicationContext
-        if(GptGatewayStore.load(context)!=null)result="GPT: sozlamalar saqlangan"
+        configured=GptGatewayStore.load(context)!=null
+        if(configured)result="GPT: sozlamalar saqlangan"
         scope.launch {
             while(isActive){
                 if(automatic && !gate && Mt5AccessibilityService.isTurboRunning){
@@ -39,6 +69,8 @@ object GptAdvisorSession {
                         }
                     }
                 }
+                val checked=lastStatusCheck
+                if(Mt5AccessibilityService.isTurboRunning && (checked==null || SystemClock.elapsedRealtime()-checked>=60000L))pollStatus()
                 delay(15000)
             }
         }
@@ -58,10 +90,11 @@ object GptAdvisorSession {
         if(!lock.tryLock())return@launch
         try{
             val c=ctx?.let{GptGatewayStore.load(it)}
-            result=if(c==null)"GPT: avval sozlamalarni saqlang" else GptResearchClient.status(c)
+            configured=c!=null
+            result=if(c==null)"GPT: avval sozlamalarni saqlang" else refreshStatus(c)
         }finally{lock.unlock()}
     }}
-    fun reset(){automatic=false;invalidate();ctx?.let{GptGatewayStore.clear(it)};result="GPT: sozlamalar o‘chirildi"}
+    fun reset(){automatic=false;configured=false;invalidate();ctx?.let{GptGatewayStore.clear(it)};result="GPT: sozlamalar o‘chirildi"}
     private fun currentSnapshot(base:String):GptResearchSnapshot? {
         val p=MarketIntelEngine.getPickFor(base)?:return null
         return GptResearchSnapshot(p.baseSymbol,p.observedAtMs,p.score,p.atrPct,p.rsi,p.adx,p.superTrendDir)
@@ -88,7 +121,11 @@ object GptAdvisorSession {
             val c=ctx?.let{GptGatewayStore.load(it)}
             if(c==null){result="GPT: avval sozlamalarni saqlang";return}
             result="GPT: "+s.symbol+" tahlil..."
-            val message=GptResearchClient.analyze(c.endpoint,c.token,s){assessment->
+            val analysisGeneration=synchronized(this){generation}
+            val message=GptResearchClient.analyze(c.endpoint,c.token,s){assessment,reason->
+                synchronized(this){
+                    if(generation==analysisGeneration)analysis=GptPanelAnalysis(s.symbol,assessment,reason,SystemClock.elapsedRealtime())
+                }
                 if(version!=null)synchronized(this){
                     if(gate && generation==version && s.valid(System.currentTimeMillis())){
                         review=GptReview(s,assessment,System.currentTimeMillis())
@@ -96,6 +133,8 @@ object GptAdvisorSession {
                 }
             }
             result=s.symbol+" | "+message
+            // Read-only status refresh after each attempt; never another paid request.
+            if(synchronized(this){generation==analysisGeneration})refreshStatus(c)
         }finally{lock.unlock()}
     }
 }

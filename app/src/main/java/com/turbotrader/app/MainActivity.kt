@@ -44,7 +44,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("TurboTrader X v9.3 Fusion GPT Lab", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("TurboTrader X v9.4 Fusion GPT Lab", 22f, "#00E676", true, Gravity.CENTER))
         root.addView(label("M5/M15/H1 | 9 STRATEGIYA | FUSION LAB", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {

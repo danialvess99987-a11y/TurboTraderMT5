@@ -7,7 +7,7 @@ import javax.net.ssl.HttpsURLConnection
 
 /** Explicit one-shot HTTPS gateway. No OpenAI API key, background job or order access. */
 object GptResearchClient {
-    fun status(cfg:GptGatewayConfig):String {
+    fun status(cfg:GptGatewayConfig, onUsage:(GptUsage)->Unit = {}):String {
         val u=GptResearchPolicy.gatewayUrl(cfg.endpoint)?:return "GPT: HTTPS manzil noto‘g‘ri"
         if(!GptResearchPolicy.validToken(cfg.token))return "GPT: token noto‘g‘ri"
         var connection:HttpsURLConnection?=null
@@ -27,13 +27,16 @@ object GptResearchClient {
             }
             val j=JSONObject(String(bytes,Charsets.UTF_8))
             if(j.getString("model")!="gpt-5.4-mini" || j.getString("status")!="ready")return "GPT: gateway kontrakti noto‘g‘ri"
+            val usage=GptUsage(j.getInt("daily_calls"),j.getInt("daily_limit"),j.getLong("input_tokens"),j.getLong("output_tokens"))
+            if(!usage.valid())return "GPT: hisoblagich kontrakti noto‘g‘ri"
+            onUsage(usage)
             "Gateway: ULANDI | GPT-5.4 mini\nBugun: "+j.getInt("daily_calls")+"/"+j.getInt("daily_limit")+
                 " so‘rov | jami kirish "+j.getLong("input_tokens")+" / chiqish "+j.getLong("output_tokens")+" token\nAPI pullik tahlil alohida tekshiriladi."
         }catch(_:Exception){"GPT: aloqa xatosi — Tailscale va URL ni tekshiring"}
         finally{connection?.disconnect()}
     }
 
-    fun analyze(endpoint:String, sessionToken:String, data:GptResearchSnapshot, onAssessment:(GptAssessment)->Unit = {}):String {
+    fun analyze(endpoint:String, sessionToken:String, data:GptResearchSnapshot, onAssessment:(GptAssessment,String)->Unit = {_,_->}):String {
         val url=GptResearchPolicy.gatewayUrl(endpoint) ?: return "GPT: HTTPS manzil noto‘g‘ri"
         if(sessionToken.length !in 24..256 || sessionToken.startsWith("sk-") ||
             !sessionToken.all{it.isLetterOrDigit()||it in "-_."})return "GPT: gateway ruxsat tokeni noto‘g‘ri"
@@ -74,7 +77,7 @@ object GptResearchClient {
             val reason=response.getString("reason")
             if(status !in setOf("INSUFFICIENT","CAUTION","REVIEW") || reason.length !in 1..600)
                 return "GPT: javob kontraktga mos emas"
-            onAssessment(GptAssessment.valueOf(status))
+            onAssessment(GptAssessment.valueOf(status),reason)
             "GPT tadqiqot: "+status+"\n"+reason+"\nBroker signali yoki savdo buyrug‘i emas."
         } catch(_:Exception) {
             "GPT: aloqa yoki javob xatosi"
