@@ -10,7 +10,8 @@ import tempfile
 import csv
 import io
 import urllib.request
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Lock
 from pathlib import Path
 
 MODEL = "gpt-5.4-mini"
@@ -22,7 +23,7 @@ MAX_OUTPUT = 256
 # Conservative local request reservation, not a provider billing guarantee.
 DAILY_CALLS = 20
 LIFETIME_CALLS = 1000
-INTERVAL = 60
+INTERVAL = 6
 SCHEMA = {"type":"object","properties":{"assessment":{"type":"string","enum":["INSUFFICIENT","CAUTION","REVIEW"]},
          "reason":{"type":"string"}},"required":["assessment","reason"],"additionalProperties":False}
 INSTRUCTIONS = ("You are an Uzbek-language quantitative research reviewer. The input is a public reference, operator-supplied MT5 history, sampled MT5 screen quotes (incomplete, OCR-derived), or mt5_screen_visual (approximate visible chart pixels, no verified timestamps; advisory only), "
@@ -250,6 +251,8 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,TypeError,OverflowError,OSError):
             return self.reply(400,{"error":"invalid snapshot"})
         now=int(time.time())
+        if not self.server.analysis_lock.acquire(blocking=False):
+            return self.reply(429,{"error":"analysis in progress"})
         try:
             if not self.server.budget.reserve(now):
                 return self.reply(429,{"error":"budget or interval"})
@@ -258,6 +261,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             # Do not expose API error bodies, prompts, credentials, or headers.
             return self.reply(502,{"error":"analysis unavailable"})
+        finally:
+            self.server.analysis_lock.release()
         return self.reply(200,result)
 
 def main():
@@ -270,8 +275,9 @@ def main():
     state.mkdir(parents=True,exist_ok=True,mode=0o700)
     if state.is_symlink() or state.stat().st_uid!=os.getuid() or state.stat().st_mode&0o077:
         raise SystemExit("State directory must be private")
-    server=HTTPServer(("127.0.0.1",8765),Handler)
+    server=ThreadingHTTPServer(("127.0.0.1",8765),Handler)
     server.key,server.token,server.budget=key,token,Budget(state/"budget.sqlite3")
+    server.analysis_lock=Lock()
     history_token=os.environ.get("TURBO_HISTORY_WRITE_TOKEN","")
     if history_token and (not re.fullmatch(r"[A-Za-z0-9_.-]{32,128}",history_token) or history_token==token or history_token.startswith("sk-")):
         raise SystemExit("Invalid history writer token")

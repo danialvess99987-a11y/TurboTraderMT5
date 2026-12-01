@@ -1,7 +1,7 @@
 name: GPT advisor gateway offline validation
 on:
   push:
-    branches: [ 'pro/fusion-gpt-advisor' ]
+    branches: [ 'pro/fusion-gpt-advisor', 'pro/gpt-fast-v912' ]
     paths: [ 'gateway/**', '.github/workflows/gpt-gateway.yml' ]
   workflow_dispatch:
 permissions:

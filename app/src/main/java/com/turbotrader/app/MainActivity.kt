@@ -129,7 +129,7 @@ class MainActivity : AppCompatActivity() {
         card.addView(actionBtn("ULANISHNI TEKSHIRISH (bepul)", "#334155", Color.WHITE) { GptAdvisorSession.test() })
         card.addView(actionBtn("GPT TAHLIL", "#334155", Color.WHITE) { GptAdvisorSession.manual() })
         val autoSwitch=Switch(this).apply{
-            text="Avtomatik GPT tadqiqoti (robot faol, har 5 daqiqada ko‘pi bilan)"
+            text="Avtomatik GPT tadqiqoti (robot faol, har 30 soniyada yangi ma’lumot tekshiruvi)"
             textSize=13f;setTextColor(Color.WHITE);isChecked=GptAdvisorSession.automatic
             setOnCheckedChangeListener{_,checked->GptAdvisorSession.automatic=checked}
         }

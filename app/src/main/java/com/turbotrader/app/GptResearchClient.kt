@@ -41,15 +41,15 @@ object GptResearchClient {
         if(sessionToken.length !in 24..256 || sessionToken.startsWith("sk-") ||
             !sessionToken.all{it.isLetterOrDigit()||it in "-_."})return "GPT: gateway ruxsat tokeni noto‘g‘ri"
         if(!data.valid(System.currentTimeMillis()))return "GPT: yangi ma’lumot yo‘q"
-        if(!GptResearchPolicy.reserve(android.os.SystemClock.elapsedRealtime()))return "GPT: kamida 60 soniya tanaffus"
+        if(!GptResearchPolicy.reserve(android.os.SystemClock.elapsedRealtime()))return "GPT: kamida 6 soniya tanaffus"
         var connection:HttpsURLConnection?=null
         return try {
             val c=url.openConnection() as HttpsURLConnection
             connection=c
             c.instanceFollowRedirects=false
             c.requestMethod="POST"
-            c.connectTimeout=8000
-            c.readTimeout=25000
+            c.connectTimeout=4000
+            c.readTimeout=20000
             c.doOutput=true
             c.setRequestProperty("Authorization","Bearer "+sessionToken)
             c.setRequestProperty("Content-Type","application/json")

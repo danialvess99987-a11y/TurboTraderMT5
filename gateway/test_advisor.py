@@ -41,8 +41,8 @@ class GatewayTests(unittest.TestCase):
             with patch.object(g,"DAILY_CALLS",2),patch.object(g,"LIFETIME_CALLS",3):
                 b=g.Budget(p)
                 self.assertTrue(b.reserve(86400))
-                self.assertFalse(g.Budget(p).reserve(86459))
-                self.assertTrue(b.reserve(86460))
+                self.assertFalse(g.Budget(p).reserve(86405))
+                self.assertTrue(b.reserve(86406))
                 self.assertFalse(b.reserve(86520))
                 self.assertTrue(b.reserve(172800))
                 self.assertFalse(g.Budget(p).reserve(259200))

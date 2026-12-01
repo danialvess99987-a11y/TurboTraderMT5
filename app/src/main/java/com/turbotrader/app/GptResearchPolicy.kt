@@ -19,7 +19,7 @@ object GptResearchPolicy {
     private var previous:Long?=null
     @Synchronized fun reserve(now:Long):Boolean {
         val p=previous
-        if(now<0 || (p!=null && (now<p || now-p<60_000L)))return false
+        if(now<0 || (p!=null && (now<p || now-p<GptFastTiming.REQUEST_MS)))return false
         previous=now
         return true
     }
