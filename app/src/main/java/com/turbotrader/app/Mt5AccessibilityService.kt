@@ -340,10 +340,11 @@ class Mt5AccessibilityService : AccessibilityService() {
 
         try {
             val allWins = windows ?: emptyList()
-            val mt5Win = allWins.firstOrNull { w ->
+            // Prefer the visible topmost MT5 window (dialog/dropdown) over a lower-layer chart.
+            val mt5Win = allWins.filter { w ->
                 val p = w.root?.packageName?.toString() ?: ""
                 isMetaTraderPkg(p)
-            }
+            }.maxByOrNull { it.layer }
             if (mt5Win?.root != null) return mt5Win.root
 
             val topApp = allWins.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root != null }
