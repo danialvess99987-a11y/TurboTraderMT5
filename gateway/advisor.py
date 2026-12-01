@@ -131,6 +131,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control","no-store")
         self.end_headers()
         self.wfile.write(body)
+    def do_GET(self):
+        if self.path!="/healthz":
+            return self.reply(404,{"error":"not found"})
+        return self.reply(200,{"status":"ready","model":MODEL,"paid_api_verified":False})
     def do_POST(self):
         if self.path!="/v1/analysis":
             return self.reply(404,{"error":"not found"})

@@ -1,0 +1,24 @@
+[Unit]
+Description=TurboTrader phone GPT advisory gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=turbogpt
+WorkingDirectory=/opt/turbotrader-gpt
+EnvironmentFile=/etc/turbotrader-gpt/private.env
+ExecStart=/usr/bin/python3 -m gateway.advisor
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/turbotrader-gpt
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

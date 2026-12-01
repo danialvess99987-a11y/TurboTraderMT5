@@ -15,3 +15,5 @@ jobs:
           persist-credentials: false
       - name: Offline tests (no API calls)
         run: python3 -m unittest discover -s gateway -p 'test_*.py' -v
+      - name: Validate installer syntax
+        run: bash -n gateway/install-private.sh
