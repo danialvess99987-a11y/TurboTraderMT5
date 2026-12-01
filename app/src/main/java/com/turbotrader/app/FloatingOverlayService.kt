@@ -280,7 +280,7 @@ class FloatingOverlayService : Service() {
                 }
                 tpSlTv.setTextColor(Color.parseColor(if (run && Mt5AccessibilityService.autoCloseEnabled) "#4ADE80" else "#94A3B8"))
 
-                radarTv.text = TurboEngine.getBestRecommendation()
+                radarTv.text = if(TurboEngine.brainMode==BrainMode.GPT_STRATEGY) LiveMt5History.summary(sig?.symbol) else TurboEngine.getBestRecommendation()
                 msgTv.text = Mt5AccessibilityService.lastStatusMsg
                 val gpt=GptAdvisorSession.panel(sig?.symbol)
                 if(gptTv.text.toString()!=gpt.line)gptTv.text=gpt.line

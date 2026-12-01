@@ -25,7 +25,7 @@ LIFETIME_CALLS = 1000
 INTERVAL = 60
 SCHEMA = {"type":"object","properties":{"assessment":{"type":"string","enum":["INSUFFICIENT","CAUTION","REVIEW"]},
          "reason":{"type":"string"}},"required":["assessment","reason"],"additionalProperties":False}
-INSTRUCTIONS = ("You are an Uzbek-language quantitative research reviewer. The input is either a public reference or operator-supplied MT5 historical snapshot, "
+INSTRUCTIONS = ("You are an Uzbek-language quantitative research reviewer. The input is a public reference, operator-supplied MT5 history, or sampled MT5 screen quotes (incomplete, OCR-derived), "
     "not independently verified broker data or fills. Assess data adequacy, conflicting indicators, and uncertainty. "
     "Never invent live prices, strategy performance, or news. Do not issue buy/sell instructions, "
     "targets, position sizes, or trading orders. Explain briefly in Uzbek; reason at most 600 characters.")
@@ -44,7 +44,7 @@ def validate(raw, now_ms):
     if not isinstance(raw,bytes) or not 0<len(raw)<=MAX_REQUEST:
         raise ValueError("request size")
     p=decode(raw)
-    if type(p) is not dict or set(p)!=FIELDS or type(p["version"]) is not int or p["version"]!=1 or p["source"] not in ("public_reference_not_broker","mt5_history_operator_supplied"):
+    if type(p) is not dict or set(p)!=FIELDS or type(p["version"]) is not int or p["version"]!=1 or p["source"] not in ("public_reference_not_broker","mt5_history_operator_supplied","mt5_screen_sampled"):
         raise ValueError("schema")
     if type(p["symbol"]) is not str or p["symbol"] not in SYMBOLS:
         raise ValueError("symbol")

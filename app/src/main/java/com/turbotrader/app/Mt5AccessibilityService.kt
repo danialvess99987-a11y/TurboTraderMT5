@@ -170,6 +170,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         activeOrderCount = ordersPerSignal
         LocalLearningJournal.bind(applicationContext)
         BrokerHistoryStore.bind(applicationContext)
+        LiveMt5History.bind(applicationContext)
         BrokerObservationLog.bind(applicationContext)
         MarketIntelEngine.bindNetworkMonitor(applicationContext)
         MarketIntelEngine.start()
@@ -495,12 +496,16 @@ class Mt5AccessibilityService : AccessibilityService() {
                     frameLatency.record(elapsed)
                     visionMetrics = frameLatency.summary()
                     if(BrokerHistoryStore.collecting && !isTurboRunning){
+                        LiveMt5History.interrupt()
                         if(header!=null)BrokerHistoryStore.observe(header.symbol,header.timeframe,fullTask.result.textBlocks.map{it.text},frameStartedAt)
                         screenContextLabel="MT5 TARIX O‘QISH (STOP)"
                         lastStatusMsg=BrokerHistoryStore.summary(header?.symbol)
                         return@addOnCompleteListener
                     }
                     analyzeVision(fullTask.result, frame, frame.width, frame.height, 1f, wasXRay, pkg, visibleNodes, header, quote, values[5], fastOcr)
+                    if(header!=null && quote!=null && currentScreen==Mt5Screen.CHART && !fastOcr && closeStage==CloseStage.IDLE && switchStage==SwitchStage.IDLE){
+                        LiveMt5History.offer(header.symbol,header.timeframe,frameStartedAt,quote.bid,quote.ask)
+                    }else LiveMt5History.interrupt()
                     if (header != null && quote != null && currentScreen == Mt5Screen.CHART) {
                         screenInsightLine = "${header.symbol} ${header.timeframe} | ${elapsed}ms | $captureMode"
                     }
@@ -868,7 +873,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             val (symClosed, _, _) = extractChartHeaderSymbol(nodes, boxes, w, h)
             val closedBase = MarketIntelEngine.normalizeBase(symClosed ?: lastObservedChartSym)
             if (closedBase.isNotEmpty()) unavailableBases[closedBase] = System.currentTimeMillis() + 300_000L
-            if (VisionGuard.AUTOMATED_EXECUTION && isTurboRunning && autoSwitchAssetEnabled && screen == Mt5Screen.CHART && !positionsLockedInMemory) {
+            if (VisionGuard.AUTOMATED_EXECUTION && isTurboRunning && TurboEngine.brainMode!=BrainMode.GPT_STRATEGY && autoSwitchAssetEnabled && screen == Mt5Screen.CHART && !positionsLockedInMemory) {
                 if (tryStartAutoSwitch(closedBase, 0, forceLeaveCurrent = true)) {
                     needXRayNextScan = true
                     runAssetSwitchFlow(nodes, boxes, dropSyms, w, h, screen, regionalHeader)
@@ -885,7 +890,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 val allowedCnt = dropSyms.count { MarketIntelEngine.isAllowedAsset(it.text) }
                 screenContextLabel = "AKTIV RO‘YXATI"
                 screenInsightLine = "Ko‘rinmoqda: ${dropSyms.size} ta ($allowedCnt tasi 8-ro‘yxatda)"
-                if (isTurboRunning && autoSwitchAssetEnabled && !positionsLockedInMemory) {
+                if (isTurboRunning && TurboEngine.brainMode!=BrainMode.GPT_STRATEGY && autoSwitchAssetEnabled && !positionsLockedInMemory) {
                     val curBase = VisionGuard.exactBase(regionalHeader?.symbol ?: lastObservedChartSym).orEmpty()
                     if (tryStartAutoSwitch(curBase, 0, forceLeaveCurrent = true)) {
                         runAssetSwitchFlow(nodes, boxes, dropSyms, w, h, screen, regionalHeader)
@@ -1194,7 +1199,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
         val curBase = MarketIntelEngine.normalizeBase(sym)
         val candidate = MarketIntelEngine.getTopPick(unavailableBases.filterValues { it > nowMs }.keys)
-        val route = QuantCoordinator.route(autoSwitchAssetEnabled, curBase,
+        val route = QuantCoordinator.route(autoSwitchAssetEnabled && TurboEngine.brainMode!=BrainMode.GPT_STRATEGY, curBase,
             candidate?.let { QuantCoordinator.Candidate(it.baseSymbol,it.direction,it.score) },
             sig.action, lockedNow, waitUntilPositionsClosed)
         when (route) {
@@ -1317,7 +1322,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         nodes: List<NodeInfo>, boxes: List<OcrBox>, dropSyms: List<OcrBox>, w: Int, h: Int, screen: Mt5Screen,
         regionalHeader: VisionGuard.Header? = null
     ) {
-        if (!isTurboRunning || !autoSwitchAssetEnabled || (waitUntilPositionsClosed && positionsLockedInMemory)) {
+        if (!isTurboRunning || !autoSwitchAssetEnabled || TurboEngine.brainMode==BrainMode.GPT_STRATEGY || (waitUntilPositionsClosed && positionsLockedInMemory)) {
             resetSwitch()
             return
         }

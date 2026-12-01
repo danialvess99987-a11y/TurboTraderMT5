@@ -47,6 +47,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         BrokerObservationLog.bind(applicationContext)
         BrokerHistoryStore.bind(applicationContext)
+        LiveMt5History.bind(applicationContext)
         MarketIntelEngine.bindNetworkMonitor(applicationContext)
         MarketIntelEngine.start()
         GptAdvisorSession.bind(applicationContext)
@@ -57,7 +58,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("TurboTrader X v9.7 MT5 History Sync", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("TurboTrader X v9.8 MT5 LIVE", 22f, "#00E676", true, Gravity.CENTER))
         root.addView(label("M5/M15/H1 | 9 STRATEGIYA + GPT STRATEGY", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
@@ -76,6 +77,12 @@ class MainActivity : AppCompatActivity() {
         })
         card.addView(gap())
         card.addView(label("MT5 BROKER TARIXI",12f,"#38BDF8",true))
+        card.addView(Switch(this).apply{
+            text="MT5 LIVE — avtomatik M5 tarix yig‘ish"
+            textSize=13f;setTextColor(Color.WHITE);isChecked=LiveMt5History.enabled
+            setOnCheckedChangeListener{_,checked->LiveMt5History.setEnabled(checked)}
+        })
+        card.addView(label("M5 grafikni ochiq qoldiring. STOP holatida ham yig‘adi. Broker/ hisob yoki server almashsa eski tarixni ishlatmang. OCR namunalari haqiqiy tick arxivi emas.",11f,"#CBD5E1"))
         card.addView(actionBtn("MT5 M5 TARIX CSV IMPORT", "#334155", Color.WHITE) {
             if(Mt5AccessibilityService.isTurboRunning)
                 Toast.makeText(this,"Avval STOP bosing",Toast.LENGTH_LONG).show()
@@ -91,7 +98,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
-        card.addView(label("GPT STRATEGY: MT5 gateway orqali avtomatik tarix; CSV zaxira. OCR faqat tadqiqot.",11f,"#CBD5E1"))
+        card.addView(label("GPT STRATEGY: telefonning MT5 LIVE tarixi; CSV zaxira. Tarixlar aralashtirilmaydi.",11f,"#CBD5E1"))
         card.addView(gap())
         card.addView(label("GPT-5.4 mini | TADQIQOT", 12f, "#38BDF8", true))
         gptResult=label(GptAdvisorSession.result,11f,"#CBD5E1")
@@ -271,7 +278,7 @@ class MainActivity : AppCompatActivity() {
                     Mt5AccessibilityService.slClosedCount, TurboEngine.getBestRecommendation(), cur
                 )
                 val risk = RiskEngine.basket(Mt5AccessibilityService.totalTargetTp(),Mt5AccessibilityService.totalTargetSl(),Mt5AccessibilityService.knownAccountBalance)
-                metricsTv.append("\n" + BrokerObservationLog.summary() + "\n" + BrokerHistoryStore.summary(sig?.symbol) + "\n" + FreeMarketMonitor.summary(sig?.symbol) + "\n" + Mt5AccessibilityService.executionSummary + "\n" + Mt5AccessibilityService.visionMetrics + "\n" + Mt5AccessibilityService.closeLatency + "\n" + LocalLearningJournal.summary() +
+                metricsTv.append("\n" + BrokerObservationLog.summary() + "\n" + BrokerHistoryStore.summary(sig?.symbol) + "\n" + LiveMt5History.summary(sig?.symbol) + "\n" + FreeMarketMonitor.summary(sig?.symbol) + "\n" + Mt5AccessibilityService.executionSummary + "\n" + Mt5AccessibilityService.visionMetrics + "\n" + Mt5AccessibilityService.closeLatency + "\n" + LocalLearningJournal.summary() +
                     (risk?.let { "\nRisk: break-even ${String.format(Locale.US,"%.2f",it.breakEven*100)}% (xarajatsiz) | TP/SL ${String.format(Locale.US,"%.2f",it.tp/it.sl)}" +
                         (it.lossPct?.let { pct -> " | SL/balans ${String.format(Locale.US,"%.1f",pct)}%" } ?: "") } ?: ""))
                 if (sig != null) {
