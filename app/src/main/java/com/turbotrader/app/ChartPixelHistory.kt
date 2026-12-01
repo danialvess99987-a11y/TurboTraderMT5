@@ -56,14 +56,18 @@ object ChartPixelHistory {
         val columns=IntArray(w)
         for(y in 0 until h){
             val off=y*w
-            var n=0
-            for(x in 0 until w){
-                val v=color(pixels[off+x]);mask[off+x]=v.toByte()
-                if(v!=0)n++
+            for(x in 0 until w)mask[off+x]=color(pixels[off+x]).toByte()
+            // Remove continuous horizontal colored lines, not rows containing
+            // many separate candle bodies at similar prices.
+            var j=0
+            while(j<w){
+                val v=mask[off+j]
+                if(v.toInt()==0){j++;continue}
+                val start=j
+                while(j<w&&mask[off+j]==v)j++
+                if(j-start>=maxOf(32,w/4))mask.fill(0,off+start,off+j)
             }
-            // Quote / SL / TP / grid overlays spanning the chart are not candles.
-            if(n>w/4)mask.fill(0,off,off+w)
-            else for(x in 0 until w)if(mask[off+x].toInt()!=0)columns[x]++
+            for(x in 0 until w)if(mask[off+x].toInt()!=0)columns[x]++
         }
         val out=ArrayList<Candle>()
         var x=1
