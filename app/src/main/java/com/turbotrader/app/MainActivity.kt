@@ -44,8 +44,8 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("TurboTrader X v9.4 Fusion GPT Lab", 22f, "#00E676", true, Gravity.CENTER))
-        root.addView(label("M5/M15/H1 | 9 STRATEGIYA | FUSION LAB", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
+        root.addView(label("TurboTrader X v9.5 Fusion GPT Strategy", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("M5/M15/H1 | 9 STRATEGIYA + GPT STRATEGY", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -116,7 +116,7 @@ class MainActivity : AppCompatActivity() {
         })
         card.addView(gptResult)
         card.addView(gap())
-        card.addView(label("💰 AVTO-YOPISH (3x BITIM) VA AVTO-ALMASHUV", 11.5f, "#00E676", true).apply { setPadding(0, 0, 0, 8) })
+        card.addView(label("💰 AVTO-YOPISH (BITIMLAR) VA AVTO-ALMASHUV", 11.5f, "#00E676", true).apply { setPadding(0, 0, 0, 8) })
 
         card.addView(Switch(this).apply {
             text = "Avto-Yopish (TP / SL) rejimi"; textSize = 13.5f; setTextColor(Color.WHITE)
@@ -139,14 +139,22 @@ class MainActivity : AppCompatActivity() {
             setOnCheckedChangeListener { _, c -> Mt5AccessibilityService.autoReturnToChart = c }
         })
 
+        val batchChoices=OrderBatchPolicy.choices
+        val batchSummary=label("",12f,"#38BDF8",true)
+        val batchSpinner=spinner(batchChoices.map{"Har signalda "+it+"x bitim"},batchChoices.indexOf(Mt5AccessibilityService.ordersPerSignal).coerceAtLeast(0)) { idx ->
+            if(!Mt5AccessibilityService.selectOrderCount(this,batchChoices[idx]))
+                Toast.makeText(this,"Avval STOP bosing va ochiq bitimlar yopilishini kuting",Toast.LENGTH_LONG).show()
+        }
+        card.addView(batchSpinner)
+        card.addView(batchSummary)
         val tpVals = doubleArrayOf(0.30, 0.50, 1.00, 2.00, 5.00)
         card.addView(gap())
         card.addView(spinner(listOf(
-            "TP: +$0.30 / bitim (3 ta = +$0.90)",
-            "TP: +$0.50 / bitim (3 ta = +$1.50 - Tavsiya)",
-            "TP: +$1.00 / bitim (3 ta = +$3.00)",
-            "TP: +$2.00 / bitim (3 ta = +$6.00)",
-            "TP: +$5.00 / bitim (3 ta = +$15.00)"
+            "TP: +$0.30 / bitim",
+            "TP: +$0.50 / bitim",
+            "TP: +$1.00 / bitim",
+            "TP: +$2.00 / bitim",
+            "TP: +$5.00 / bitim"
         ), tpVals.indexOfFirst { it == Mt5AccessibilityService.takeProfitUsd }.coerceAtLeast(0)) {
             Mt5AccessibilityService.takeProfitUsd = tpVals[it]
         })
@@ -154,19 +162,19 @@ class MainActivity : AppCompatActivity() {
         val slVals = doubleArrayOf(1.00, 2.00, 3.00, 5.00, 10.00)
         card.addView(gap())
         card.addView(spinner(listOf(
-            "SL: -$1.00 / bitim (3 ta = -$3.00)",
-            "SL: -$2.00 / bitim (3 ta = -$6.00 - Tavsiya)",
-            "SL: -$3.00 / bitim (3 ta = -$9.00)",
-            "SL: -$5.00 / bitim (3 ta = -$15.00)",
-            "SL: -$10.00 / bitim (3 ta = -$30.00)"
+            "SL: -$1.00 / bitim",
+            "SL: -$2.00 / bitim",
+            "SL: -$3.00 / bitim",
+            "SL: -$5.00 / bitim",
+            "SL: -$10.00 / bitim"
         ), slVals.indexOfFirst { it == Mt5AccessibilityService.stopLossUsd }.coerceAtLeast(0)) {
             Mt5AccessibilityService.stopLossUsd = slVals[it]
         })
 
-        card.addView(label("🧠 QUANT STRATEGIYA VA LOT HIMOYASI (X3)", 11.5f, "#38BDF8", true).apply { setPadding(0, 14, 0, 8) })
+        card.addView(label("🧠 QUANT STRATEGIYA VA JAMI LOT HIMOYASI", 11.5f, "#38BDF8", true).apply { setPadding(0, 14, 0, 8) })
 
         val modes = BrainMode.values()
-        card.addView(spinner(modes.map { it.title }, TurboEngine.brainMode.ordinal) { if (TurboEngine.brainMode != modes[it]) { TurboEngine.brainMode = modes[it]; TurboEngine.reset() } })
+        card.addView(spinner(modes.map { it.title }, TurboEngine.brainMode.ordinal) { if (TurboEngine.brainMode != modes[it]) { TurboEngine.brainMode = modes[it]; GptAdvisorSession.invalidate(); TurboEngine.reset() } })
 
         val confVals = intArrayOf(75, 80, 85)
         card.addView(gap())
@@ -176,7 +184,7 @@ class MainActivity : AppCompatActivity() {
 
         val lotVals = doubleArrayOf(0.03, 0.05, 0.30, 1.50)
         card.addView(gap())
-        card.addView(spinner(listOf("Maksimal Jami Lot: 0.03 (3 x 0.01)", "Maksimal Jami Lot: 0.05", "Maksimal Jami Lot: 0.30 (3 x 0.10)", "Maksimal Jami Lot: 1.50 (3 x 0.50)"), lotVals.indexOfFirst { it == TurboEngine.maxAllowedLot }.coerceAtLeast(0)) {
+        card.addView(spinner(listOf("Maksimal Jami Lot: 0.03", "Maksimal Jami Lot: 0.05", "Maksimal Jami Lot: 0.30", "Maksimal Jami Lot: 1.50"), lotVals.indexOfFirst { it == TurboEngine.maxAllowedLot }.coerceAtLeast(0)) {
             TurboEngine.maxAllowedLot = lotVals[it]
         })
 
@@ -203,7 +211,6 @@ class MainActivity : AppCompatActivity() {
             if (!Settings.canDrawOverlays(this)) { Toast.makeText(this, "Avval 1-tugma ruxsatini bering!", Toast.LENGTH_LONG).show(); return@actionBtn }
             if (Mt5AccessibilityService.instance == null) { Toast.makeText(this, "Avval 2-tugma ruxsatini yoqing!", Toast.LENGTH_LONG).show(); return@actionBtn }
             Mt5AccessibilityService.isTurboRunning = false
-            Mt5AccessibilityService.ordersPerSignal = 3
             MarketIntelEngine.forceRefreshNow()
             val si = Intent(this, FloatingOverlayService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(si) else startService(si)
@@ -244,6 +251,12 @@ class MainActivity : AppCompatActivity() {
                         sig.detectedLot, sig.rsi, sig.stochK, sig.reasoning
                     ) + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.researchSummary ?: "Reference research: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.forecastSummary ?: "M5 prognoz: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.validationSummary ?: "PROFIT: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.institutionalSummary ?: "X LAB: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.modelSummary ?: "ONNX: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.structure?.summary() ?: "STRUCTURE: tarix yetarli emas") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.fusionSummary ?: "FUSION: ma’lumot yo‘q")
                 } else { indTv.text = Mt5AccessibilityService.screenContextLabel }
+                val configuredCount=Mt5AccessibilityService.ordersPerSignal
+                val wanted=batchChoices.indexOf(configuredCount)
+                if(wanted>=0 && batchSpinner.selectedItemPosition!=wanted)batchSpinner.setSelection(wanted)
+                batchSpinner.isEnabled=!Mt5AccessibilityService.isTurboRunning
+                batchSummary.text=String.format(Locale.US,"%dx | jami TP +$%.2f / SL -$%.2f",configuredCount,
+                    Mt5AccessibilityService.takeProfitUsd*configuredCount,Mt5AccessibilityService.stopLossUsd*configuredCount)
                 gptResult.text=GptAdvisorSession.result
                 delay(600)
             }

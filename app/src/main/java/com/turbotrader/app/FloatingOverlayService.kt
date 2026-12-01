@@ -208,6 +208,7 @@ class FloatingOverlayService : Service() {
         modeBtn = miniBtn("QUANT", "#1E293B", Color.WHITE) {
             val all = BrainMode.values()
             TurboEngine.brainMode = all[(TurboEngine.brainMode.ordinal + 1) % all.size]
+            GptAdvisorSession.invalidate()
         }
         tpBtn = miniBtn("TP:ON", "#0F291E", Color.parseColor("#00E676")) {
             Mt5AccessibilityService.autoCloseEnabled = !Mt5AccessibilityService.autoCloseEnabled
@@ -247,7 +248,7 @@ class FloatingOverlayService : Service() {
                 }
                 titleTv.setTextColor(Color.parseColor(if (run) "#00E676" else "#94A3B8"))
 
-                val isChartCtx = ctx.contains("[X3]") || ctx.startsWith("Grafik")
+                val isChartCtx = ctx.contains("[X") || ctx.startsWith("Grafik")
                 if (sig != null && isChartCtx && alive) {
                     val lotS = if (sig.detectedLot > 0.0) " | L:${sig.detectedLot}" else ""
                     val pnlS = if (pnl.isNotEmpty()) " | $pnl" else ""
@@ -274,7 +275,7 @@ class FloatingOverlayService : Service() {
                 tpSlTv.text = when {
                     !run -> String.format(Locale.US, "⏸ TO‘XTATILGAN (TP:+$%.2f / SL:-$%.2f) [%dx]", totTp, totSl, cnt)
                     Mt5AccessibilityService.autoCloseEnabled -> String.format(Locale.US, "🎯 TP: +$%.2f (%dx%.2f) | 🛡 SL: -$%.2f", totTp, Mt5AccessibilityService.ordersPerSignal, Mt5AccessibilityService.takeProfitUsd, totSl)
-                    else -> "🎯 TP / 🛡 SL: O‘chirilgan [X3]"
+                    else -> "🎯 TP / 🛡 SL: O‘chirilgan [X${Mt5AccessibilityService.ordersPerSignal}]"
                 }
                 tpSlTv.setTextColor(Color.parseColor(if (run && Mt5AccessibilityService.autoCloseEnabled) "#4ADE80" else "#94A3B8"))
 
@@ -297,6 +298,7 @@ class FloatingOverlayService : Service() {
                     BrainMode.SNIPER_REVERSAL -> "SNIPER"; BrainMode.SIGNAL_ONLY -> "SIGNAL"
                     BrainMode.PROFIT_VALIDATED -> "PROFIT"
                     BrainMode.SCALP_RESEARCH -> "SCALP X"
+                    BrainMode.GPT_STRATEGY -> "GPT STRATEGY"
                 }
 
                 val tpOn = Mt5AccessibilityService.autoCloseEnabled

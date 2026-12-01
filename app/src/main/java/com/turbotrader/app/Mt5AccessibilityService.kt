@@ -40,7 +40,16 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var isTurboRunning = false
         @Volatile var lastTradeTime = 0L
         var cooldownMs = 15_000L
-        var ordersPerSignal = 3
+        @Volatile var ordersPerSignal = 3
+            private set
+        fun selectOrderCount(context:android.content.Context,count:Int):Boolean {
+            if(count==ordersPerSignal)return true
+            if(!OrderBatchPolicy.valid(count)||isTurboRunning||instance?.countChangeBlocked()==true)return false
+            ordersPerSignal=count
+            activeOrderCount=count
+            context.getSharedPreferences("turbo_order_batch",0).edit().putInt("count",count).apply()
+            return true
+        }
 
         @Volatile var autoCloseEnabled = true
         @Volatile var takeProfitUsd = 0.50   // 1 bitim = +$0.50 (3 ta = +$1.50)
@@ -48,7 +57,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var autoReturnToChart = true
         @Volatile var waitUntilPositionsClosed = true
         @Volatile var autoSwitchAssetEnabled = true
-        @Volatile var activeOrderCount = 3
+        @Volatile var activeOrderCount = ordersPerSignal
         @Volatile var knownAccountBalance = 0.0
 
         @Volatile var tradesExecutedCount = 0
@@ -99,6 +108,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     private var closeThresholdVerified = false
     private var pendingExecution: ExecutionEngine.Request? = null
     private var executionTradeNavAt = 0L
+    private fun countChangeBlocked()=positionsLockedInMemory || pendingExecution!=null || closeStage!=CloseStage.IDLE || System.currentTimeMillis()<positionLockUntilMs
     private var lastCloseDir = ""
     private var openSignalStreak = 0
     private var lastOpenSignalAction = ""
@@ -150,8 +160,8 @@ class Mt5AccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        ordersPerSignal = 3
-        activeOrderCount = 3
+        ordersPerSignal = OrderBatchPolicy.normalized(getSharedPreferences("turbo_order_batch",0).getInt("count",3))
+        activeOrderCount = ordersPerSignal
         LocalLearningJournal.bind(applicationContext)
         MarketIntelEngine.bindNetworkMonitor(applicationContext)
         MarketIntelEngine.start()
@@ -941,7 +951,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 activeOrderCount = positions.size
             } else if (!hasOpenPos) {
                 positionLockUntilMs = 0L
-                activeOrderCount = 3
+                activeOrderCount = ordersPerSignal
             }
 
             val verifiedPnl = accountPnl
@@ -1022,7 +1032,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         } else {
             if (System.currentTimeMillis() >= positionLockUntilMs && ++noPositionScansCount >= 5) {
                 positionsLockedInMemory = false
-                activeOrderCount = 3
+                activeOrderCount = ordersPerSignal
             }
         }
 
@@ -1123,7 +1133,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             lastStatusMsg = "VISION QA: M5 va haqiqiy lot talab qilinadi"
             return
         }
-        screenContextLabel = "$sym ($tf) [X3]"
+        screenContextLabel = "$sym ($tf) [X${ordersPerSignal}]"
 
         val sig = TurboEngine.onExnessTick(sym, tf, lot, bid, ask)
         BrokerObservationLog.offer(sym,tf,bid,ask,sig,TurboEngine.brainMode)
@@ -1148,7 +1158,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
         val lockedNow = hasOpenPosOnChart || positionsLockedInMemory || nowMs < positionLockUntilMs
-        if (waitUntilPositionsClosed && lockedNow) {
+        if ((waitUntilPositionsClosed || TurboEngine.brainMode==BrainMode.GPT_STRATEGY) && lockedNow) {
             openSignalStreak = 0
             val pnlTxt = totalChartPnl?.let { " (${fmtUsd(it)})" } ?: ""
             lastStatusMsg = "${effCount} ta bitim$pnlTxt | Maqsad: +${fmt2(reqTotalTp)}$ / -${fmt2(reqTotalSl)}$"
@@ -1220,7 +1230,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             openSignalStreak = if (lastOpenSignalAction == signalKey) openSignalStreak + 1 else 1
             lastOpenSignalAction = signalKey
             if (openSignalStreak < 2) {
-                lastStatusMsg = "Tasdiqlanmoqda: ${sig.action} X3 (${sig.confidence}%)..."
+                lastStatusMsg = "Tasdiqlanmoqda: ${sig.action} X${ordersPerSignal} (${sig.confidence}%)..."
                 return
             }
 
@@ -1238,15 +1248,15 @@ class Mt5AccessibilityService : AccessibilityService() {
                     lastStatusMsg = "Himoya: MT5 lot hajmi o‘qilmoqda..."
                     return
                 }
-                val cnt = 3
-                if (!RiskEngine.withinLot(lot, cnt, TurboEngine.maxAllowedLot)) {
-                    lastStatusMsg = "XAVF: 3x${fmt2(lot)} = ${fmt2(lot * cnt)} > limit (${fmt2(TurboEngine.maxAllowedLot)})! 0.01 qo‘ying!"
+                val cnt = ordersPerSignal
+                if (!OrderBatchPolicy.allows(lot, cnt, TurboEngine.maxAllowedLot)) {
+                    lastStatusMsg = "XAVF: ${cnt}x${fmt2(lot)} = ${fmt2(lot * cnt)} > limit (${fmt2(TurboEngine.maxAllowedLot)})! 0.01 qo‘ying!"
                     return
                 }
 
                 lastTradeTime = nowMs
                 openSignalStreak = 0
-                activeOrderCount = 3
+                activeOrderCount = cnt
                 positionsLockedInMemory = true
                 positionLockUntilMs = nowMs + 15_000L
                 noPositionScansCount = 0
@@ -1256,7 +1266,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 val cy = rect.centerY().toFloat()
                 val priceStr = TurboEngine.formatPrice(if (sig.action == "BUY") ask else bid)
 
-                executeThreeOrdersBurst(cx, cy, sig.action, priceStr, curBase, lot)
+                executeOrdersBurst(cx, cy, sig.action, priceStr, curBase, lot, cnt, tf, TurboEngine.brainMode)
             }
         } else {
             openSignalStreak = 0
@@ -1381,8 +1391,8 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun executeThreeOrdersBurst(cx: Float, cy: Float, side: String, priceStr: String, base: String, lot: Double) {
-        val cnt = 3
+    private fun executeOrdersBurst(cx: Float, cy: Float, side: String, priceStr: String, base: String, lot: Double, cnt:Int, tf:String, mode:BrainMode) {
+        if (!OrderBatchPolicy.allows(lot,cnt,TurboEngine.maxAllowedLot)) return
         val ob = FloatingOverlayService.overlayBounds
         val needPass = !ob.isEmpty && ob.contains(cx.toInt(), cy.toInt())
         if (needPass) {
@@ -1396,7 +1406,9 @@ class Mt5AccessibilityService : AccessibilityService() {
             for (i in 1..cnt) {
                 if (!isTurboRunning || currentScreen != Mt5Screen.CHART || closeStage != CloseStage.IDLE ||
                     MarketIntelEngine.normalizeBase(lastObservedChartSym) != base ||
-                    !GptAdvisorSession.entryAllowed(base,"M5",side,request=false)) break
+                    TurboEngine.brainMode!=mode || ordersPerSignal!=cnt ||
+                    !OrderBatchPolicy.allows(lot,cnt,TurboEngine.maxAllowedLot) ||
+                    !GptAdvisorSession.entryAllowed(base,tf,side,request=false)) break
                 if (dispatchDirectTap(cx, cy)) {
                     opened++
                     lastStatusMsg = "SO'ROV ($opened/$cnt): $side @ $priceStr — broker tasdig'i kutilmoqda"
@@ -1697,7 +1709,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                     lastStatusMsg = "Pozitsiyalar yopilgani tekshirilmoqda"
                     return
                 }
-                positionsLockedInMemory = false; positionLockUntilMs = 0L; activeOrderCount = 3
+                positionsLockedInMemory = false; positionLockUntilMs = 0L; activeOrderCount = ordersPerSignal
                 lastSwitchTime = 0L; manualHoldUntilMs = 0L
                 pendingExecution = null; executionTradeNavAt = 0L
                 val isWin = closeReason == "TP"

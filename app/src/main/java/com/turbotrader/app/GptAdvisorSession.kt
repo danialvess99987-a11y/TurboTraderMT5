@@ -20,8 +20,8 @@ object GptAdvisorSession {
     @Volatile private var lastStatusCheck:Long?=null
     @Synchronized fun panel(symbol:String?):GptPanelText {
         val base=MarketIntelEngine.normalizeBase(symbol)
-        val allowed=gate && GptDecisionPolicy.allows(currentSnapshot(base),review,System.currentTimeMillis())
-        return GptPanelPolicy.render(configured,link,SystemClock.elapsedRealtime(),gate,allowed,analysis,base)
+        val allowed=effectiveGate() && GptDecisionPolicy.allows(currentSnapshot(base),review,System.currentTimeMillis())
+        return GptPanelPolicy.render(configured,link,SystemClock.elapsedRealtime(),effectiveGate(),allowed,analysis,base)
     }
     private fun refreshStatus(c:GptGatewayConfig):String {
         val now=SystemClock.elapsedRealtime()
@@ -43,6 +43,7 @@ object GptAdvisorSession {
             else link=null
         }finally{lock.unlock()}
     }
+    private fun effectiveGate()=gate || TurboEngine.brainMode==BrainMode.GPT_STRATEGY
     fun gateEnabled()=gate
     @Synchronized fun setGate(enabled:Boolean){gate=enabled;review=null;generation++}
     @Synchronized fun invalidate(){review=null;link=null;analysis=null;lastStatusCheck=null;generation++}
@@ -57,7 +58,7 @@ object GptAdvisorSession {
         if(configured)result="GPT: sozlamalar saqlangan"
         scope.launch {
             while(isActive){
-                if(automatic && !gate && Mt5AccessibilityService.isTurboRunning){
+                if(automatic && !effectiveGate() && Mt5AccessibilityService.isTurboRunning){
                     val now=SystemClock.elapsedRealtime()
                     val last=lastAuto
                     if(last==null || now-last>=300000L){
@@ -102,7 +103,7 @@ object GptAdvisorSession {
     }
     /** Nonblocking entry veto. Never creates or flips a signal. */
     @Synchronized fun entryAllowed(base:String,tf:String,side:String,request:Boolean=true):Boolean {
-        if(!gate)return true
+        if(!effectiveGate())return true
         if(tf!="M5" || side !in setOf("BUY","SELL"))return false
         val s=currentSnapshot(base)?:return false
         if(GptDecisionPolicy.allows(s,review,System.currentTimeMillis()))return true
@@ -127,7 +128,7 @@ object GptAdvisorSession {
                     if(generation==analysisGeneration)analysis=GptPanelAnalysis(s.symbol,assessment,reason,SystemClock.elapsedRealtime())
                 }
                 if(version!=null)synchronized(this){
-                    if(gate && generation==version && s.valid(System.currentTimeMillis())){
+                    if(effectiveGate() && generation==version && s.valid(System.currentTimeMillis())){
                         review=GptReview(s,assessment,System.currentTimeMillis())
                     }
                 }

@@ -22,7 +22,8 @@ enum class BrainMode(val title: String) {
     SNIPER_REVERSAL("🎯 SNIPER (Pin-Bar + Kanal)"),
     SIGNAL_ONLY("👁 FAQAT SIGNAL (Qo‘lda bosish)"),
     PROFIT_VALIDATED("📊 PROFIT v7 (tarixiy tekshiruv + xarajat)"),
-    SCALP_RESEARCH("🛡 SCALP X (tekshirilgan signal, avto-ochish yo‘q)")
+    SCALP_RESEARCH("🛡 SCALP X (tekshirilgan signal, avto-ochish yo‘q)"),
+    GPT_STRATEGY("GPT STRATEGY (M5/M15/H1 + AI filtr)")
 }
 
 enum class MarketRegime(val shortLabel: String) {
@@ -68,7 +69,8 @@ data class WebAssetPick(
     val modelSummary: String = "ONNX: tasdiqlangan model yo‘q",
     val scalpEvidence: ScalpResearch.Evidence? = null,
     val structure: MarketStructure.Report? = null,
-    val fusionSummary: String = "FUSION: tarix kutilmoqda"
+    val fusionSummary: String = "FUSION: tarix kutilmoqda",
+    val gptEvidence: GptScalpStrategy.Evidence? = null
 )
 
 data class ExnessSignal(
@@ -142,6 +144,13 @@ object MarketIntelEngine {
 
     fun getTopPick(excludedBases: Set<String> = emptySet()): WebAssetPick? {
         val now = System.currentTimeMillis()
+        if (TurboEngine.brainMode == BrainMode.GPT_STRATEGY) {
+            return latestPicks.values.filter { isFresh(it) && it.baseSymbol !in excludedBases &&
+                !TurboEngine.isAssetInCooldown(it.baseSymbol,now) && GptScalpStrategy.fresh(it.gptEvidence,now) }
+                .maxByOrNull { it.gptEvidence!!.worstLower }?.let { p ->
+                    p.copy(direction=if(p.gptEvidence!!.setup.side==1)"BUY" else "SELL",score=max(74,p.score))
+                }
+        }
         return latestPicks.values
             .filter {
                 isFresh(it) && (it.direction.startsWith("BUY") || it.direction.startsWith("SELL")) && it.baseSymbol in ALLOWED_BASES &&
@@ -289,7 +298,8 @@ object MarketIntelEngine {
             modelSummary=OnDeviceModel.report(pick.baseSymbol,bars,observed),
             scalpEvidence=ScalpResearch.cached(pick.baseSymbol+":"+pick.source,bars,System.currentTimeMillis()),
             structure=MarketStructure.analyze(bars,System.currentTimeMillis()),
-            fusionSummary=StrategyFusion.summary(bars,System.currentTimeMillis()))
+            fusionSummary=StrategyFusion.summary(bars,System.currentTimeMillis()),
+            gptEvidence=GptScalpStrategy.cached(pick.baseSymbol+":"+pick.source,bars,System.currentTimeMillis()))
     }
 
     private fun fetchBinance5m(binanceSym: String, base: String, mt5Sym: String): WebAssetPick? {
@@ -641,6 +651,10 @@ object TurboEngine {
     }
 
     fun getBestRecommendation(): String {
+        if (brainMode == BrainMode.GPT_STRATEGY) {
+            val p=MarketIntelEngine.getTopPick()
+            return p?.let{"GPT STRATEGY: "+it.mt5Symbol+" | "+it.gptEvidence!!.summary()} ?: "GPT STRATEGY: tarixiy dalil kutilmoqda"
+        }
         if (brainMode == BrainMode.SCALP_RESEARCH) {
             val now=System.currentTimeMillis()
             val best=MarketIntelEngine.ALLOWED_BASES.mapNotNull { MarketIntelEngine.getPickFor(it) }
@@ -819,12 +833,12 @@ object TurboEngine {
             val sup = look.minOrNull() ?: mid
             val res = look.maxOrNull() ?: mid
 
-            if (lot > 0.0 && !RiskEngine.withinLot(lot, 3, maxAllowedLot)) {
+            if (lot > 0.0 && !OrderBatchPolicy.allows(lot, Mt5AccessibilityService.ordersPerSignal, maxAllowedLot)) {
                 return ExnessSignal(
                     curSym, curTf, lot, cBid, cAsk, spread, ema9, ema21, ema50,
                     rsi, stK, stD, bbPct, macd, atr, sup, res, 50,
                     MarketRegime.VOLATILE_DANGER, 0,
-                    "XAVF: 3x${lot} = ${String.format(Locale.US, "%.2f", lot * 3)} lot limitdan ($maxAllowedLot) katta!",
+                    "XAVF: ${Mt5AccessibilityService.ordersPerSignal}x${lot} = ${String.format(Locale.US, "%.2f", lot * Mt5AccessibilityService.ordersPerSignal)} lot limitdan ($maxAllowedLot) katta!",
                     cnt, minTicks, "LOT_BLOCKED"
                 )
             }
@@ -968,6 +982,19 @@ object TurboEngine {
             val allowSell = m5St <= 0 || overboughtReversal || sSc >= 90
 
             val act = when (brainMode) {
+                BrainMode.GPT_STRATEGY -> {
+                    val cost=if(rawMid>0.0)spread/rawMid*10000 else Double.POSITIVE_INFINITY
+                    val side=when {
+                        ema9>ema21 && macd>0 && buyFlowPct>=55 && !chasingTop &&
+                            bSc>=minConfidenceThreshold && bSc>=sSc+12 && m5Adx>=20 -> 1
+                        ema9<ema21 && macd<0 && sellFlowPct>=55 && !chasingBot &&
+                            sSc>=minConfidenceThreshold && sSc>=bSc+12 && m5Adx>=20 -> -1
+                        else -> 0
+                    }
+                    if(curTf=="M5" && GptScalpStrategy.allows(webPick?.gptEvidence,side,cost,nowMs) &&
+                        MarketStructure.supports(webPick?.structure,side,cost,nowMs))
+                        if(side==1)"BUY" else "SELL" else "WAIT"
+                }
                 BrainMode.SCALP_RESEARCH -> {
                     val evidence=webPick?.scalpEvidence
                     val cost=if(rawMid>0.0) spread/rawMid*10000 else Double.POSITIVE_INFINITY
@@ -1010,9 +1037,10 @@ object TurboEngine {
             }
 
             val why = when {
+                brainMode == BrainMode.GPT_STRATEGY -> "GPT STRATEGY: $act | "+(webPick?.gptEvidence?.summary()?:"tarixiy dalil yetarli emas")+" | lokal/AI filtr"
                 brainMode == BrainMode.SCALP_RESEARCH -> "SCALP X: $act | ${webPick?.scalpEvidence?.summary() ?: "mustaqil tarixiy dalil yo‘q"} | ${webPick?.structure?.summary() ?: "STRUCTURE: ma’lumot yetarli emas"} | signal-only"
-                act == "BUY" -> "BUY X3 ($topSc%): ${bWhy.take(4).joinToString("+")}"
-                act == "SELL" -> "SELL X3 ($topSc%): ${sWhy.take(4).joinToString("+")}"
+                act == "BUY" -> "BUY X${Mt5AccessibilityService.ordersPerSignal} ($topSc%): ${bWhy.take(4).joinToString("+")}"
+                act == "SELL" -> "SELL X${Mt5AccessibilityService.ordersPerSignal} ($topSc%): ${sWhy.take(4).joinToString("+")}"
                 brainMode == BrainMode.PROFIT_VALIDATED -> "PROFIT: ${webPick?.validationSummary ?: "yangi tarix yo‘q"} | lokal signal/xarajat tekshiruvi"
                 bSc >= sSc -> "Kuzatuv ▲ ($bSc%/$minConfidenceThreshold%): ${bWhy.take(3).joinToString("+")}"
                 else -> "Kuzatuv ▼ ($sSc%/$minConfidenceThreshold%): ${sWhy.take(3).joinToString("+")}"
