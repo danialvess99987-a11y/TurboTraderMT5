@@ -3,7 +3,7 @@
 This procedure deploys ONLY a WebSocket latency diagnostic. It does not enable trading, accept signals, or modify MT5.
 
 ## On Ubuntu 24.04 VPS
-Use a dedicated non-root account and a checked-out copy of the audit branch. Verify source code before running.
+Use a dedicated non-root account and a checked-out copy of the audit branch. Verify source code before running. The service unit assumes a system user named `turbotrader`, with read/execute access to `/opt/turbotrader` and its virtual environment. Create that user and grant directory access before enabling the unit; do not run the service as root.
 
 ```bash
 cd /opt/turbotrader
