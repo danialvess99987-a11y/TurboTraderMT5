@@ -80,6 +80,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var lastScanAliveMs = 0L
         @Volatile var captureMode = "MT5 vision"
         @Volatile var executionSummary = "Ijro: so‘rov yo‘q"
+        @Volatile var chartFitStatus = "AUTO-FIT: tayyor"
         @Volatile var visionMetrics = "OCR: namuna yo‘q"
         @Volatile var closeLatency = "Yopish: namuna yo‘q"
 
@@ -139,6 +140,8 @@ class Mt5AccessibilityService : AccessibilityService() {
     private var lastSymRect: Rect? = null
     private val unavailableBases = ConcurrentHashMap<String, Long>()
     private val screenTarget = ScreenHybridRouter()
+    private val chartAutoFit=ChartAutoFit()
+    @Volatile private var viewportBusy=false
     private var radarLastMode:BrainMode?=null
     private var radarWasRunning=false
 
@@ -212,10 +215,10 @@ class Mt5AccessibilityService : AccessibilityService() {
 
                 if (!isTurboRunning) returnAfterCloseRequested = false
                 if(radarLastMode!=TurboEngine.brainMode || radarWasRunning!=isTurboRunning){
-                    screenTarget.clear();radarLastMode=TurboEngine.brainMode;radarWasRunning=isTurboRunning
+                    screenTarget.clear();chartAutoFit.clear();chartFitStatus="AUTO-FIT: tayyor";radarLastMode=TurboEngine.brainMode;radarWasRunning=isTurboRunning
                     if(isTurboRunning && TurboEngine.brainMode==BrainMode.SCREEN_QUANT)MarketIntelEngine.forceRefreshNow()
                 }
-                if(burstInProgress){delay(40L);continue}
+                if(burstInProgress||viewportBusy){delay(40L);continue}
                 val fast = isTurboRunning && (closeStage != CloseStage.IDLE || returnAfterCloseRequested)
                 if (fast) tryFastCloseMenu()
                 if (now >= retryCaptureAfter &&
@@ -1233,7 +1236,8 @@ class Mt5AccessibilityService : AccessibilityService() {
                 p.baseSymbol !in excluded && !TurboEngine.isAssetInCooldown(p.baseSymbol,nowMs) &&
                 (autoSwitchAssetEnabled || p.baseSymbol==curBase)
             }.map{ScreenHybridRouter.Candidate(it.baseSymbol,QuantCoordinator.side(it.direction)!!,it.score)}
-            val target=screenTarget.choose(nowMs,curBase,candidates,sig.action)
+            val quality=ScreenChartResearch.quality(sym,tf,bid,ask,System.currentTimeMillis())
+            val target=screenTarget.choose(nowMs,curBase,candidates,sig.action,quality.issue!=ChartViewportQuality.Issue.READY)
             if(target==null){
                 openSignalStreak=0;lastOpenSignalAction=""
                 lastStatusMsg="NET: mos yangi signal kutilmoqda | "+sig.reasoning
@@ -1248,6 +1252,25 @@ class Mt5AccessibilityService : AccessibilityService() {
                 }
                 return
             }
+            if(quality.issue!=ChartViewportQuality.Issue.READY){
+                openSignalStreak=0;lastOpenSignalAction=""
+                // Never adjust an order/position level. Only a verified flat M5 chart.
+                val obstruction=Regex("""(?i)\\b(?:BUY|SELL)\\s+(?:LIMIT|STOP|\\d+[.,]\\d+)|\\b(?:SL|TP)\\s*[:=]|NEW ORDER|НОВЫЙ ОРДЕР|MODIFY POSITION|ИЗМЕНИТЬ ПОЗИЦ""").containsMatchIn(full+" "+nodes.joinToString(" "){it.text})
+                if(obstruction||lockedNow||pendingExecution!=null){chartFitStatus="AUTO-FIT: order darajasi mavjud";lastStatusMsg=chartFitStatus;return}
+                val decision=chartAutoFit.decide(curBase,lastAcceptedFrameAt,System.currentTimeMillis(),quality)
+                val detail="${quality.issue} | ${quality.bars} sham | ${quality.spacing.toInt()}px"
+                chartFitStatus=when(decision.state){
+                    ChartAutoFit.State.MOVE->"AUTO-FIT ${decision.attempt}/5: ${decision.move} | $detail"
+                    ChartAutoFit.State.EXHAUSTED->"AUTO-FIT: qayta urinish navbatda | $detail"
+                    else->"AUTO-FIT: yangi kadr | $detail"
+                }
+                lastStatusMsg=chartFitStatus+" | "+sig.reasoning
+                if(decision.state==ChartAutoFit.State.EXHAUSTED)screenTarget.defer(curBase,nowMs)
+                if(decision.state==ChartAutoFit.State.MOVE && decision.move!=null)adjustChartViewport(curBase,decision.move,w,h)
+                return
+            }
+            chartAutoFit.decide(curBase,lastAcceptedFrameAt,System.currentTimeMillis(),quality)
+            chartFitStatus="AUTO-FIT: OK | ${quality.bars} sham"
             if(sig.action!=target.side){
                 openSignalStreak=0;lastOpenSignalAction=""
                 lastStatusMsg="NET: ${target.side} ${target.score}/100 | EKRAN: ${sig.action} | "+sig.reasoning
@@ -1345,6 +1368,57 @@ class Mt5AccessibilityService : AccessibilityService() {
             openSignalStreak = 0
             lastOpenSignalAction = ""
             lastStatusMsg = sig.reasoning
+        }
+    }
+
+    /** A paired gesture confined to the chart canvas, never the toolbar or trade panel. */
+    private fun adjustChartViewport(base:String,move:ChartAutoFit.Move,w:Int,h:Int){
+        val expected=lastAcceptedWindow?:return
+        val captured=lastAcceptedFrameAt
+        fun allowed():Boolean = isTurboRunning && TurboEngine.brainMode==BrainMode.SCREEN_QUANT &&
+            currentScreen==Mt5Screen.CHART && closeStage==CloseStage.IDLE && switchStage==SwitchStage.IDLE &&
+            !burstInProgress && !positionsLockedInMemory && pendingExecution==null &&
+            System.currentTimeMillis()>=positionLockUntilMs &&
+            VisionGuard.exactBase(lastObservedChartSym)==base && lastObservedChartTf=="M5" &&
+            captureTarget()==expected && VisionGuard.isMt5Package(findActiveAppRoot()?.packageName?.toString().orEmpty())
+        if(viewportBusy||w<300||h<w||expected.multiple||w!=expected.displayWidth||h!=expected.displayHeight||
+            !VisionGuard.frameFresh(captured,System.currentTimeMillis())||!allowed())return
+        val center=w*.39f;val y=h*.48f
+        val wide=w*.19f;val narrow=w*.065f
+        fun stroke(x1:Float,x2:Float)=GestureDescription.StrokeDescription(
+            Path().apply{moveTo(x1,y);lineTo(x2,y)},0L,300L)
+        val builder=GestureDescription.Builder()
+        when(move){
+            ChartAutoFit.Move.ZOOM_OUT->{builder.addStroke(stroke(center-wide,center-narrow));builder.addStroke(stroke(center+wide,center+narrow))}
+            ChartAutoFit.Move.ZOOM_IN->{builder.addStroke(stroke(center-narrow,center-wide));builder.addStroke(stroke(center+narrow,center+wide))}
+            ChartAutoFit.Move.PAN_NEWEST->builder.addStroke(stroke(w*.64f,w*.22f))
+        }
+        viewportBusy=true
+        lastAcceptedFrameAt=0L
+        ScreenChartResearch.clear()
+        latestSignal=null
+        FloatingOverlayService.setXRayMode(true)
+        serviceScope.launch(Dispatchers.Main){
+            try{
+                delay(80L)
+                if(!allowed()||!VisionGuard.frameFresh(captured,System.currentTimeMillis()))return@launch
+                val (pkg,n)=collectVisibleNodes(w,h)
+                if(!VisionGuard.isMt5Package(pkg))return@launch
+                val txt=n.joinToString(" "){it.upper}
+                if(listOf("NEW ORDER","НОВЫЙ ОРДЕР","MODIFY POSITION","ИЗМЕНИТЬ ПОЗИЦ","CLOSE ALL POSITIONS","ЗАКРЫТЬ ВСЕ ПОЗИЦИИ").any{txt.contains(it)})return@launch
+                val done=CompletableDeferred<Boolean>()
+                val accepted=dispatchGesture(builder.build(),object:GestureResultCallback(){
+                    override fun onCompleted(gestureDescription:GestureDescription){done.complete(true)}
+                    override fun onCancelled(gestureDescription:GestureDescription){done.complete(false)}
+                },uiHandler)
+                if(accepted && withTimeoutOrNull(900L){done.await()}==true){
+                    delay(250L)
+                }else chartFitStatus="AUTO-FIT: harakat tasdiqlanmadi"
+            }finally{
+                retryCaptureAfter=System.currentTimeMillis()+120L
+                if(closeStage==CloseStage.IDLE&&switchStage==SwitchStage.IDLE)FloatingOverlayService.setXRayMode(false)
+                viewportBusy=false
+            }
         }
     }
 

@@ -58,7 +58,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("TurboTrader X v9.16 HYBRID QUANT", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("TurboTrader X v9.17 AUTO-FIT QUANT", 22f, "#00E676", true, Gravity.CENTER))
         root.addView(label("M5 | 7 STRATEGIYA | INTERNET + SCREEN QUANT", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
@@ -238,7 +238,7 @@ class MainActivity : AppCompatActivity() {
                 batchSpinner.isEnabled=true
                 batchSummary.text=String.format(Locale.US,"Keyingi signal: %dx | jami TP +$%.2f / SL -$%.2f",configuredCount,
                     Mt5AccessibilityService.takeProfitUsd*configuredCount,Mt5AccessibilityService.stopLossUsd*configuredCount)
-                screenResult.text=ScreenChartResearch.summary(Mt5AccessibilityService.latestSignal?.symbol.orEmpty())
+                screenResult.text=Mt5AccessibilityService.chartFitStatus+"\n"+ScreenChartResearch.summary(Mt5AccessibilityService.latestSignal?.symbol.orEmpty())
                 delay(600)
             }
         }

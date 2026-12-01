@@ -6,7 +6,7 @@ import kotlin.math.*
 
 /** Current clean MT5 frame only. No synthetic timestamps, API or external quotes. */
 object ScreenChartResearch {
-    private data class Snapshot(val key:String,val at:Long,val bars:List<ChartPixelHistory.Candle>,val reason:String)
+    private data class Snapshot(val key:String,val at:Long,val bars:List<ChartPixelHistory.Candle>,val axis:Boolean,val width:Int,val reason:String)
     @Volatile private var latest:Snapshot?=null
     private val price=Regex("""\d{1,7}[.,]\d{1,8}""")
     fun clear(){latest=null}
@@ -28,15 +28,22 @@ object ScreenChartResearch {
         val pixels=IntArray(right*(bottom-top))
         frame.getPixels(pixels,0,right,0,top,right,bottom-top)
         val bars=ChartPixelHistory.read(pixels,right,bottom-top,labels)
-        val reason=when{!ChartPixelHistory.axisValid(labels)->"Narx shkalasi tasdiqlanmadi";bars.isEmpty()->"Shamlar aniqlanmadi";else->"${bars.size} ko‘rinadigan yopilgan sham (piksel taxmini)"}
-        latest=Snapshot(key,at,bars,reason)
+        val axis=ChartPixelHistory.axisValid(labels)
+        val reason=when{!axis->"Narx shkalasi tasdiqlanmadi";bars.isEmpty()->"Shamlar aniqlanmadi";else->"${bars.size} ko‘rinadigan yopilgan sham (piksel taxmini)"}
+        latest=Snapshot(key,at,bars,axis,right,reason)
     }
     fun result(symbol:String,tf:String,bid:Double,ask:Double,now:Long):ScreenMathStrategy.Result{
         val s=latest
         if(tf!="M5"||s==null||s.key!=BrokerHistoryFormat.exactSymbol(symbol)||!VisionGuard.frameFresh(s.at,now))
             return ScreenMathStrategy.Result(reason="Yangi tasdiqlangan M5 kadr kerak")
         if(s.bars.isEmpty())return ScreenMathStrategy.Result(reason=s.reason)
-        return ScreenMathStrategy.evaluate(s.bars,bid,ask)
+        val contiguous=ChartViewportQuality.recentRun(s.bars)
+        return ScreenMathStrategy.evaluate(if(contiguous.size>=ScreenMathStrategy.MIN_BARS)contiguous else s.bars,bid,ask)
+    }
+    fun quality(symbol:String,tf:String,bid:Double,ask:Double,now:Long):ChartViewportQuality.Sample {
+        val s=latest
+        if(tf!="M5"||s==null||s.key!=BrokerHistoryFormat.exactSymbol(symbol)||!VisionGuard.frameFresh(s.at,now))return ChartViewportQuality.Sample(ChartViewportQuality.Issue.BAD_FRAME)
+        return ChartViewportQuality.inspect(s.axis,s.bars,s.width,result(symbol,tf,bid,ask,now))
     }
     fun summary(symbol:String):String {
         val s=latest?:return "SCREEN QUANT: grafik kutilmoqda"
