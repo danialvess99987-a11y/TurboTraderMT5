@@ -83,11 +83,6 @@ class MainActivity : AppCompatActivity() {
             setOnCheckedChangeListener{_,checked->LiveMt5History.setEnabled(checked)}
         })
         card.addView(label("M5 grafikni ochiq qoldiring. STOP holatida ham yig‘adi. Broker/ hisob yoki server almashsa eski tarixni ishlatmang. OCR namunalari haqiqiy tick arxivi emas.",11f,"#CBD5E1"))
-        card.addView(actionBtn("MT5 M5 TARIX CSV IMPORT", "#334155", Color.WHITE) {
-            if(Mt5AccessibilityService.isTurboRunning)
-                Toast.makeText(this,"Avval STOP bosing",Toast.LENGTH_LONG).show()
-            else importMt5History.launch(arrayOf("text/*","application/octet-stream"))
-        })
         card.addView(Switch(this).apply{
             text="MT5 Data Window o‘qish (STOP; tarixiy shamni qo‘lda tanlang)"
             textSize=12f;setTextColor(Color.WHITE);isChecked=BrokerHistoryStore.collecting
@@ -98,7 +93,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
-        card.addView(label("GPT STRATEGY: telefonning MT5 LIVE tarixi; CSV zaxira. Tarixlar aralashtirilmaydi.",11f,"#CBD5E1"))
+        card.addView(label("GPT STRATEGY: faqat telefon ekranidagi M5 kuzatuvlari. Grafik piksel taxminlari alohida; avtomatik bitimga dalil emas.",11f,"#CBD5E1"))
         card.addView(gap())
         card.addView(label("GPT-5.4 mini | TADQIQOT", 12f, "#38BDF8", true))
         gptResult=label(GptAdvisorSession.result,11f,"#CBD5E1")

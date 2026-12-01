@@ -4,8 +4,6 @@ import android.content.Context
 import android.net.Uri
 import android.util.AtomicFile
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
-import android.os.SystemClock
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -13,9 +11,6 @@ object BrokerHistoryStore {
     data class Snapshot(val symbol:String,val count:Int,val bars:List<AdaptiveResearch.Bar>)
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
     @Volatile private var ctx:Context?=null
-    private val syncRequests=Channel<String>(Channel.CONFLATED)
-    private val syncState=ConcurrentHashMap<String,String>()
-    private val attempts=HashMap<String,Long>()
     private val native=ConcurrentHashMap<String,Snapshot>()
     @Volatile var collecting=false
         private set
@@ -46,26 +41,7 @@ object BrokerHistoryStore {
                 screenCount=screenKeys.size
             }
             MarketIntelEngine.forceRefreshNow()
-            // One background transfer at a time; frame producer never waits for network.
-            for(symbol in syncRequests){
-                val now=SystemClock.elapsedRealtime()
-                val last=attempts[symbol]
-                if(last!=null && now-last<30_000L)continue
-                attempts[symbol]=now
-                try{sync(symbol)}catch(_:Exception){syncState[symbol]="SYNC xato"}
-            }
         }
-    }
-    fun requestSync(symbol:String){
-        val key=BrokerHistoryFormat.exactSymbol(symbol)?:return
-        if(ctx!=null)syncRequests.trySend(key)
-    }
-    fun liveSummary(symbol:String?):String{
-        val key=BrokerHistoryFormat.exactSymbol(symbol.orEmpty())?:return "MT5 native: grafik kutilmoqda"
-        val s=snapshot(key)
-        val age=s?.bars?.lastOrNull()?.let{System.currentTimeMillis()-it.timeMs}
-        val fresh=age!=null && age in 300000L..600000L
-        return "MT5 native: "+(s?.count?:0)+"/750 | "+(if(fresh)"YANGI" else syncState[key]?:"SYNC kutilmoqda")
     }
     private fun publish(data:BrokerHistoryFormat.History){
         native[data.symbol]=Snapshot(data.symbol,data.bars.size,data.bars.takeLast(1500))
@@ -74,29 +50,6 @@ object BrokerHistoryStore {
     fun snapshot(symbol:String?):Snapshot?{
         val key=BrokerHistoryFormat.exactSymbol(symbol.orEmpty())?:return null
         return native[key]
-    }
-    fun sync(symbol:String):Snapshot?{
-        val c=ctx?:return snapshot(symbol)
-        val key=BrokerHistoryFormat.exactSymbol(symbol)?:return null
-        val cfg=GptGatewayStore.load(c)?:run{syncState[key]="Gateway sozlanmagan";return snapshot(key)}
-        val cached=snapshot(key)
-        val now=System.currentTimeMillis()
-        // Avoid repeated downloads during the same completed-bar interval.
-        if(cached!=null && cached.bars.size>=750 && cached.bars.lastOrNull()?.timeMs==now/300000L*300000L-300000L){syncState[key]="YANGI";return cached}
-        syncState[key]="SYNC"
-        val fresh=BrokerHistoryClient.pull(cfg,key)?:run{syncState[key]="Manba javobi yo‘q/eskirgan";return snapshot(key)}
-        synchronized(this){
-            val current=snapshot(key)
-            val oldTail=current?.bars?.lastOrNull()?.timeMs?:0L
-            val newTail=fresh.bars.last().timeMs
-            if(newTail>oldTail || (newTail==oldTail && fresh.bars.size>(current?.bars?.size?:0))){
-                persist(c,fresh)
-                publish(fresh)
-                MarketIntelEngine.forceRefreshNow()
-            }
-        }
-        syncState[key]="SYNC OK"
-        return snapshot(key)
     }
     @Synchronized fun setCollecting(value:Boolean):Boolean{
         if(value&&Mt5AccessibilityService.isTurboRunning)return false

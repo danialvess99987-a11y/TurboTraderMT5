@@ -499,14 +499,15 @@ class Mt5AccessibilityService : AccessibilityService() {
                     visionMetrics = frameLatency.summary()
                     if(BrokerHistoryStore.collecting && !isTurboRunning){
                         LiveMt5History.interrupt()
-                        if(header!=null)BrokerHistoryStore.observe(header.symbol,header.timeframe,fullTask.result.textBlocks.map{it.text},frameStartedAt)
+                        if(header!=null)BrokerHistoryStore.observe(header.symbol,header.timeframe,fullTask.result.textBlocks.map{it.text}+fullTask.result.text,frameStartedAt)
                         screenContextLabel="MT5 TARIX O‘QISH (STOP)"
                         lastStatusMsg=BrokerHistoryStore.summary(header?.symbol)
                         return@addOnCompleteListener
                     }
                     analyzeVision(fullTask.result, frame, frame.width, frame.height, 1f, wasXRay, pkg, visibleNodes, header, quote, values[5], fastOcr)
                     if(header!=null && header.timeframe=="M5" && currentScreen==Mt5Screen.CHART && !fastOcr && closeStage==CloseStage.IDLE && switchStage==SwitchStage.IDLE){
-                        BrokerHistoryStore.requestSync(header.symbol)
+                        if(LiveMt5History.enabled && TurboEngine.brainMode==BrainMode.GPT_STRATEGY)
+                            ScreenChartResearch.offer(serviceScope,header.symbol,frame,fullTask.result,frameStartedAt)
                         if(quote!=null)LiveMt5History.offer(header.symbol,header.timeframe,frameStartedAt,quote.bid,quote.ask)
                         // A single unreadable quote is not a valid observation. The existing
                         // MAX_GAP and boundary gates still reject incomplete sampled candles.

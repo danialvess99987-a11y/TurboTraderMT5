@@ -11,8 +11,8 @@ android {
         applicationId "com.turbotrader.app"
         minSdk 26
         targetSdk 34
-        versionCode 33
-        versionName "9.9-mt5-engine"
+        versionCode 34
+        versionName "9.10-phone-chart"
     }
 
     buildTypes {

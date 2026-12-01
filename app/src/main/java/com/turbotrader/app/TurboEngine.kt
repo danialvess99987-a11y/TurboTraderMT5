@@ -251,27 +251,19 @@ object MarketIntelEngine {
     private suspend fun refreshLiveMarket(): Boolean = coroutineScope {
         if(TurboEngine.brainMode==BrainMode.GPT_STRATEGY){
             val current=Mt5AccessibilityService.latestSignal?.symbol
-            val symbols=(listOfNotNull(current)+BrokerHistoryStore.symbols()+LiveMt5History.symbols()+(binancePairs+yahooPairs).map{it.third})
-                .distinctBy{normalizeBase(it)}
+            val symbols=(listOfNotNull(current)+LiveMt5History.symbols()).distinctBy{normalizeBase(it)}
             val now=System.currentTimeMillis()
             for(symbol in symbols){
                 val base=normalizeBase(symbol)
                 if(base.isEmpty())continue
                 val sampled=LiveMt5History.snapshot(symbol)
-                val local=sampled.map{it.bar}
-                val imported=BrokerHistoryStore.snapshot(symbol)
-                // Use one provenance at a time; no native/sample candle blending.
-                val nativeFresh=imported!=null && imported.bars.size>=42 && now-imported.bars.last().timeMs in 300000L..600000L
-                val sampledFresh=local.size>=42 && now-local.last().timeMs in 300000L..600000L
-                // Prefer broker-native evidence; never hide complete native data behind a small OCR sample.
-                val useLocal=sampledFresh && (!nativeFresh || (imported!!.bars.size<750 && local.size>=750))
-                val bars=if(useLocal)local else if(nativeFresh)imported!!.bars else continue
-                val source=if(useLocal)"MT5_LIVE_SAMPLED" else "MT5_HISTORY"
+                val bars=sampled.map{it.bar}
                 if(bars.size<42||now-bars.last().timeMs !in 300000L..600000L)continue
+                val source="MT5_LIVE_SAMPLED"
                 val recent=bars.takeLast(42)
                 if(!AdaptiveResearch.valid(recent))continue
                 // High sampled spread invalidates evidence rather than understating costs.
-                val costOk=!useLocal || sampled.all{it.maxSpreadBps<=GptScalpStrategy.STRESS_BPS}
+                val costOk=sampled.all{it.maxSpreadBps<=GptScalpStrategy.STRESS_BPS}
                 val key=BrokerHistoryFormat.exactSymbol(symbol)?:continue
                 val cacheKey=source+":"+key
                 val previous=historyCalculations[cacheKey]
