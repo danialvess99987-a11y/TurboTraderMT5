@@ -133,7 +133,7 @@ object MarketIntelEngine {
 
     fun getPickFor(rawSym: String?): WebAssetPick? {
         val base = normalizeBase(rawSym)
-        return if (base.isNotEmpty()) latestPicks[base]?.takeIf { isFresh(it) } else null
+        return if (base.isNotEmpty()) latestPicks[base]?.takeIf { isFresh(it) && ((it.source=="MT5_HISTORY")== (TurboEngine.brainMode==BrainMode.GPT_STRATEGY)) } else null
     }
 
     private fun isFresh(pick: WebAssetPick): Boolean {
@@ -147,7 +147,7 @@ object MarketIntelEngine {
     fun getTopPick(excludedBases: Set<String> = emptySet()): WebAssetPick? {
         val now = System.currentTimeMillis()
         if (TurboEngine.brainMode == BrainMode.GPT_STRATEGY) {
-            return latestPicks.values.filter { isFresh(it) && it.baseSymbol !in excludedBases &&
+            return latestPicks.values.filter { isFresh(it) && it.source=="MT5_HISTORY" && it.baseSymbol !in excludedBases &&
                 !TurboEngine.isAssetInCooldown(it.baseSymbol,now) && it.score>=74 && GptScalpStrategy.fresh(it.gptEvidence,now) }
                 .maxByOrNull { it.gptEvidence!!.worstLower }?.let { p ->
                     p.copy(direction=if(p.gptEvidence!!.setup.side==1)"BUY" else "SELL")
@@ -155,7 +155,7 @@ object MarketIntelEngine {
         }
         return latestPicks.values
             .filter {
-                isFresh(it) && (it.direction.startsWith("BUY") || it.direction.startsWith("SELL")) && it.baseSymbol in ALLOWED_BASES &&
+                isFresh(it) && it.source!="MT5_HISTORY" && (it.direction.startsWith("BUY") || it.direction.startsWith("SELL")) && it.baseSymbol in ALLOWED_BASES &&
                     it.baseSymbol !in excludedBases &&
                     !TurboEngine.isAssetInCooldown(it.baseSymbol, now) &&
                     (TurboEngine.brainMode != BrainMode.PROFIT_VALIDATED || validatedCandidate(it))
@@ -246,6 +246,25 @@ object MarketIntelEngine {
     }
 
     private suspend fun refreshLiveMarket(): Boolean = coroutineScope {
+        if(TurboEngine.brainMode==BrainMode.GPT_STRATEGY){
+            val requests=(binancePairs+yahooPairs).map{(_,base,symbol)->
+                async(Dispatchers.IO){
+                    val data=BrokerHistoryStore.sync(symbol)?:return@async null
+                    val now=System.currentTimeMillis()
+                    val bars=data.bars
+                    if(bars.size<42||now-bars.last().timeMs !in 300000L..600000L)return@async null
+                    val recent=bars.takeLast(42)
+                    if(!AdaptiveResearch.valid(recent))return@async null
+                    val pick=analyzeInstitutionalM5(base,symbol,recent.map{it.open},recent.map{it.high},recent.map{it.low},
+                        recent.map{it.close},List(recent.size){0.0},"MT5_HISTORY")?:return@async null
+                    val evidence=GptScalpStrategy.cached("MT5_NATIVE:"+data.symbol,bars,now)
+                    pick.copy(observedAtMs=bars.last().timeMs+300000L,gptEvidence=evidence,
+                        gptBrokerSymbol=data.symbol,gptBrokerStructure=MarketStructure.analyze(bars,now))
+                        .also{if(TurboEngine.brainMode==BrainMode.GPT_STRATEGY)publishPick(it)}
+                }
+            }
+            return@coroutineScope requests.awaitAll().any{it!=null}
+        }
         // Independent requests publish as soon as they complete; no clear/putAll gap.
         val requests = binancePairs.map { (s,b,m) ->
             async(Dispatchers.IO) { fetchBinance5m(s,b,m)?.also { publishPick(it) } }
@@ -659,7 +678,7 @@ object TurboEngine {
     fun getBestRecommendation(): String {
         if (brainMode == BrainMode.GPT_STRATEGY) {
             val p=MarketIntelEngine.getTopPick()
-            return p?.let{"GPT STRATEGY: "+it.mt5Symbol+" | "+it.gptEvidence!!.summary()} ?: "GPT STRATEGY: MT5 CSV tarixiy dalili kutilmoqda"
+            return p?.let{"GPT STRATEGY: "+it.mt5Symbol+" | "+it.gptEvidence!!.summary()} ?: "GPT STRATEGY: MT5 tarix yoki statistik dalil kutilmoqda"
         }
         if (brainMode == BrainMode.SCALP_RESEARCH) {
             val now=System.currentTimeMillis()

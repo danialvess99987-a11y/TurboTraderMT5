@@ -6,6 +6,9 @@ import os
 import re
 import sqlite3
 import time
+import tempfile
+import csv
+import io
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -22,8 +25,8 @@ LIFETIME_CALLS = 1000
 INTERVAL = 60
 SCHEMA = {"type":"object","properties":{"assessment":{"type":"string","enum":["INSUFFICIENT","CAUTION","REVIEW"]},
          "reason":{"type":"string"}},"required":["assessment","reason"],"additionalProperties":False}
-INSTRUCTIONS = ("You are an Uzbek-language quantitative research reviewer. The input is a public reference snapshot, "
-    "not verified broker data. Assess data adequacy, conflicting indicators, and uncertainty. "
+INSTRUCTIONS = ("You are an Uzbek-language quantitative research reviewer. The input is either a public reference or operator-supplied MT5 historical snapshot, "
+    "not independently verified broker data or fills. Assess data adequacy, conflicting indicators, and uncertainty. "
     "Never invent live prices, strategy performance, or news. Do not issue buy/sell instructions, "
     "targets, position sizes, or trading orders. Explain briefly in Uzbek; reason at most 600 characters.")
 
@@ -41,7 +44,7 @@ def validate(raw, now_ms):
     if not isinstance(raw,bytes) or not 0<len(raw)<=MAX_REQUEST:
         raise ValueError("request size")
     p=decode(raw)
-    if type(p) is not dict or set(p)!=FIELDS or type(p["version"]) is not int or p["version"]!=1 or p["source"]!="public_reference_not_broker":
+    if type(p) is not dict or set(p)!=FIELDS or type(p["version"]) is not int or p["version"]!=1 or p["source"] not in ("public_reference_not_broker","mt5_history_operator_supplied"):
         raise ValueError("schema")
     if type(p["symbol"]) is not str or p["symbol"] not in SYMBOLS:
         raise ValueError("symbol")
@@ -122,6 +125,57 @@ def ask_openai(data,key):
     if len(raw)>MAX_RESPONSE: raise ValueError("oversized upstream reply")
     return parse_response(raw)
 
+HISTORY_MAX=512*1024
+HISTORY_HEADER="symbol,time_utc_ms,open,high,low,close"
+HISTORY_STEP=300000
+def history_symbol(raw):
+    if not isinstance(raw,str) or not re.fullmatch(r"[A-Z]{5,6}M?",raw):
+        raise ValueError("symbol")
+    if raw.removesuffix("M") not in SYMBOLS:
+        raise ValueError("symbol")
+    return raw
+
+def validate_history(raw,symbol,now):
+    symbol=history_symbol(symbol)
+    if not isinstance(raw,bytes) or not 0<len(raw)<=HISTORY_MAX:
+        raise ValueError("size")
+    lines=raw.decode("ascii").splitlines()
+    if not lines or lines[0]!=HISTORY_HEADER or not 20<=len(lines)-1<=1500:
+        raise ValueError("header or count")
+    last=0
+    for line in lines[1:]:
+        if len(line)>256: raise ValueError("row")
+        v=line.split(",")
+        if len(v)!=6 or v[0].upper()!=symbol or not re.fullmatch(r"[0-9]{1,16}",v[1]):
+            raise ValueError("row")
+        ts=int(v[1])
+        if ts<=last or ts%HISTORY_STEP or ts>now-HISTORY_STEP:raise ValueError("time")
+        if not all(re.fullmatch(r"[0-9]+(?:\.[0-9]+)?",x) for x in v[2:]):raise ValueError("number")
+        o,h,l,c=map(float,v[2:])
+        if not all(math.isfinite(x) and x>0 for x in (o,h,l,c)) or h<max(o,c) or l>min(o,c) or h<l:
+            raise ValueError("OHLC")
+        last=ts
+    if not HISTORY_STEP<=now-last<=2*HISTORY_STEP:raise ValueError("stale")
+    return last
+
+def save_history(directory,symbol,raw,now):
+    last=validate_history(raw,symbol,now)
+    path=directory/(symbol+".csv")
+    if path.exists():
+        old=path.read_bytes()
+        if len(old)>HISTORY_MAX:raise ValueError("existing oversized")
+        try:
+            previous=int(old.splitlines()[-1].split(b",")[1])
+        except (ValueError,IndexError):raise ValueError("existing invalid")
+        if previous>last:raise ValueError("rollback")
+    fd,tmp=tempfile.mkstemp(dir=directory)
+    try:
+        with os.fdopen(fd,"wb") as f:
+            f.write(raw);f.flush();os.fsync(f.fileno())
+        os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp):os.unlink(tmp)
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):
         pass
@@ -136,7 +190,30 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control","no-store")
         self.end_headers()
         self.wfile.write(body)
+    def history_route(self):
+        m=re.fullmatch(r"/v1/history/([A-Z]{5,6}M?)",self.path)
+        if not m:return None
+        try:return history_symbol(m.group(1))
+        except ValueError:return None
+    def authorized(self,token):
+        return bool(token) and hmac.compare_digest(self.headers.get("Authorization","").encode(),("Bearer "+token).encode())
     def do_GET(self):
+        symbol=self.history_route()
+        if symbol:
+            if not self.authorized(self.server.token):return self.reply(401,{"error":"unauthorized"})
+            try:
+                path=self.server.history_dir/(symbol+".csv")
+                if not path.is_file() or path.stat().st_size>HISTORY_MAX:raise ValueError("missing")
+                raw=path.read_bytes()
+                validate_history(raw,symbol,int(time.time()*1000))
+            except (OSError,ValueError,OverflowError):return self.reply(503,{"error":"fresh MT5 history unavailable"})
+            self.send_response(200)
+            self.send_header("Content-Type","text/csv; charset=utf-8")
+            self.send_header("Content-Length",str(len(raw)))
+            self.send_header("Cache-Control","no-store")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
         if self.path=="/healthz":
             return self.reply(200,{"status":"ready","model":MODEL,"paid_api_verified":False})
         if self.path=="/v1/status":
@@ -148,6 +225,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(503,{"error":"status unavailable"})
         return self.reply(404,{"error":"not found"})
     def do_POST(self):
+        symbol=self.history_route()
+        if symbol:
+            if not self.authorized(self.server.history_token):return self.reply(401,{"error":"unauthorized"})
+            try:
+                size=self.headers.get("Content-Length","")
+                if self.headers.get("Transfer-Encoding") is not None or not re.fullmatch(r"[0-9]{1,6}",size) or not 0<int(size)<=HISTORY_MAX or self.headers.get_content_type()!="text/csv":raise ValueError("request")
+                raw=self.rfile.read(int(size))
+                if len(raw)!=int(size):raise ValueError("partial")
+                save_history(self.server.history_dir,symbol,raw,int(time.time()*1000))
+            except (ValueError,OverflowError,OSError):return self.reply(400,{"error":"invalid or stale history"})
+            return self.reply(200,{"status":"accepted"})
         if self.path!="/v1/analysis":
             return self.reply(404,{"error":"not found"})
         if not hmac.compare_digest(self.headers.get("Authorization","").encode(),("Bearer "+self.server.token).encode()):
@@ -184,6 +272,14 @@ def main():
         raise SystemExit("State directory must be private")
     server=HTTPServer(("127.0.0.1",8765),Handler)
     server.key,server.token,server.budget=key,token,Budget(state/"budget.sqlite3")
+    history_token=os.environ.get("TURBO_HISTORY_WRITE_TOKEN","")
+    if history_token and (not re.fullmatch(r"[A-Za-z0-9_.-]{32,128}",history_token) or history_token==token or history_token.startswith("sk-")):
+        raise SystemExit("Invalid history writer token")
+    history_dir=state/"history"
+    history_dir.mkdir(mode=0o700,exist_ok=True)
+    if history_dir.is_symlink() or history_dir.stat().st_uid!=os.getuid() or history_dir.stat().st_mode&0o077:
+        raise SystemExit("History directory must be private")
+    server.history_dir,server.history_token=history_dir,history_token
     server.serve_forever()
 
 if __name__=="__main__":

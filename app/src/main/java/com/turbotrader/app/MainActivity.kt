@@ -57,7 +57,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("TurboTrader X v9.6 MT5 History", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("TurboTrader X v9.7 MT5 History Sync", 22f, "#00E676", true, Gravity.CENTER))
         root.addView(label("M5/M15/H1 | 9 STRATEGIYA + GPT STRATEGY", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
@@ -91,7 +91,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
-        card.addView(label("OCR alohida tadqiqot uchun. GPT STRATEGY uchun yangi, aniq MT5 CSV tarixi talab qilinadi.",11f,"#CBD5E1"))
+        card.addView(label("GPT STRATEGY: MT5 gateway orqali avtomatik tarix; CSV zaxira. OCR faqat tadqiqot.",11f,"#CBD5E1"))
         card.addView(gap())
         card.addView(label("GPT-5.4 mini | TADQIQOT", 12f, "#38BDF8", true))
         gptResult=label(GptAdvisorSession.result,11f,"#CBD5E1")

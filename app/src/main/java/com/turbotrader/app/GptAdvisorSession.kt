@@ -79,7 +79,7 @@ object GptAdvisorSession {
     private fun snapshot():GptResearchSnapshot? {
         val p=MarketIntelEngine.getPickFor(Mt5AccessibilityService.latestSignal?.symbol)
             ?:MarketIntelEngine.getTopPick()?:return null
-        return GptResearchSnapshot(p.baseSymbol,p.observedAtMs,p.score,p.atrPct,p.rsi,p.adx,p.superTrendDir)
+        return GptResearchSnapshot(p.baseSymbol,p.observedAtMs,p.score,p.atrPct,p.rsi,p.adx,p.superTrendDir,if(p.source=="MT5_HISTORY")"mt5_history_operator_supplied" else "public_reference_not_broker")
             .takeIf{it.valid(System.currentTimeMillis())}
     }
     fun manual(){scope.launch{
@@ -98,7 +98,7 @@ object GptAdvisorSession {
     fun reset(){automatic=false;configured=false;invalidate();ctx?.let{GptGatewayStore.clear(it)};result="GPT: sozlamalar o‘chirildi"}
     private fun currentSnapshot(base:String):GptResearchSnapshot? {
         val p=MarketIntelEngine.getPickFor(base)?:return null
-        return GptResearchSnapshot(p.baseSymbol,p.observedAtMs,p.score,p.atrPct,p.rsi,p.adx,p.superTrendDir)
+        return GptResearchSnapshot(p.baseSymbol,p.observedAtMs,p.score,p.atrPct,p.rsi,p.adx,p.superTrendDir,if(p.source=="MT5_HISTORY")"mt5_history_operator_supplied" else "public_reference_not_broker")
             .takeIf{it.valid(System.currentTimeMillis())}
     }
     /** Nonblocking entry veto. Never creates or flips a signal. */

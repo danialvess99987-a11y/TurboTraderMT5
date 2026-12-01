@@ -11,8 +11,8 @@ android {
         applicationId "com.turbotrader.app"
         minSdk 26
         targetSdk 34
-        versionCode 30
-        versionName "9.6-mt5-history"
+        versionCode 31
+        versionName "9.7-mt5-history-sync"
     }
 
     buildTypes {

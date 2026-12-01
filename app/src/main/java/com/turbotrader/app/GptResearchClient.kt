@@ -54,7 +54,7 @@ object GptResearchClient {
             c.setRequestProperty("Authorization","Bearer "+sessionToken)
             c.setRequestProperty("Content-Type","application/json")
             c.setRequestProperty("Accept","application/json")
-            val body=JSONObject().put("version",1).put("source","public_reference_not_broker")
+            val body=JSONObject().put("version",1).put("source",data.source)
                 .put("symbol",data.symbol).put("observed_at_ms",data.observedAtMs)
                 .put("score",data.score).put("atr_pct",data.atrPct).put("rsi",data.rsi)
                 .put("adx",data.adx).put("trend",data.trend).toString()

@@ -50,6 +50,17 @@ object BrokerHistoryStore {
         val key=BrokerHistoryFormat.exactSymbol(symbol.orEmpty())?:return null
         return native[key]
     }
+    fun sync(symbol:String):Snapshot?{
+        val c=ctx?:return snapshot(symbol)
+        val cfg=GptGatewayStore.load(c)?:return snapshot(symbol)
+        val cached=snapshot(symbol)
+        val now=System.currentTimeMillis()
+        // Avoid repeated downloads during the same completed-bar interval.
+        if(cached!=null && cached.bars.lastOrNull()?.timeMs==now/300000L*300000L-300000L)return cached
+        val fresh=BrokerHistoryClient.pull(cfg,symbol)?:return cached
+        publish(fresh)
+        return snapshot(symbol)
+    }
     @Synchronized fun setCollecting(value:Boolean):Boolean{
         if(value&&Mt5AccessibilityService.isTurboRunning)return false
         collecting=value;previous=null;lastFrame=0L
@@ -84,7 +95,7 @@ object BrokerHistoryStore {
         val total=native.values.sumOf{it.count}
         val current=if(s==null)"joriy aktivda native tarix yo‘q" else
             s.symbol+" "+s.count+" sham"
-        return "MT5 tarix: "+total+" import sham | "+current+" | OCR: "+screenCount+" (tasdiqlanmagan)"
+        return "MT5 tarix: "+total+" MT5 sham | "+current+" | OCR: "+screenCount+" (tasdiqlanmagan)"
     }
     fun importNative(context:Context,uri:Uri):String{
         if(Mt5AccessibilityService.isTurboRunning)return "Avval robotni STOP qiling"

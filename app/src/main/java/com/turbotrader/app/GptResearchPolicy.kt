@@ -3,9 +3,11 @@ package com.turbotrader.app
 /** Advisory research only. No order actions, account identifiers or API keys. */
 data class GptResearchSnapshot(
     val symbol:String, val observedAtMs:Long, val score:Int,
-    val atrPct:Double, val rsi:Double, val adx:Double, val trend:Int
+    val atrPct:Double, val rsi:Double, val adx:Double, val trend:Int,
+    val source:String="public_reference_not_broker"
 ) {
     fun valid(now:Long):Boolean =
+        source in setOf("public_reference_not_broker","mt5_history_operator_supplied") &&
         symbol in setOf("BTCUSD","ETHBTC","XAUUSD","USOIL","XAGUSD","EURUSD","USDJPY","GBPUSD") &&
         observedAtMs>0 && now>=observedAtMs && now-observedAtMs<=360_000L &&
         score in 0..100 && atrPct.isFinite() && atrPct>=0.0 &&
