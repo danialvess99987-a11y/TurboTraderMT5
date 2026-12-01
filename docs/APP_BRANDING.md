@@ -1,0 +1,2 @@
+## TurboTrader permanent app icon
+The user-selected metallic TT trading emblem is the permanent launcher icon. Keep `app/src/main/res/drawable-nodpi/turbotrader_icon.webp` and both manifest icon attributes in every future build. The 256 × 256 WebP is derived directly from the selected 1254 × 1254 original using Lanczos resampling, enough for Android xxxhdpi launcher icons. Do not substitute or regenerate it without the user's approval. This branding-only change does not modify trading code, settings, package ID or version.
