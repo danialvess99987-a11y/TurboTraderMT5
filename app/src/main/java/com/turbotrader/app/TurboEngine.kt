@@ -146,9 +146,9 @@ object MarketIntelEngine {
         val now = System.currentTimeMillis()
         if (TurboEngine.brainMode == BrainMode.GPT_STRATEGY) {
             return latestPicks.values.filter { isFresh(it) && it.baseSymbol !in excludedBases &&
-                !TurboEngine.isAssetInCooldown(it.baseSymbol,now) && GptScalpStrategy.fresh(it.gptEvidence,now) }
+                !TurboEngine.isAssetInCooldown(it.baseSymbol,now) && it.score>=74 && GptScalpStrategy.fresh(it.gptEvidence,now) }
                 .maxByOrNull { it.gptEvidence!!.worstLower }?.let { p ->
-                    p.copy(direction=if(p.gptEvidence!!.setup.side==1)"BUY" else "SELL",score=max(74,p.score))
+                    p.copy(direction=if(p.gptEvidence!!.setup.side==1)"BUY" else "SELL")
                 }
         }
         return latestPicks.values

@@ -21,6 +21,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var indTv: TextView
     private var monitorJob: Job? = null
     private lateinit var gptResult: TextView
+    private val batchChoices=OrderBatchPolicy.choices
+    private lateinit var batchSummary:TextView
+    private lateinit var batchSpinner:Spinner
     private val exportQuotes = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if(uri != null) {
             val app=applicationContext
@@ -108,7 +111,7 @@ class MainActivity : AppCompatActivity() {
                 if(!checked)GptAdvisorSession.setGate(false)
                 else androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
                     .setTitle("GPT qaror filtri")
-                    .setMessage("Demo sinovi uchun. GPT yangi BUY/SELL yaratmaydi. Faqat mahalliy signalni ushlab turadi; xato, limit yoki eski ma’lumotda WAIT. TP/SL o‘zgarmaydi. Pullik so‘rovlar bo‘lishi mumkin.")
+                    .setMessage("GPT yangi BUY/SELL yaratmaydi. Faqat mahalliy signalni ushlab turadi; xato, limit yoki eski ma’lumotda WAIT. TP/SL o‘zgarmaydi. Pullik so‘rovlar bo‘lishi mumkin.")
                     .setNegativeButton("Bekor"){_,_->isChecked=false}
                     .setOnCancelListener{isChecked=false}
                     .setPositiveButton("Yoqish"){_,_->GptAdvisorSession.setGate(true)}.show()
@@ -139,9 +142,9 @@ class MainActivity : AppCompatActivity() {
             setOnCheckedChangeListener { _, c -> Mt5AccessibilityService.autoReturnToChart = c }
         })
 
-        val batchChoices=OrderBatchPolicy.choices
-        val batchSummary=label("",12f,"#38BDF8",true)
-        val batchSpinner=spinner(batchChoices.map{"Har signalda "+it+"x bitim"},batchChoices.indexOf(Mt5AccessibilityService.ordersPerSignal).coerceAtLeast(0)) { idx ->
+        Mt5AccessibilityService.restoreOrderCount(this)
+        batchSummary=label("",12f,"#38BDF8",true)
+        batchSpinner=spinner(batchChoices.map{"Har signalda "+it+"x bitim"},batchChoices.indexOf(Mt5AccessibilityService.ordersPerSignal).coerceAtLeast(0)) { idx ->
             if(!Mt5AccessibilityService.selectOrderCount(this,batchChoices[idx]))
                 Toast.makeText(this,"Avval STOP bosing va ochiq bitimlar yopilishini kuting",Toast.LENGTH_LONG).show()
         }

@@ -84,7 +84,8 @@ object GptScalpStrategy {
             if(next.timeMs-b[i].timeMs!=STEP||!AdaptiveResearch.valid(listOf(next)))continue
             val g=when {i+1<cut1->0;i>=cut1&&i+1<cut2->1;i>=cut2->2;else->continue}
             val s=signal(b,i)?:continue
-            // Fixed rule, no selection of the current side using historical results.
+            // Fixed side-specific rule: other-side profits cannot mask losses.
+            if(s.side!=live.side)continue
             groups[g].add(s.side*(next.close/next.open-1)*10000)
         }
         val stats=groups.map{ScalpResearch.stats(it,STRESS_BPS)}

@@ -42,6 +42,12 @@ class Mt5AccessibilityService : AccessibilityService() {
         var cooldownMs = 15_000L
         @Volatile var ordersPerSignal = 3
             private set
+        fun restoreOrderCount(context:android.content.Context) {
+            if(instance==null && !isTurboRunning) {
+                ordersPerSignal=OrderBatchPolicy.normalized(context.getSharedPreferences("turbo_order_batch",0).getInt("count",3))
+                activeOrderCount=ordersPerSignal
+            }
+        }
         fun selectOrderCount(context:android.content.Context,count:Int):Boolean {
             if(count==ordersPerSignal)return true
             if(!OrderBatchPolicy.valid(count)||isTurboRunning||instance?.countChangeBlocked()==true)return false
