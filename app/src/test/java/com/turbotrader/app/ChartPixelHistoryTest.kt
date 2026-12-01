@@ -35,4 +35,25 @@ class ChartPixelHistoryTest {
         assertTrue(ChartPixelHistory.read(sample(),w,h,axis.dropLast(1)).isEmpty())
         assertTrue(ChartPixelHistory.read(sample(),w,h,axis.dropLast(1)+ChartPixelHistory.Axis(120.0,1.08)).isEmpty())
     }
+    @Test fun readsMeasuredNeutralDojiButNotAnEmptySlot(){
+        val width=240;val height=200
+        val p=IntArray(width*height){0xff000000.toInt()}
+        for(i in 0..16){
+            val x=12+i*12
+            if(i==10)continue
+            val color=if(i%2==0)green else red
+            for(y in 60..125)p[y*width+x]=color
+            for(y in 80..105)for(j in x-3..x+3)p[y*width+j]=color
+        }
+        val a=listOf(ChartPixelHistory.Axis(20.0,1.20),ChartPixelHistory.Axis(90.0,1.13),ChartPixelHistory.Axis(160.0,1.06))
+        val blank=ChartPixelHistory.read(p,width,height,a)
+        assertFalse(blank.any{it.x==132})
+        for(y in 60..125)p[y*width+132]=-1
+        for(x in 129..135)p[95*width+x]=-1
+        val bars=ChartPixelHistory.read(p,width,height,a)
+        val doji=bars.single{it.x==132}
+        assertEquals(doji.open,doji.close,0.0)
+        assertEquals(1.125,doji.close,1e-9)
+        assertEquals(16,bars.size)
+    }
 }

@@ -1255,7 +1255,8 @@ class Mt5AccessibilityService : AccessibilityService() {
             if(quality.issue!=ChartViewportQuality.Issue.READY){
                 openSignalStreak=0;lastOpenSignalAction=""
                 // Never adjust an order/position level. Only a verified flat M5 chart.
-                val obstruction=Regex("""(?i)\\b(?:BUY|SELL)\\s+(?:LIMIT|STOP|\\d+[.,]\\d+)|\\b(?:SL|TP)\\s*[:=]|NEW ORDER|НОВЫЙ ОРДЕР|MODIFY POSITION|ИЗМЕНИТЬ ПОЗИЦ""").containsMatchIn(full+" "+nodes.joinToString(" "){it.text})
+                val chartText=(boxes.filter{it.rect.centerY() in (h*.17).toInt()..(h*.81).toInt()}.map{it.text}+nodes.filter{it.rect.centerY() in (h*.17).toInt()..(h*.81).toInt()}.map{it.text}).joinToString(" ")
+                val obstruction=Regex("""(?i)\b(?:BUY|SELL)\s+(?:LIMIT|STOP|\d+[.,]\d+)|\b(?:SL|TP)\s*[:=]|NEW ORDER|НОВЫЙ ОРДЕР|MODIFY POSITION|ИЗМЕНИТЬ ПОЗИЦ""").containsMatchIn(chartText)
                 if(obstruction||lockedNow||pendingExecution!=null){chartFitStatus="AUTO-FIT: order darajasi mavjud";lastStatusMsg=chartFitStatus;return}
                 val decision=chartAutoFit.decide(curBase,lastAcceptedFrameAt,System.currentTimeMillis(),quality)
                 val detail="${quality.issue} | ${quality.bars} sham | ${quality.spacing.toInt()}px"
@@ -1382,11 +1383,11 @@ class Mt5AccessibilityService : AccessibilityService() {
             VisionGuard.exactBase(lastObservedChartSym)==base && lastObservedChartTf=="M5" &&
             captureTarget()==expected && VisionGuard.isMt5Package(findActiveAppRoot()?.packageName?.toString().orEmpty())
         if(viewportBusy||w<300||h<w||expected.multiple||w!=expected.displayWidth||h!=expected.displayHeight||
-            !VisionGuard.frameFresh(captured,System.currentTimeMillis())||!allowed())return
-        val center=w*.39f;val y=h*.48f
-        val wide=w*.19f;val narrow=w*.065f
+            !VisionGuard.frameFresh(captured,System.currentTimeMillis())||!allowed()){chartFitStatus="AUTO-FIT: gesture sharti tasdiqlanmadi";return}
+        val center=w*.39f;val y=h*.55f
+        val wide=w*.23f;val narrow=w*.055f
         fun stroke(x1:Float,x2:Float)=GestureDescription.StrokeDescription(
-            Path().apply{moveTo(x1,y);lineTo(x2,y)},0L,300L)
+            Path().apply{moveTo(x1,y);lineTo(x2,y)},0L,420L)
         val builder=GestureDescription.Builder()
         when(move){
             ChartAutoFit.Move.ZOOM_OUT->{builder.addStroke(stroke(center-wide,center-narrow));builder.addStroke(stroke(center+wide,center+narrow))}
@@ -1401,7 +1402,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         serviceScope.launch(Dispatchers.Main){
             try{
                 delay(80L)
-                if(!allowed()||!VisionGuard.frameFresh(captured,System.currentTimeMillis()))return@launch
+                if(!allowed()||!VisionGuard.frameFresh(captured,System.currentTimeMillis())){chartFitStatus="AUTO-FIT: kadr eskirdi, harakat yuborilmadi";return@launch}
                 val (pkg,n)=collectVisibleNodes(w,h)
                 if(!VisionGuard.isMt5Package(pkg))return@launch
                 val txt=n.joinToString(" "){it.upper}
@@ -1412,7 +1413,8 @@ class Mt5AccessibilityService : AccessibilityService() {
                     override fun onCancelled(gestureDescription:GestureDescription){done.complete(false)}
                 },uiHandler)
                 if(accepted && withTimeoutOrNull(900L){done.await()}==true){
-                    delay(250L)
+                    chartFitStatus="AUTO-FIT: gesture bajarildi, natija skanerlanmoqda"
+                    delay(350L)
                 }else chartFitStatus="AUTO-FIT: harakat tasdiqlanmadi"
             }finally{
                 retryCaptureAfter=System.currentTimeMillis()+120L

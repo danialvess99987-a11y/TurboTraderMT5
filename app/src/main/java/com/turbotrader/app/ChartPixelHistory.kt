@@ -96,6 +96,47 @@ object ChartPixelHistory {
             if(low>0&&high>=maxOf(o,close)&&low<=minOf(o,close))
                 out.add(Candle((l+r)/2,o,high,low,close))
         }
+        // MT5 uses a neutral white cross for an unchanged open/close (doji).
+        // Recover only a visibly measured cross in a single missing candle slot.
+        // No interpolated candles, and no white-background / grid inference.
+        val gaps=out.zipWithNext{a,b->b.x-a.x}.sorted()
+        val pitch=gaps.getOrNull(gaps.size/2)?:0
+        if(pitch>=6 && out.size>=10){
+            val recovered=mutableListOf<Candle>()
+            for((a,b) in out.zipWithNext()){
+                if(b.x-a.x !in (pitch*1.8).toInt()..(pitch*2.2).toInt())continue
+                val cx=(a.x+b.x)/2
+                val half=(pitch*.43).toInt().coerceAtLeast(2)
+                fun white(x:Int,y:Int):Boolean{
+                    val p=pixels[y*w+x];val r=p ushr 16 and 255;val g=p ushr 8 and 255;val bl=p and 255
+                    return minOf(r,g,bl)>=170&&maxOf(r,g,bl)-minOf(r,g,bl)<=28
+                }
+                if(cx-half<2||cx+half>=w-2)continue
+                val runs=mutableListOf<IntRange>()
+                var y=(h*.09).toInt()
+                while(y<h-2){
+                    if(!(white(cx,y)||white(cx-1,y)||white(cx+1,y))){y++;continue}
+                    val start=y
+                    while(y<h-2&&(white(cx,y)||white(cx-1,y)||white(cx+1,y)))y++
+                    if(y-start>=8)runs.add(start until y)
+                }
+                if(runs.size!=1)continue
+                val run=runs.single()
+                if(run.last-run.first>h*.45||run.first<=(h*.09).toInt()||run.last>=h-3)continue
+                val bodies=run.filter{yy->
+                    val count=(cx-half..cx+half).count{xx->white(xx,yy)}
+                    count>=maxOf(3,(pitch*.45).toInt()) && !white(cx-half-1,yy)&&!white(cx+half+1,yy)
+                }
+                if(bodies.isEmpty()||bodies.size>4||bodies.last()-bodies.first()+1!=bodies.size)continue
+                if(run.first>=bodies.first()||run.last<=bodies.last())continue
+                // A colored body would conflict with this neutral observation.
+                if((run.first..run.last).any{yy->(cx-half..cx+half).any{xx->mask[yy*w+xx].toInt()!=0}})continue
+                val p=sc.at((bodies.first()+bodies.last())/2)
+                val high=sc.at(run.first);val low=sc.at(run.last)
+                if(low>0&&high>=p&&p>=low)recovered.add(Candle(cx,p,high,low,p))
+            }
+            out.addAll(recovered);out.sortBy{it.x}
+        }
         // Rightmost candidate may still be forming. Never present it as closed.
         return if(out.size>=4)out.dropLast(1) else emptyList()
     }

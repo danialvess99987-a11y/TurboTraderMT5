@@ -13,13 +13,21 @@ object ScreenChartResearch {
     fun capture(symbol:String,frame:Bitmap,ocr:Text,at:Long){
         val key=BrokerHistoryFormat.exactSymbol(symbol)?:return
         val w=frame.width;val h=frame.height
-        val right=(w*.80).toInt();val top=(h*.195).toInt();val bottom=(h*.81).toInt()
-        if(right !in 100..2000||bottom-top !in 100..2400)return
+        // Recorded MT5 canvas starts below the one-click bar at 16.3%, not 19.5%.
+        // The price-axis boundary varies with the number of digits in the symbol.
+        val top=(h*.164).toInt();val bottom=(h*.808).toInt()
+        if(bottom-top !in 100..2400)return
         val lines=ocr.textBlocks.flatMap{it.lines}
         val tokens=lines.flatMap{line->listOf(line.text to line.boundingBox)+line.elements.map{it.text to it.boundingBox}}
+        val axisBoxes=tokens.mapNotNull{(text,box)->
+            val r=box?:return@mapNotNull null
+            if(r.left<w*.76||r.centerY() !in top..bottom||!price.matches(text.trim()))null else r.left
+        }.sorted()
+        val right=if(axisBoxes.size>=3)(axisBoxes[axisBoxes.size/2]-w*.007).toInt().coerceIn((w*.76).toInt(),(w*.86).toInt()) else (w*.80).toInt()
+        if(right !in 100..2000)return
         val labels=tokens.mapNotNull{(text,box)->
             val r=box?:return@mapNotNull null
-            if(r.left<w*.79||r.centerY() !in top..bottom)return@mapNotNull null
+            if(r.left<right||r.centerY() !in top..bottom)return@mapNotNull null
             val raw=text.trim()
             if(!price.matches(raw))return@mapNotNull null
             val v=raw.replace(',','.').toDoubleOrNull()?:return@mapNotNull null

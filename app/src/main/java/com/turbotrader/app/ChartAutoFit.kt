@@ -51,14 +51,15 @@ class ChartAutoFit {
         if(t.attempts>=5){t.retryAt=now+30_000L;return Decision(State.EXHAUSTED,attempt=t.attempts)}
         val nominal=when(s.issue){
             ChartViewportQuality.Issue.TOO_FEW->Move.ZOOM_OUT
-            ChartViewportQuality.Issue.TOO_DENSE,ChartViewportQuality.Issue.GAPS->Move.ZOOM_IN
+            ChartViewportQuality.Issue.TOO_DENSE->Move.ZOOM_IN
+            ChartViewportQuality.Issue.GAPS->if(s.spacing>=8.0)Move.ZOOM_OUT else Move.ZOOM_IN
             ChartViewportQuality.Issue.PRICE_OFFSET->Move.PAN_NEWEST
             ChartViewportQuality.Issue.AXIS,ChartViewportQuality.Issue.NO_CANDLES->if(t.attempts%2==0)Move.ZOOM_OUT else Move.ZOOM_IN
             else->return Decision(State.WAIT,attempt=t.attempts)
         }
         val old=t.previous
         val unchanged=old!=null&&old.issue==s.issue&&abs(old.bars-s.bars)<=1&&abs(old.spacing-s.spacing)<=1.0
-        val next=if(unchanged&&t.move==nominal&&nominal!=Move.PAN_NEWEST&&t.attempts>=2){
+        val next=if(unchanged&&t.move==nominal&&nominal!=Move.PAN_NEWEST&&t.attempts>=1){
             if(nominal==Move.ZOOM_IN)Move.ZOOM_OUT else Move.ZOOM_IN
         }else nominal
         t.frame=frame;t.lastAt=now;t.previous=s;t.move=next;t.attempts++
