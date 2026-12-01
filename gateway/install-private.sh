@@ -8,9 +8,9 @@ for cmd in python3 systemctl tailscale curl runuser id useradd install; do
 done
 [[ $(id -u) = 0 ]] || { echo "Run with sudo bash gateway/install-private.sh"; exit 1; }
 [[ -t 0 && -t 1 ]] || { echo "Use an interactive SSH terminal, not CI."; exit 1; }
-# Refuse to override another service or an existing public Funnel.
+# Preserve existing Serve ports, but refuse occupied HTTPS 443 or public Funnel.
 tailscale status --json | python3 -c 'import json,sys; p=json.load(sys.stdin); assert p.get("BackendState")=="Running","Tailscale not connected"; assert p["Self"].get("DNSName","").endswith(".ts.net."),"MagicDNS not ready"'
-tailscale serve status --json | python3 -c 'import json,sys; p=json.load(sys.stdin); assert not any(p.get("AllowFunnel",{}).values()),"Public Funnel active; stop and inspect"; assert not p.get("TCP") and not p.get("Web") and not p.get("Services"),"Existing Serve config detected; refusing to replace it"'
+tailscale serve status --json | python3 -c 'import json,sys; p=json.load(sys.stdin) or {}; assert not any((p.get("AllowFunnel") or {}).values()),"Public Funnel active; stop and inspect"; assert "443" not in (p.get("TCP") or {}),"Serve port 443 already occupied"; assert not any(str(k).rsplit(":",1)[-1]=="443" for k in (p.get("Web") or {})),"HTTPS port 443 already occupied"; assert not p.get("Services"),"Existing Services config requires inspection"; assert not p.get("Foreground"),"Foreground Serve config requires inspection"'
 [[ ! -e /etc/systemd/system/turbotrader-gpt.service && ! -e /etc/turbotrader-gpt/private.env ]] || { echo "Gateway already exists; refusing to replace credentials"; exit 1; }
 python3 -m unittest discover -s gateway -p 'test_*.py' -v
 read -r -s -p 'OpenAI API kalitingizni shu yerga kiriting (ekranda ko‘rinmaydi): ' KEY
