@@ -11,8 +11,8 @@ android {
         applicationId "com.turbotrader.app"
         minSdk 26
         targetSdk 34
-        versionCode 36
-        versionName "9.12-gpt-fast"
+        versionCode 37
+        versionName "9.13-screen-quant"
     }
 
     buildTypes {

@@ -1,56 +1,46 @@
 package com.turbotrader.app
 
 import android.graphics.Bitmap
-import android.os.SystemClock
 import com.google.mlkit.vision.text.Text
-import kotlinx.coroutines.*
-import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.*
 
-/** One bounded visual pass per 15 seconds, independent of trade/exit logic. */
+/** Current clean MT5 frame only. No synthetic timestamps, API or external quotes. */
 object ScreenChartResearch {
-    private data class Snapshot(val key:String,val at:Long,val bars:List<ChartPixelHistory.Candle>,val axisLabels:Int,val axisOk:Boolean,val advisory:GptResearchSnapshot?)
+    private data class Snapshot(val key:String,val at:Long,val bars:List<ChartPixelHistory.Candle>,val reason:String)
     @Volatile private var latest:Snapshot?=null
-    @Volatile private var lastAttempt= -15_000L
-    private val busy=AtomicBoolean(false)
     private val price=Regex("""\d{1,7}[.,]\d{1,8}""")
-    fun offer(scope:CoroutineScope,symbol:String,frame:Bitmap,ocr:Text,at:Long){
+    fun clear(){latest=null}
+    fun capture(symbol:String,frame:Bitmap,ocr:Text,at:Long){
         val key=BrokerHistoryFormat.exactSymbol(symbol)?:return
-        val now=SystemClock.elapsedRealtime()
-        if(now-lastAttempt<15_000L||!busy.compareAndSet(false,true))return
-        lastAttempt=now
         val w=frame.width;val h=frame.height
-        // POCO C65 portrait MT5 layout: chart between header and bottom time axis.
-        val right=(w*.80).toInt();val top=(h*.19).toInt();val bottom=(h*.81).toInt()
-        if(right !in 100..2000||bottom-top !in 100..2400){busy.set(false);return}
+        val right=(w*.80).toInt();val top=(h*.195).toInt();val bottom=(h*.81).toInt()
+        if(right !in 100..2000||bottom-top !in 100..2400)return
         val lines=ocr.textBlocks.flatMap{it.lines}
-        val tokens=lines.flatMap{line-> listOf(line.text to line.boundingBox)+line.elements.map{it.text to it.boundingBox}}
+        val tokens=lines.flatMap{line->listOf(line.text to line.boundingBox)+line.elements.map{it.text to it.boundingBox}}
         val labels=tokens.mapNotNull{(text,box)->
-            val rect=box?:return@mapNotNull null
-            if(rect.left<w*.78||rect.centerY() !in top..bottom)return@mapNotNull null
+            val r=box?:return@mapNotNull null
+            if(r.left<w*.79||r.centerY() !in top..bottom)return@mapNotNull null
             val raw=text.trim()
             if(!price.matches(raw))return@mapNotNull null
             val v=raw.replace(',','.').toDoubleOrNull()?:return@mapNotNull null
-            ChartPixelHistory.Axis((rect.centerY()-top).toDouble(),v)
-        }.distinctBy{it.y.toInt()}
-        val pixels=try{IntArray(right*(bottom-top)).also{frame.getPixels(it,0,right,0,top,right,bottom-top)}}
-        catch(_:Exception){busy.set(false);return}
-        val job=scope.launch(Dispatchers.Default){
-            try{
-                val bars=ChartPixelHistory.read(pixels,right,bottom-top,labels)
-                val advisor=MarketIntelEngine.visualAdvisory(key,bars,at)
-                latest=Snapshot(key,at,bars,labels.size,ChartPixelHistory.axisValid(labels),advisor)
-            }finally{busy.set(false)}
-        }
-        job.invokeOnCompletion{busy.set(false)}
+            ChartPixelHistory.Axis((r.centerY()-top).toDouble(),v)
+        }.distinctBy{it.price}.distinctBy{(it.y/4).roundToInt()}
+        val pixels=IntArray(right*(bottom-top))
+        frame.getPixels(pixels,0,right,0,top,right,bottom-top)
+        val bars=ChartPixelHistory.read(pixels,right,bottom-top,labels)
+        val reason=when{!ChartPixelHistory.axisValid(labels)->"Narx shkalasi tasdiqlanmadi";bars.isEmpty()->"Shamlar aniqlanmadi";else->"${bars.size} ko‘rinadigan yopilgan sham (piksel taxmini)"}
+        latest=Snapshot(key,at,bars,reason)
     }
-    fun advisory(symbol:String?):GptResearchSnapshot?{
-        val key=BrokerHistoryFormat.exactSymbol(symbol.orEmpty())?:return null
-        val s=latest?:return null
-        return s.advisory?.takeIf{s.key==key && System.currentTimeMillis()-s.at in 0L..45_000L && it.valid(System.currentTimeMillis())}
-    }
-    fun summary(symbol:String):String{
+    fun result(symbol:String,tf:String,bid:Double,ask:Double,now:Long):ScreenMathStrategy.Result{
         val s=latest
-        if(s==null||s.key!=symbol||System.currentTimeMillis()-s.at !in 0L..45_000L)return "grafik tahlili kutilmoqda"
-        return when{!s.axisOk->"narx shkalasi: ${s.axisLabels} OCR, mos kelmadi";s.bars.isEmpty()->"shkala OK, sham shakli aniqlanmadi";else->"ko‘rinadigan ${s.bars.size} sham (taxmin)"}
+        if(tf!="M5"||s==null||s.key!=BrokerHistoryFormat.exactSymbol(symbol)||!VisionGuard.frameFresh(s.at,now))
+            return ScreenMathStrategy.Result(reason="Yangi tasdiqlangan M5 kadr kerak")
+        if(s.bars.isEmpty())return ScreenMathStrategy.Result(reason=s.reason)
+        return ScreenMathStrategy.evaluate(s.bars,bid,ask)
+    }
+    fun summary(symbol:String):String {
+        val s=latest?:return "SCREEN QUANT: grafik kutilmoqda"
+        if(s.key!=BrokerHistoryFormat.exactSymbol(symbol)||!VisionGuard.frameFresh(s.at,System.currentTimeMillis()))return "SCREEN QUANT: yangi kadr kutilmoqda"
+        return "SCREEN QUANT: "+s.reason
     }
 }

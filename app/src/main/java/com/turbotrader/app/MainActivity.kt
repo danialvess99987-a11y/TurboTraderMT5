@@ -20,7 +20,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var metricsTv: TextView
     private lateinit var indTv: TextView
     private var monitorJob: Job? = null
-    private lateinit var gptResult: TextView
+    private lateinit var screenResult: TextView
     private val batchChoices=OrderBatchPolicy.choices
     private lateinit var batchSummary:TextView
     private lateinit var batchSpinner:Spinner
@@ -50,7 +50,7 @@ class MainActivity : AppCompatActivity() {
         LiveMt5History.bind(applicationContext)
         MarketIntelEngine.bindNetworkMonitor(applicationContext)
         MarketIntelEngine.start()
-        GptAdvisorSession.bind(applicationContext)
+        LegacyCredentialCleanup.run(applicationContext)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -58,8 +58,8 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("TurboTrader X v9.8 MT5 LIVE", 22f, "#00E676", true, Gravity.CENTER))
-        root.addView(label("M5/M15/H1 | 9 STRATEGIYA + GPT STRATEGY", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
+        root.addView(label("TurboTrader X v9.13 SCREEN QUANT", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("M5 | 7 STRATEGIYA | LOKAL SCREEN QUANT", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -93,61 +93,9 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
-        card.addView(label("GPT STRATEGY: faqat telefon ekranidagi M5 kuzatuvlari. Grafik piksel taxminlari alohida; avtomatik bitimga dalil emas.",11f,"#CBD5E1"))
-        card.addView(gap())
-        card.addView(label("GPT-5.4 mini | TADQIQOT", 12f, "#38BDF8", true))
-        gptResult=label(GptAdvisorSession.result,11f,"#CBD5E1")
-        card.addView(actionBtn("GPT SOZLAMALARI", "#2563EB", Color.WHITE) {
-            val saved=GptGatewayStore.load(this)
-            val fields=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,12,24,12)}
-            val endpoint=EditText(this).apply{hint="https://.../v1/analysis";setSingleLine(true);setText(saved?.endpoint?:"")}
-            val token=EditText(this).apply{
-                hint="Gateway tokeni (OpenAI kaliti emas)"
-                inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            }
-            fields.addView(endpoint);fields.addView(token)
-            val dialog=androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("GPT ulanish sozlamalari")
-                .setMessage("Gateway tokeni Android Keystore bilan shifrlanadi. Bo‘sh token eski tokenni saqlaydi. OpenAI kalitini kiritmang.")
-                .setView(fields).setNegativeButton("Bekor",null)
-                .setNeutralButton("O‘chirish"){_,_->GptAdvisorSession.reset()}
-                .setPositiveButton("Saqlash",null).create()
-            dialog.setOnShowListener{
-                dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener{
-                    val cfg=GptGatewayConfig(endpoint.text.toString().trim(),token.text.toString().trim().ifEmpty{saved?.token?:""})
-                    if(!GptGatewayStore.save(this,cfg)){
-                        token.error="URL yoki gateway tokeni yaroqsiz";return@setOnClickListener
-                    }
-                    token.text.clear()
-                    GptAdvisorSession.invalidate()
-                    GptAdvisorSession.test()
-                    dialog.dismiss()
-                }
-            }
-            dialog.show()
-        })
-        card.addView(actionBtn("ULANISHNI TEKSHIRISH (bepul)", "#334155", Color.WHITE) { GptAdvisorSession.test() })
-        card.addView(actionBtn("GPT TAHLIL", "#334155", Color.WHITE) { GptAdvisorSession.manual() })
-        val autoSwitch=Switch(this).apply{
-            text="Avtomatik GPT tadqiqoti (robot faol, har 30 soniyada yangi ma’lumot tekshiruvi)"
-            textSize=13f;setTextColor(Color.WHITE);isChecked=GptAdvisorSession.automatic
-            setOnCheckedChangeListener{_,checked->GptAdvisorSession.automatic=checked}
-        }
-        card.addView(autoSwitch)
-        card.addView(Switch(this).apply{
-            text="Boshqa strategiyalar: ixtiyoriy GPT filtri (OFF = mustaqil strategiya)"
-            textSize=13f;setTextColor(Color.WHITE);isChecked=GptAdvisorSession.gateEnabled()
-            setOnCheckedChangeListener{_,checked->
-                if(!checked)GptAdvisorSession.setGate(false)
-                else androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
-                    .setTitle("GPT qaror filtri")
-                    .setMessage("QUANT va boshqa rejimlarda filtr ixtiyoriy. Yoqilsa CAUTION, xato, limit yoki eski ma’lumotda WAIT bo‘ladi. GPT STRATEGY filtri doim majburiy. TP/SL o‘zgarmaydi. Pullik so‘rovlar bo‘lishi mumkin.")
-                    .setNegativeButton("Bekor"){_,_->isChecked=false}
-                    .setOnCancelListener{isChecked=false}
-                    .setPositiveButton("Yoqish"){_,_->GptAdvisorSession.setGate(true)}.show()
-            }
-        })
-        card.addView(gptResult)
+        card.addView(label("SCREEN QUANT M5: ekran shamlari, EMA/RSI/ATR/MACD/ADX. API talab qilinmaydi. Grafik dalillari taxminiy; demo qurilma sinovi yakunlanmaguncha signal-only.",11f,"#CBD5E1"))
+        screenResult=label("MT5 grafik kutilmoqda",11f,"#CBD5E1")
+        card.addView(screenResult)
         card.addView(gap())
         card.addView(label("💰 AVTO-YOPISH (BITIMLAR) VA AVTO-ALMASHUV", 11.5f, "#00E676", true).apply { setPadding(0, 0, 0, 8) })
 
@@ -207,7 +155,7 @@ class MainActivity : AppCompatActivity() {
         card.addView(label("🧠 QUANT STRATEGIYA VA JAMI LOT HIMOYASI", 11.5f, "#38BDF8", true).apply { setPadding(0, 14, 0, 8) })
 
         val modes = BrainMode.values()
-        card.addView(spinner(modes.map { it.title }, TurboEngine.brainMode.ordinal) { if (TurboEngine.brainMode != modes[it]) { TurboEngine.brainMode = modes[it]; GptAdvisorSession.invalidate(); TurboEngine.reset() } })
+        card.addView(spinner(modes.map { it.title }, TurboEngine.brainMode.ordinal) { if (TurboEngine.brainMode != modes[it]) { TurboEngine.brainMode = modes[it]; TurboEngine.reset() } })
 
         val confVals = intArrayOf(75, 80, 85)
         card.addView(gap())
@@ -290,7 +238,7 @@ class MainActivity : AppCompatActivity() {
                 batchSpinner.isEnabled=!Mt5AccessibilityService.isTurboRunning
                 batchSummary.text=String.format(Locale.US,"%dx | jami TP +$%.2f / SL -$%.2f",configuredCount,
                     Mt5AccessibilityService.takeProfitUsd*configuredCount,Mt5AccessibilityService.stopLossUsd*configuredCount)
-                gptResult.text=GptAdvisorSession.result
+                screenResult.text=ScreenChartResearch.summary(Mt5AccessibilityService.latestSignal?.symbol.orEmpty())
                 delay(600)
             }
         }

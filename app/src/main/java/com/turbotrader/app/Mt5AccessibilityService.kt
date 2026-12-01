@@ -504,10 +504,13 @@ class Mt5AccessibilityService : AccessibilityService() {
                         lastStatusMsg=BrokerHistoryStore.summary(header?.symbol)
                         return@addOnCompleteListener
                     }
+                    if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT){
+                        ScreenChartResearch.clear()
+                        if(header!=null && header.timeframe=="M5" && quote!=null && !fastOcr && closeStage==CloseStage.IDLE && switchStage==SwitchStage.IDLE)
+                            ScreenChartResearch.capture(header.symbol,frame,fullTask.result,frameStartedAt)
+                    }
                     analyzeVision(fullTask.result, frame, frame.width, frame.height, 1f, wasXRay, pkg, visibleNodes, header, quote, values[5], fastOcr)
                     if(header!=null && header.timeframe=="M5" && currentScreen==Mt5Screen.CHART && !fastOcr && closeStage==CloseStage.IDLE && switchStage==SwitchStage.IDLE){
-                        if(LiveMt5History.enabled && TurboEngine.brainMode==BrainMode.GPT_STRATEGY)
-                            ScreenChartResearch.offer(serviceScope,header.symbol,frame,fullTask.result,frameStartedAt)
                         if(quote!=null)LiveMt5History.offer(header.symbol,header.timeframe,frameStartedAt,quote.bid,quote.ask)
                         // A single unreadable quote is not a valid observation. The existing
                         // MAX_GAP and boundary gates still reject incomplete sampled candles.
@@ -879,7 +882,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             val (symClosed, _, _) = extractChartHeaderSymbol(nodes, boxes, w, h)
             val closedBase = MarketIntelEngine.normalizeBase(symClosed ?: lastObservedChartSym)
             if (closedBase.isNotEmpty()) unavailableBases[closedBase] = System.currentTimeMillis() + 300_000L
-            if (VisionGuard.AUTOMATED_EXECUTION && isTurboRunning && TurboEngine.brainMode!=BrainMode.GPT_STRATEGY && autoSwitchAssetEnabled && screen == Mt5Screen.CHART && !positionsLockedInMemory) {
+            if (VisionGuard.AUTOMATED_EXECUTION && isTurboRunning && TurboEngine.brainMode!=BrainMode.SCREEN_QUANT && autoSwitchAssetEnabled && screen == Mt5Screen.CHART && !positionsLockedInMemory) {
                 if (tryStartAutoSwitch(closedBase, 0, forceLeaveCurrent = true)) {
                     needXRayNextScan = true
                     runAssetSwitchFlow(nodes, boxes, dropSyms, w, h, screen, regionalHeader)
@@ -896,7 +899,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 val allowedCnt = dropSyms.count { MarketIntelEngine.isAllowedAsset(it.text) }
                 screenContextLabel = "AKTIV RO‘YXATI"
                 screenInsightLine = "Ko‘rinmoqda: ${dropSyms.size} ta ($allowedCnt tasi 8-ro‘yxatda)"
-                if (isTurboRunning && TurboEngine.brainMode!=BrainMode.GPT_STRATEGY && autoSwitchAssetEnabled && !positionsLockedInMemory) {
+                if (isTurboRunning && TurboEngine.brainMode!=BrainMode.SCREEN_QUANT && autoSwitchAssetEnabled && !positionsLockedInMemory) {
                     val curBase = VisionGuard.exactBase(regionalHeader?.symbol ?: lastObservedChartSym).orEmpty()
                     if (tryStartAutoSwitch(curBase, 0, forceLeaveCurrent = true)) {
                         runAssetSwitchFlow(nodes, boxes, dropSyms, w, h, screen, regionalHeader)
@@ -1183,13 +1186,18 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
         val lockedNow = hasOpenPosOnChart || positionsLockedInMemory || nowMs < positionLockUntilMs
-        if ((waitUntilPositionsClosed || TurboEngine.brainMode==BrainMode.GPT_STRATEGY) && lockedNow) {
+        if ((waitUntilPositionsClosed || TurboEngine.brainMode==BrainMode.SCREEN_QUANT) && lockedNow) {
             openSignalStreak = 0
             val pnlTxt = totalChartPnl?.let { " (${fmtUsd(it)})" } ?: ""
             lastStatusMsg = "${effCount} ta bitim$pnlTxt | Maqsad: +${fmt2(reqTotalTp)}$ / -${fmt2(reqTotalSl)}$"
             return
         }
 
+        if (TurboEngine.brainMode == BrainMode.SCREEN_QUANT) {
+            openSignalStreak=0
+            lastStatusMsg="${sig.action} | ${sig.reasoning} | demo ekran validatsiyasi zarur; signal-only"
+            return
+        }
         if (!MarketIntelEngine.isNetworkOnline) {
             openSignalStreak = 0
             lastStatusMsg = "🌐 Internet uzildi — qayta ulanish kutilmoqda..."
@@ -1205,7 +1213,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
         val curBase = MarketIntelEngine.normalizeBase(sym)
         val candidate = MarketIntelEngine.getTopPick(unavailableBases.filterValues { it > nowMs }.keys)
-        val route = QuantCoordinator.route(autoSwitchAssetEnabled && TurboEngine.brainMode!=BrainMode.GPT_STRATEGY, curBase,
+        val route = QuantCoordinator.route(autoSwitchAssetEnabled && TurboEngine.brainMode!=BrainMode.SCREEN_QUANT, curBase,
             candidate?.let { QuantCoordinator.Candidate(it.baseSymbol,it.direction,it.score) },
             sig.action, lockedNow, waitUntilPositionsClosed)
         when (route) {
@@ -1245,12 +1253,6 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
 
         if (sig.action == "BUY" || sig.action == "SELL") {
-            if (!GptAdvisorSession.entryAllowed(curBase,tf,sig.action)) {
-                openSignalStreak = 0
-                lastOpenSignalAction = ""
-                lastStatusMsg = GptAdvisorSession.waitReason(curBase)
-                return
-            }
             val signalKey = "$curBase:$tf:${sig.action}"
             openSignalStreak = if (lastOpenSignalAction == signalKey) openSignalStreak + 1 else 1
             lastOpenSignalAction = signalKey
@@ -1328,7 +1330,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         nodes: List<NodeInfo>, boxes: List<OcrBox>, dropSyms: List<OcrBox>, w: Int, h: Int, screen: Mt5Screen,
         regionalHeader: VisionGuard.Header? = null
     ) {
-        if (!isTurboRunning || !autoSwitchAssetEnabled || TurboEngine.brainMode==BrainMode.GPT_STRATEGY || (waitUntilPositionsClosed && positionsLockedInMemory)) {
+        if (!isTurboRunning || !autoSwitchAssetEnabled || TurboEngine.brainMode==BrainMode.SCREEN_QUANT || (waitUntilPositionsClosed && positionsLockedInMemory)) {
             resetSwitch()
             return
         }
@@ -1432,8 +1434,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 if (!isTurboRunning || currentScreen != Mt5Screen.CHART || closeStage != CloseStage.IDLE ||
                     MarketIntelEngine.normalizeBase(lastObservedChartSym) != base ||
                     TurboEngine.brainMode!=mode || ordersPerSignal!=cnt ||
-                    !OrderBatchPolicy.allows(lot,cnt,TurboEngine.maxAllowedLot) ||
-                    !GptAdvisorSession.entryAllowed(base,tf,side,request=false)) break
+                    !OrderBatchPolicy.allows(lot,cnt,TurboEngine.maxAllowedLot)) break
                 if (dispatchDirectTap(cx, cy)) {
                     opened++
                     lastStatusMsg = "SO'ROV ($opened/$cnt): $side @ $priceStr — broker tasdig'i kutilmoqda"

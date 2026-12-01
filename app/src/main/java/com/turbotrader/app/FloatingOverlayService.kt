@@ -68,8 +68,8 @@ class FloatingOverlayService : Service() {
     private lateinit var indTv: TextView
     private lateinit var radarTv: TextView
     private lateinit var msgTv: TextView
-    private lateinit var gptTv: TextView
-    private lateinit var gptReasonTv: TextView
+    private lateinit var screenTv: TextView
+    private lateinit var screenReasonTv: TextView
     private lateinit var startBtn: Button
     private lateinit var modeBtn: Button
     private lateinit var tpBtn: Button
@@ -88,7 +88,7 @@ class FloatingOverlayService : Service() {
         activeInstance = this
         MarketIntelEngine.bindNetworkMonitor(applicationContext)
         MarketIntelEngine.start()
-        GptAdvisorSession.bind(applicationContext)
+        LegacyCredentialCleanup.run(applicationContext)
         startNotif()
         buildUi()
         startLoop()
@@ -187,11 +187,11 @@ class FloatingOverlayService : Service() {
         radarTv = tv("🌐 8 aktiv Quant tahlili yuklanmoqda...", 10.5f, "#FACC15", true)
         msgTv = tv("APEX v18.0 tayyor — START bosing", 10.5f, "#E2E8F0").apply { setPadding(0, 2, 0, 8) }
 
-        gptTv = tv("GPT: TEKSHIRILMOQDA", 10f, "#94A3B8", true).apply {
+        screenTv = tv("SCREEN QUANT: KUTILMOQDA", 10f, "#94A3B8", true).apply {
             maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END
             maxWidth=(resources.displayMetrics.widthPixels-100).coerceAtLeast(120)
         }
-        gptReasonTv = tv("GPT: tahlil hali yo‘q", 9.5f, "#CBD5E1").apply {
+        screenReasonTv = tv("Ekran tahlili hali yo‘q", 9.5f, "#CBD5E1").apply {
             maxLines=2; ellipsize=android.text.TextUtils.TruncateAt.END
             maxWidth=(resources.displayMetrics.widthPixels-100).coerceAtLeast(120)
         }
@@ -209,14 +209,14 @@ class FloatingOverlayService : Service() {
         modeBtn = miniBtn("QUANT", "#1E293B", Color.WHITE) {
             val all = BrainMode.values()
             TurboEngine.brainMode = all[(TurboEngine.brainMode.ordinal + 1) % all.size]
-            GptAdvisorSession.invalidate()
+            TurboEngine.reset()
         }
         tpBtn = miniBtn("TP:ON", "#0F291E", Color.parseColor("#00E676")) {
             Mt5AccessibilityService.autoCloseEnabled = !Mt5AccessibilityService.autoCloseEnabled
         }
 
         row.addView(startBtn); row.addView(space(8)); row.addView(modeBtn); row.addView(space(8)); row.addView(tpBtn)
-        listOf(priceTv, tpSlTv, indTv, radarTv, gptTv, gptReasonTv, msgTv, row).forEach { body.addView(it) }
+        listOf(priceTv, tpSlTv, indTv, radarTv, screenTv, screenReasonTv, msgTv, row).forEach { body.addView(it) }
         rootView.addView(header); rootView.addView(body)
         wm.addView(rootView, params)
         rootView.post { updateBounds() }
@@ -280,14 +280,15 @@ class FloatingOverlayService : Service() {
                 }
                 tpSlTv.setTextColor(Color.parseColor(if (run && Mt5AccessibilityService.autoCloseEnabled) "#4ADE80" else "#94A3B8"))
 
-                val radar=if(TurboEngine.brainMode==BrainMode.GPT_STRATEGY) LiveMt5History.summary(sig?.symbol) else TurboEngine.getBestRecommendation()
+                val radar=TurboEngine.getBestRecommendation()
                 if(radarTv.text.toString()!=radar)radarTv.text=radar
                 val message=Mt5AccessibilityService.lastStatusMsg
                 if(msgTv.text.toString()!=message)msgTv.text=message
-                val gpt=GptAdvisorSession.panel(sig?.symbol)
-                if(gptTv.text.toString()!=gpt.line)gptTv.text=gpt.line
-                if(gptReasonTv.text.toString()!=gpt.detail)gptReasonTv.text=gpt.detail
-                gptTv.setTextColor(Color.parseColor(if(gpt.online) "#38BDF8" else "#FACC15"))
+                val local=TurboEngine.brainMode==BrainMode.SCREEN_QUANT
+                screenTv.visibility=if(local) android.view.View.VISIBLE else android.view.View.GONE
+                screenReasonTv.visibility=if(local) android.view.View.VISIBLE else android.view.View.GONE
+                screenTv.text=if(local) "SCREEN QUANT | LOKAL | ${sig?.action ?: "WAIT"}" else ""
+                screenReasonTv.text=if(local) sig?.reasoning ?: "MT5 M5 kutilmoqda" else ""
 
                 if (lastStartAppearance != run) {
                     startBtn.text = if (run) "■ STOP" else "▶ START"
@@ -301,7 +302,7 @@ class FloatingOverlayService : Service() {
                     BrainMode.SNIPER_REVERSAL -> "SNIPER"; BrainMode.SIGNAL_ONLY -> "SIGNAL"
                     BrainMode.PROFIT_VALIDATED -> "PROFIT"
                     BrainMode.SCALP_RESEARCH -> "SCALP X"
-                    BrainMode.GPT_STRATEGY -> "GPT STRATEGY"
+                    BrainMode.SCREEN_QUANT -> "SCREEN QUANT"
                 }
 
                 val tpOn = Mt5AccessibilityService.autoCloseEnabled

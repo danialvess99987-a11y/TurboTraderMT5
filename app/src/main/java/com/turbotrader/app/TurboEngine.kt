@@ -23,7 +23,7 @@ enum class BrainMode(val title: String) {
     SIGNAL_ONLY("👁 FAQAT SIGNAL (Qo‘lda bosish)"),
     PROFIT_VALIDATED("📊 PROFIT v7 (tarixiy tekshiruv + xarajat)"),
     SCALP_RESEARCH("🛡 SCALP X (tekshirilgan signal, avto-ochish yo‘q)"),
-    GPT_STRATEGY("GPT STRATEGY (M5/M15/H1 + AI filtr)")
+    SCREEN_QUANT("SCREEN QUANT M5 (lokal matematik tahlil)")
 }
 
 enum class MarketRegime(val shortLabel: String) {
@@ -69,10 +69,7 @@ data class WebAssetPick(
     val modelSummary: String = "ONNX: tasdiqlangan model yo‘q",
     val scalpEvidence: ScalpResearch.Evidence? = null,
     val structure: MarketStructure.Report? = null,
-    val fusionSummary: String = "FUSION: tarix kutilmoqda",
-    val gptEvidence: GptScalpStrategy.Evidence? = null,
-    val gptBrokerSymbol: String? = null,
-    val gptBrokerStructure: MarketStructure.Report? = null
+    val fusionSummary: String = "FUSION: tarix kutilmoqda"
 )
 
 data class ExnessSignal(
@@ -108,8 +105,6 @@ object MarketIntelEngine {
     private val wakeChannel = Channel<Unit>(Channel.CONFLATED)
     private var job: Job? = null
     private var consecutiveFailures = 0
-    private data class HistoryCalculation(val bars:List<AdaptiveResearch.Bar>,val costOk:Boolean,val pick:WebAssetPick)
-    private val historyCalculations=HashMap<String,HistoryCalculation>()
 
     val latestPicks = ConcurrentHashMap<String, WebAssetPick>()
     @Volatile var liveRecommendation = "🌐 8 aktiv Quant tahlili yuklanmoqda..."
@@ -135,7 +130,7 @@ object MarketIntelEngine {
 
     fun getPickFor(rawSym: String?): WebAssetPick? {
         val base = normalizeBase(rawSym)
-        return if (base.isNotEmpty()) latestPicks[base]?.takeIf { isFresh(it) && ((it.source in setOf("MT5_HISTORY","MT5_LIVE_SAMPLED"))== (TurboEngine.brainMode==BrainMode.GPT_STRATEGY)) } else null
+        return if (base.isNotEmpty() && TurboEngine.brainMode!=BrainMode.SCREEN_QUANT) latestPicks[base]?.takeIf { isFresh(it) } else null
     }
 
     private fun isFresh(pick: WebAssetPick): Boolean {
@@ -148,13 +143,7 @@ object MarketIntelEngine {
 
     fun getTopPick(excludedBases: Set<String> = emptySet()): WebAssetPick? {
         val now = System.currentTimeMillis()
-        if (TurboEngine.brainMode == BrainMode.GPT_STRATEGY) {
-            return latestPicks.values.filter { isFresh(it) && it.source in setOf("MT5_HISTORY","MT5_LIVE_SAMPLED") && it.baseSymbol !in excludedBases &&
-                !TurboEngine.isAssetInCooldown(it.baseSymbol,now) && it.score>=74 && GptScalpStrategy.fresh(it.gptEvidence,now) }
-                .maxByOrNull { it.gptEvidence!!.worstLower }?.let { p ->
-                    p.copy(direction=if(p.gptEvidence!!.setup.side==1)"BUY" else "SELL")
-                }
-        }
+        if (TurboEngine.brainMode == BrainMode.SCREEN_QUANT) return null
         return latestPicks.values
             .filter {
                 isFresh(it) && it.source !in setOf("MT5_HISTORY","MT5_LIVE_SAMPLED") && (it.direction.startsWith("BUY") || it.direction.startsWith("SELL")) && it.baseSymbol in ALLOWED_BASES &&
@@ -229,14 +218,14 @@ object MarketIntelEngine {
                 if (ok) {
                     val wasOffline = !isNetworkOnline
                     // Local history calculations do not prove that the internet is available.
-                    if(TurboEngine.brainMode!=BrainMode.GPT_STRATEGY)isNetworkOnline = true
+                    if(TurboEngine.brainMode!=BrainMode.SCREEN_QUANT)isNetworkOnline = true
                     consecutiveFailures = 0
                     if (wasOffline && isNetworkOnline) {
                         TurboEngine.onNetworkReconnected()
                         Mt5AccessibilityService.instance?.onNetworkRestored()
                     }
                 } else {
-                    if (TurboEngine.brainMode!=BrainMode.GPT_STRATEGY && ++consecutiveFailures >= 2) {
+                    if (TurboEngine.brainMode!=BrainMode.SCREEN_QUANT && ++consecutiveFailures >= 2) {
                         isNetworkOnline = false
                         liveRecommendation = "🌐 Internet qayta ulanmoqda..."
                     }
@@ -249,37 +238,7 @@ object MarketIntelEngine {
     }
 
     private suspend fun refreshLiveMarket(): Boolean = coroutineScope {
-        if(TurboEngine.brainMode==BrainMode.GPT_STRATEGY){
-            val current=Mt5AccessibilityService.latestSignal?.symbol
-            val symbols=(listOfNotNull(current)+LiveMt5History.symbols()).distinctBy{normalizeBase(it)}
-            val now=System.currentTimeMillis()
-            for(symbol in symbols){
-                val base=normalizeBase(symbol)
-                if(base.isEmpty())continue
-                val sampled=LiveMt5History.snapshot(symbol)
-                val bars=sampled.map{it.bar}
-                if(bars.size<42||now-bars.last().timeMs !in 300000L..600000L)continue
-                val source="MT5_LIVE_SAMPLED"
-                val recent=bars.takeLast(42)
-                if(!AdaptiveResearch.valid(recent))continue
-                // High sampled spread invalidates evidence rather than understating costs.
-                val costOk=sampled.all{it.maxSpreadBps<=GptScalpStrategy.STRESS_BPS}
-                val key=BrokerHistoryFormat.exactSymbol(symbol)?:continue
-                val cacheKey=source+":"+key
-                val previous=historyCalculations[cacheKey]
-                val result=if(previous!=null && previous.bars==bars && previous.costOk==costOk)previous.pick else withContext(Dispatchers.Default){
-                    val pick=analyzeInstitutionalM5(base,symbol,recent.map{it.open},recent.map{it.high},recent.map{it.low},
-                        recent.map{it.close},List(recent.size){0.0},source)?:return@withContext null
-                    val evidence=if(costOk)GptScalpStrategy.cached(cacheKey,bars,now) else null
-                    pick.copy(observedAtMs=bars.last().timeMs+300000L,gptEvidence=evidence,
-                        gptBrokerSymbol=key,gptBrokerStructure=MarketStructure.analyze(bars,now))
-                }?:continue
-                historyCalculations[cacheKey]=HistoryCalculation(bars,costOk,result)
-                if(TurboEngine.brainMode==BrainMode.GPT_STRATEGY && latestPicks[base]!=result)publishPick(result)
-            }
-            // Missing history is not a network outage. Connectivity callback/GPT still check network.
-            return@coroutineScope true
-        }
+        if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT) return@coroutineScope true
         // Independent requests publish as soon as they complete; no clear/putAll gap.
         val requests = binancePairs.map { (s,b,m) ->
             async(Dispatchers.IO) { fetchBinance5m(s,b,m)?.also { publishPick(it) } }
@@ -328,8 +287,6 @@ object MarketIntelEngine {
     private fun validatedPick(pick:WebAssetPick, bars:List<AdaptiveResearch.Bar>, observed:Long):WebAssetPick {
         val evidence = ProfitResearch.evaluate(bars, observed)
         val now=System.currentTimeMillis()
-        val native=BrokerHistoryStore.snapshot(pick.mt5Symbol)
-        val nativeEvidence=native?.let{GptScalpStrategy.cached("MT5_NATIVE:"+it.symbol,it.bars,now)}
         return pick.copy(observedAtMs=observed, researchSummary=researchSummary(bars.takeLast(42)),
             forecastSummary=forecastSummary(bars.takeLast(42)), validatedEdge=evidence,
             validationSummary=evidence?.summary() ?: "PROFIT: dalil yetarli emas yoki xarajatdan keyin manfiy",
@@ -337,9 +294,7 @@ object MarketIntelEngine {
             modelSummary=OnDeviceModel.report(pick.baseSymbol,bars,observed),
             scalpEvidence=ScalpResearch.cached(pick.baseSymbol+":"+pick.source,bars,System.currentTimeMillis()),
             structure=MarketStructure.analyze(bars,System.currentTimeMillis()),
-            fusionSummary=StrategyFusion.summary(bars,System.currentTimeMillis()),
-            gptEvidence=nativeEvidence,gptBrokerSymbol=native?.symbol,
-            gptBrokerStructure=native?.let{MarketStructure.analyze(it.bars,now)})
+            fusionSummary=StrategyFusion.summary(bars,System.currentTimeMillis()))
     }
 
     private fun fetchBinance5m(binanceSym: String, base: String, mt5Sym: String): WebAssetPick? {
@@ -420,15 +375,6 @@ object MarketIntelEngine {
         } catch (_: Exception) {
             null
         }
-    }
-
-    /** Pixel-derived indicator research only, never published into the execution pick map. */
-    fun visualAdvisory(symbol:String,bars:List<ChartPixelHistory.Candle>,at:Long):GptResearchSnapshot?{
-        val base=normalizeBase(symbol)
-        if(base.isEmpty()||bars.size<21)return null
-        val recent=bars.takeLast(42)
-        val pick=analyzeInstitutionalM5(base,symbol,recent.map{it.open},recent.map{it.high},recent.map{it.low},recent.map{it.close},List(recent.size){0.0},"MT5_SCREEN_VISUAL")?:return null
-        return GptResearchSnapshot(base,at,pick.score,pick.atrPct,pick.rsi,pick.adx,pick.superTrendDir,"mt5_screen_visual").takeIf{it.valid(System.currentTimeMillis())}
     }
 
     private fun analyzeInstitutionalM5(
@@ -700,10 +646,7 @@ object TurboEngine {
     }
 
     fun getBestRecommendation(): String {
-        if (brainMode == BrainMode.GPT_STRATEGY) {
-            val p=MarketIntelEngine.getTopPick()
-            return p?.let{"GPT STRATEGY: "+it.mt5Symbol+" | "+it.gptEvidence!!.summary()} ?: "GPT STRATEGY: ${LiveMt5History.summary(Mt5AccessibilityService.latestSignal?.symbol)}"
-        }
+        if (brainMode == BrainMode.SCREEN_QUANT) return ScreenChartResearch.summary(Mt5AccessibilityService.latestSignal?.symbol.orEmpty())
         if (brainMode == BrainMode.SCALP_RESEARCH) {
             val now=System.currentTimeMillis()
             val best=MarketIntelEngine.ALLOWED_BASES.mapNotNull { MarketIntelEngine.getPickFor(it) }
@@ -810,6 +753,13 @@ object TurboEngine {
             )
         }
 
+        if (brainMode == BrainMode.SCREEN_QUANT) {
+            val r=ScreenChartResearch.result(curSym,curTf,cBid,cAsk,nowMs)
+            val lotOk=lot>0.0 && OrderBatchPolicy.allows(lot,Mt5AccessibilityService.ordersPerSignal,maxAllowedLot)
+            val action=if(!lotOk) "LOT_BLOCKED" else if(r.score>=minConfidenceThreshold) r.action else "WAIT"
+            val reg=when(r.trend){1->MarketRegime.STRONG_UP;-1->MarketRegime.STRONG_DOWN;else->MarketRegime.RANGING}
+            return ExnessSignal(curSym,curTf,lot,cBid,cAsk,spread,r.ema9,r.ema21,r.ema21,r.rsi,50.0,50.0,0.5,r.macd,r.atr,r.support,r.resistance,50,reg,r.score,if(lotOk) r.reason else "LOT LIMIT",r.count,30,action,adx=r.adx,strategyTag="SCREEN QUANT")
+        }
         synchronized(m) {
             if (m.prices.size >= 3) {
                 val prev = m.prices.last()
@@ -1031,20 +981,7 @@ object TurboEngine {
             val allowSell = m5St <= 0 || overboughtReversal || sSc >= 90
 
             val act = when (brainMode) {
-                BrainMode.GPT_STRATEGY -> {
-                    val cost=if(rawMid>0.0)spread/rawMid*10000 else Double.POSITIVE_INFINITY
-                    val side=when {
-                        ema9>ema21 && macd>0 && buyFlowPct>=55 && !chasingTop &&
-                            bSc>=minConfidenceThreshold && bSc>=sSc+12 && m5Adx>=20 -> 1
-                        ema9<ema21 && macd<0 && sellFlowPct>=55 && !chasingBot &&
-                            sSc>=minConfidenceThreshold && sSc>=bSc+12 && m5Adx>=20 -> -1
-                        else -> 0
-                    }
-                    if(curTf=="M5" && webPick!=null && webPick.gptBrokerSymbol!=null && webPick.gptBrokerSymbol==BrokerHistoryFormat.exactSymbol(curSym) &&
-                        GptScalpStrategy.allows(webPick.gptEvidence,side,cost,nowMs) &&
-                        MarketStructure.supports(webPick.gptBrokerStructure,side,cost,nowMs))
-                        if(side==1)"BUY" else "SELL" else "WAIT"
-                }
+                BrainMode.SCREEN_QUANT -> "WAIT" // handled before tick-based analysis
                 BrainMode.SCALP_RESEARCH -> {
                     val evidence=webPick?.scalpEvidence
                     val cost=if(rawMid>0.0) spread/rawMid*10000 else Double.POSITIVE_INFINITY
@@ -1087,7 +1024,6 @@ object TurboEngine {
             }
 
             val why = when {
-                brainMode == BrainMode.GPT_STRATEGY -> "GPT STRATEGY: $act | "+(webPick?.gptEvidence?.summary()?:"tarixiy dalil yetarli emas")+" | "+(webPick?.source?:"MT5 LIVE") +" + AI filtr"
                 brainMode == BrainMode.SCALP_RESEARCH -> "SCALP X: $act | ${webPick?.scalpEvidence?.summary() ?: "mustaqil tarixiy dalil yo‘q"} | ${webPick?.structure?.summary() ?: "STRUCTURE: ma’lumot yetarli emas"} | signal-only"
                 act == "BUY" -> "BUY X${Mt5AccessibilityService.ordersPerSignal} ($topSc%): ${bWhy.take(4).joinToString("+")}"
                 act == "SELL" -> "SELL X${Mt5AccessibilityService.ordersPerSignal} ($topSc%): ${sWhy.take(4).joinToString("+")}"
