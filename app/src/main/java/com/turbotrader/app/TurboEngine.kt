@@ -130,7 +130,7 @@ object MarketIntelEngine {
 
     fun getPickFor(rawSym: String?): WebAssetPick? {
         val base = normalizeBase(rawSym)
-        return if (base.isNotEmpty() && TurboEngine.brainMode!=BrainMode.SCREEN_QUANT) latestPicks[base]?.takeIf { isFresh(it) } else null
+        return if (base.isNotEmpty()) latestPicks[base]?.takeIf { isFresh(it) } else null
     }
 
     private fun isFresh(pick: WebAssetPick): Boolean {
@@ -143,11 +143,11 @@ object MarketIntelEngine {
 
     fun getTopPick(excludedBases: Set<String> = emptySet()): WebAssetPick? {
         val now = System.currentTimeMillis()
-        if (TurboEngine.brainMode == BrainMode.SCREEN_QUANT) return null
         return latestPicks.values
             .filter {
                 isFresh(it) && it.source !in setOf("MT5_HISTORY","MT5_LIVE_SAMPLED") && (it.direction.startsWith("BUY") || it.direction.startsWith("SELL")) && it.baseSymbol in ALLOWED_BASES &&
                     it.baseSymbol !in excludedBases &&
+                    (TurboEngine.brainMode!=BrainMode.SCREEN_QUANT || (it.score>=74 && it.source in setOf("BINANCE","YAHOO"))) &&
                     !TurboEngine.isAssetInCooldown(it.baseSymbol, now) &&
                     (TurboEngine.brainMode != BrainMode.PROFIT_VALIDATED || validatedCandidate(it))
             }
@@ -218,27 +218,26 @@ object MarketIntelEngine {
                 if (ok) {
                     val wasOffline = !isNetworkOnline
                     // Local history calculations do not prove that the internet is available.
-                    if(TurboEngine.brainMode!=BrainMode.SCREEN_QUANT)isNetworkOnline = true
+                    isNetworkOnline = true
                     consecutiveFailures = 0
                     if (wasOffline && isNetworkOnline) {
                         TurboEngine.onNetworkReconnected()
                         Mt5AccessibilityService.instance?.onNetworkRestored()
                     }
                 } else {
-                    if (TurboEngine.brainMode!=BrainMode.SCREEN_QUANT && ++consecutiveFailures >= 2) {
+                    if (++consecutiveFailures >= 2) {
                         isNetworkOnline = false
                         liveRecommendation = "🌐 Internet qayta ulanmoqda..."
                     }
                 }
 
-                val waitMs = if (!isNetworkOnline) 6_000L else 25_000L
+                val waitMs = if (!isNetworkOnline) 6_000L else if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT) 8_000L else 25_000L
                 withTimeoutOrNull(waitMs) { wakeChannel.receive() }
             }
         }
     }
 
     private suspend fun refreshLiveMarket(): Boolean = coroutineScope {
-        if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT) return@coroutineScope true
         // Independent requests publish as soon as they complete; no clear/putAll gap.
         val requests = binancePairs.map { (s,b,m) ->
             async(Dispatchers.IO) { fetchBinance5m(s,b,m)?.also { publishPick(it) } }
@@ -285,6 +284,7 @@ object MarketIntelEngine {
     }
 
     private fun validatedPick(pick:WebAssetPick, bars:List<AdaptiveResearch.Bar>, observed:Long):WebAssetPick {
+        if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT)return pick.copy(observedAtMs=observed)
         val evidence = ProfitResearch.evaluate(bars, observed)
         val now=System.currentTimeMillis()
         return pick.copy(observedAtMs=observed, researchSummary=researchSummary(bars.takeLast(42)),
@@ -646,7 +646,10 @@ object TurboEngine {
     }
 
     fun getBestRecommendation(): String {
-        if (brainMode == BrainMode.SCREEN_QUANT) return ScreenChartResearch.summary(Mt5AccessibilityService.latestSignal?.symbol.orEmpty())
+        if (brainMode == BrainMode.SCREEN_QUANT) {
+            val p=MarketIntelEngine.getTopPick()
+            return if(!MarketIntelEngine.isNetworkOnline) "NET: aloqa kutilmoqda" else p?.let{"NET: ${it.mt5Symbol} ${it.direction} ${it.score}/100 | ${it.source}"} ?: "NET: 8 aktiv | yangi signal yo‘q"
+        }
         if (brainMode == BrainMode.SCALP_RESEARCH) {
             val now=System.currentTimeMillis()
             val best=MarketIntelEngine.ALLOWED_BASES.mapNotNull { MarketIntelEngine.getPickFor(it) }

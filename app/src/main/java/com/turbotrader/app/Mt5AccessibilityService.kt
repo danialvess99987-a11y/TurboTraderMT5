@@ -138,7 +138,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     private var lastObservedChartPrice = 0.0
     private var lastSymRect: Rect? = null
     private val unavailableBases = ConcurrentHashMap<String, Long>()
-    private val screenRadar = ScreenAssetRadar()
+    private val screenTarget = ScreenHybridRouter()
     private var radarLastMode:BrainMode?=null
     private var radarWasRunning=false
 
@@ -189,7 +189,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         uiHandler.post {
             openSignalStreak = 0
             closeConfirmStreak = 0
-            if (isTurboRunning && TurboEngine.brainMode!=BrainMode.SCREEN_QUANT) lastStatusMsg = "✅ Internet qayta ulandi — tahlil davom etmoqda!"
+            if (isTurboRunning) lastStatusMsg = "✅ Internet qayta ulandi — tahlil davom etmoqda!"
         }
     }
 
@@ -212,7 +212,8 @@ class Mt5AccessibilityService : AccessibilityService() {
 
                 if (!isTurboRunning) returnAfterCloseRequested = false
                 if(radarLastMode!=TurboEngine.brainMode || radarWasRunning!=isTurboRunning){
-                    screenRadar.clear();radarLastMode=TurboEngine.brainMode;radarWasRunning=isTurboRunning
+                    screenTarget.clear();radarLastMode=TurboEngine.brainMode;radarWasRunning=isTurboRunning
+                    if(isTurboRunning && TurboEngine.brainMode==BrainMode.SCREEN_QUANT)MarketIntelEngine.forceRefreshNow()
                 }
                 if(burstInProgress){delay(40L);continue}
                 val fast = isTurboRunning && (closeStage != CloseStage.IDLE || returnAfterCloseRequested)
@@ -783,7 +784,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             "TRADE" -> return Mt5Screen.TRADE
             "QUOTES" -> return Mt5Screen.QUOTES
         }
-        if (hasTopBtns && dropSymsCount >= 3) return Mt5Screen.SYMBOL_MENU
+        if ((hasTopBtns || switchStage==SwitchStage.FIND_AND_TAP_TARGET) && dropSymsCount >= 2) return Mt5Screen.SYMBOL_MENU
         if (hasTopBtns) return Mt5Screen.CHART
 
         val isHistory = topHeaderText.contains("ИСТОРИЯ") || topHeaderText.contains("HISTORY") ||
@@ -823,7 +824,7 @@ class Mt5AccessibilityService : AccessibilityService() {
 
         val full = boxes.joinToString(" ") { it.upper }
         val hasTopBtns = (regionalHeader != null && regionalQuote != null) || hasChartTradeBar(boxes, w, h)
-        val dropSyms = collectDropdownSymbols(nodes, boxes, w, h)
+        val dropSyms = collectDropdownSymbols(nodes, boxes, w, h).filter{VisionGuard.exactBase(it.text)!=null}
 
         // Never infer application identity from OCR alone.
         val screen = detectMt5Screen(pkg, nodes, boxes, full, w, h, hasTopBtns, dropSyms.size)
@@ -892,8 +893,9 @@ class Mt5AccessibilityService : AccessibilityService() {
             val closedBase = MarketIntelEngine.normalizeBase(symClosed ?: lastObservedChartSym)
             if (closedBase.isNotEmpty()) unavailableBases[closedBase] = System.currentTimeMillis() + 300_000L
             if(isTurboRunning && TurboEngine.brainMode==BrainMode.SCREEN_QUANT && autoSwitchAssetEnabled && screen==Mt5Screen.CHART && !positionsLockedInMemory){
-                val next=screenRadar.choose(closedBase,System.currentTimeMillis(),unavailableBases.keys).target
-                if(next!=null && startScreenSwitch(closedBase,next))runAssetSwitchFlow(nodes,boxes,dropSyms,w,h,screen,regionalHeader)
+                screenTarget.clear()
+                val next=MarketIntelEngine.getTopPick(unavailableBases.filterValues{it>System.currentTimeMillis()}.keys)
+                if(next!=null && startScreenSwitch(closedBase,next.baseSymbol))runAssetSwitchFlow(nodes,boxes,dropSyms,w,h,screen,regionalHeader)
             } else if (VisionGuard.AUTOMATED_EXECUTION && isTurboRunning && autoSwitchAssetEnabled && screen == Mt5Screen.CHART && !positionsLockedInMemory) {
                 if (tryStartAutoSwitch(closedBase, 0, forceLeaveCurrent = true)) {
                     needXRayNextScan = true
@@ -911,7 +913,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 val allowedCnt = dropSyms.count { MarketIntelEngine.isAllowedAsset(it.text) }
                 screenContextLabel = "AKTIV RO‘YXATI"
                 screenInsightLine = "Ko‘rinmoqda: ${dropSyms.size} ta ($allowedCnt tasi 8-ro‘yxatda)"
-                if (isTurboRunning && TurboEngine.brainMode!=BrainMode.SCREEN_QUANT && autoSwitchAssetEnabled && !positionsLockedInMemory) {
+                if (isTurboRunning && autoSwitchAssetEnabled && !positionsLockedInMemory && pendingExecution==null) {
                     val curBase = VisionGuard.exactBase(regionalHeader?.symbol ?: lastObservedChartSym).orEmpty()
                     if (tryStartAutoSwitch(curBase, 0, forceLeaveCurrent = true)) {
                         runAssetSwitchFlow(nodes, boxes, dropSyms, w, h, screen, regionalHeader)
@@ -1161,6 +1163,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
         lastObservedChartSym = sym
         lastObservedChartPrice = bid
+        lastSymRect=(nodes.map{it.rect to it.text}+boxes.map{it.rect to it.text}).firstOrNull{(r,t)->r.centerX()<w*.35 && r.centerY() in (h*.155).toInt()..(h*.205).toInt() && VisionGuard.exactBase(t.trim())==VisionGuard.exactBase(sym)}?.first ?: lastSymRect
 
         val barTop = min(sellRect.top, buyRect.top) - 18
         val barBot = max(sellRect.bottom, buyRect.bottom) + 18
@@ -1208,7 +1211,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        if (TurboEngine.brainMode != BrainMode.SCREEN_QUANT && !MarketIntelEngine.isNetworkOnline) {
+        if (!MarketIntelEngine.isNetworkOnline) {
             openSignalStreak = 0
             lastStatusMsg = "🌐 Internet uzildi — qayta ulanish kutilmoqda..."
             return
@@ -1222,21 +1225,34 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
         val curBase = MarketIntelEngine.normalizeBase(sym)
-        if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT && autoSwitchAssetEnabled){
-            val result=ScreenChartResearch.result(sym,tf,bid,ask,nowMs)
-            screenRadar.record(curBase,nowMs,sig.action,sig.confidence,result.spreadAtr)
+        if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT){
             val excluded=unavailableBases.filterValues{it>nowMs}.keys
-            val choice=screenRadar.choose(curBase,nowMs,excluded)
-            if(choice.target!=null && choice.target!=curBase){
+            val candidates=MarketIntelEngine.latestPicks.values.filter{p->
+                p.baseSymbol in MarketIntelEngine.ALLOWED_BASES && p.source in setOf("BINANCE","YAHOO") &&
+                nowMs-p.observedAtMs in 0L..360_000L && p.score>=74 && QuantCoordinator.side(p.direction)!=null &&
+                p.baseSymbol !in excluded && !TurboEngine.isAssetInCooldown(p.baseSymbol,nowMs) &&
+                (autoSwitchAssetEnabled || p.baseSymbol==curBase)
+            }.map{ScreenHybridRouter.Candidate(it.baseSymbol,QuantCoordinator.side(it.direction)!!,it.score)}
+            val target=screenTarget.choose(nowMs,curBase,candidates,sig.action)
+            if(target==null){
                 openSignalStreak=0;lastOpenSignalAction=""
-                lastStatusMsg=choice.status
-                if(startScreenSwitch(curBase,choice.target)){
+                lastStatusMsg="NET: mos yangi signal kutilmoqda | "+sig.reasoning
+                return
+            }
+            if(target.base!=curBase){
+                openSignalStreak=0;lastOpenSignalAction=""
+                lastStatusMsg="NET: ${target.base} ${target.side} ${target.score}/100 | grafik ochilmoqda"
+                if(autoSwitchAssetEnabled && startScreenSwitch(curBase,target.base)){
                     needXRayNextScan=true
                     runAssetSwitchFlow(nodes,boxes,dropSyms,w,h,screen,regionalHeader)
                 }
                 return
             }
-            if(!choice.allowCurrent){openSignalStreak=0;lastOpenSignalAction="";lastStatusMsg=choice.status+" | "+sig.reasoning;return}
+            if(sig.action!=target.side){
+                openSignalStreak=0;lastOpenSignalAction=""
+                lastStatusMsg="NET: ${target.side} ${target.score}/100 | EKRAN: ${sig.action} | "+sig.reasoning
+                return
+            }
         }
         val candidate = MarketIntelEngine.getTopPick(unavailableBases.filterValues { it > nowMs }.keys)
         val route = if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT) QuantCoordinator.Route.LOCAL else QuantCoordinator.route(autoSwitchAssetEnabled, curBase,
@@ -1322,7 +1338,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 val cy = rect.centerY().toFloat()
                 val priceStr = TurboEngine.formatPrice(if (sig.action == "BUY") ask else bid)
 
-                if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT)screenRadar.invalidate(curBase)
+                if(TurboEngine.brainMode==BrainMode.SCREEN_QUANT)screenTarget.clear()
                 executeOrdersBurst(cx, cy, sig.action, priceStr, curBase, lot, cnt, tf, TurboEngine.brainMode)
             }
         } else {
@@ -1400,8 +1416,10 @@ class Mt5AccessibilityService : AccessibilityService() {
 
             SwitchStage.FIND_AND_TAP_TARGET -> {
                 if (screen != Mt5Screen.SYMBOL_MENU) {
-                    if (++switchRetries <= 1) switchStage = SwitchStage.OPEN_DROPDOWN
-                    else { lastSwitchAttemptTime = System.currentTimeMillis(); resetSwitch() }
+                    if (++switchRetries <= 2) return
+                    unavailableBases[targetSwitchBase]=System.currentTimeMillis()+30_000L
+                    lastStatusMsg="Aktiv menyusi tasdiqlanmadi; takroriy bosish to‘xtatildi"
+                    lastSwitchAttemptTime=System.currentTimeMillis();resetSwitch()
                     return
                 }
 
@@ -1484,13 +1502,13 @@ class Mt5AccessibilityService : AccessibilityService() {
                     if(!isTurboRunning || currentScreen!=Mt5Screen.CHART || closeStage!=CloseStage.IDLE ||
                         switchStage!=SwitchStage.IDLE || VisionGuard.exactBase(lastObservedChartSym)!=base ||
                         TurboEngine.brainMode!=mode || !OrderBatchPolicy.allows(lot,cnt,TurboEngine.maxAllowedLot) ||
-                        !VisionGuard.frameFresh(frameAt,now) || captureTarget()!=frameWindow)break
-                    val (pkg,nodes)=collectVisibleNodes(frameWindow.width,frameWindow.height)
+                        now-started !in 0L..2000L || captureTarget()!=frameWindow)break
+                    val (pkg,nodes)=collectVisibleNodes(frameWindow.displayWidth,frameWindow.displayHeight)
                     if(!VisionGuard.isMt5Package(pkg))break
                     val text=nodes.joinToString(" "){it.upper}
                     if(listOf("NEW ORDER","НОВЫЙ ОРДЕР","MARKET EXECUTION","ИСПОЛНЕНИЕ ПО РЫНКУ","CLOSE ALL POSITIONS","ЗАКРЫТЬ ВСЕ ПОЗИЦИИ").any{text.contains(it)})break
-                    val observed=VisionGuard.header(nodes.filter{it.rect.centerY() in (frameWindow.height*.155).toInt()..(frameWindow.height*.205).toInt()}.map{it.text},
-                        nodes.filter{it.rect.centerY() in (frameWindow.height*.04).toInt()..(frameWindow.height*.11).toInt()}.map{it.text})
+                    val observed=VisionGuard.header(nodes.filter{it.rect.centerY() in (frameWindow.displayHeight*.155).toInt()..(frameWindow.displayHeight*.205).toInt()}.map{it.text},
+                        nodes.filter{it.rect.centerY() in (frameWindow.displayHeight*.04).toInt()..(frameWindow.displayHeight*.11).toInt()}.map{it.text})
                     if(observed!=null && (VisionGuard.exactBase(observed.symbol)!=base || observed.timeframe!=tf))break
                     val result=CompletableDeferred<Boolean>()
                     val gesture=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(Path().apply{moveTo(cx,cy)},0L,60L)).build()

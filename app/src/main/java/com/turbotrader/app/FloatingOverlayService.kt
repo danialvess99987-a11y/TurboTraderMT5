@@ -239,7 +239,7 @@ class FloatingOverlayService : Service() {
                 val dot = if (!alive) "◌" else "●"
 
                 val borderColor = when {
-                    TurboEngine.brainMode!=BrainMode.SCREEN_QUANT && !MarketIntelEngine.isNetworkOnline -> "#F59E0B"
+                    !MarketIntelEngine.isNetworkOnline -> "#F59E0B"
                     run -> "#00E676"
                     else -> "#475569"
                 }
@@ -287,7 +287,7 @@ class FloatingOverlayService : Service() {
                 val local=TurboEngine.brainMode==BrainMode.SCREEN_QUANT
                 screenTv.visibility=if(local) android.view.View.VISIBLE else android.view.View.GONE
                 screenReasonTv.visibility=if(local) android.view.View.VISIBLE else android.view.View.GONE
-                screenTv.text=if(local) "SCREEN QUANT | LOKAL | ${sig?.action ?: "WAIT"}" else ""
+                screenTv.text=if(local) "HYBRID QUANT | EKRAN | ${sig?.action ?: "WAIT"}" else ""
                 screenReasonTv.text=if(local && sig!=null) String.format(Locale.US,"ATR %.5f | ADX %.1f | EMA9 %.5f | EMA21 %.5f",sig.atr,sig.adx,sig.ema9,sig.ema21) else ""
 
                 if (lastStartAppearance != run) {
