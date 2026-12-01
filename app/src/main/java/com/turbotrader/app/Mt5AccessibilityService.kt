@@ -562,7 +562,12 @@ class Mt5AccessibilityService : AccessibilityService() {
         val looksLikeMt5ByVision = hasTopBtns || dropSyms.size >= 3 ||
             boxes.any { it.rect.top >= (h * 0.65).toInt() && listOf("ЗАКРЫТЬ ВСЕ", "CLOSE ALL", "ГРУППОВЫЕ").any { k -> it.upper.contains(k) } }
 
-        val effectivePkg = if (!isMetaTraderPkg(pkg) && looksLikeMt5ByVision) {
+        // Only recover MT5 identity when the active root belongs to our overlay,
+        // System UI, or has no package. Never reinterpret a third-party app as MT5.
+        val pkgCanBeOverlay = pkg.isBlank() ||
+            pkg == applicationContext.packageName ||
+            pkg.equals("com.android.systemui", ignoreCase = true)
+        val effectivePkg = if (pkgCanBeOverlay && looksLikeMt5ByVision) {
             "net.metaquotes.metatrader5"
         } else pkg
 
