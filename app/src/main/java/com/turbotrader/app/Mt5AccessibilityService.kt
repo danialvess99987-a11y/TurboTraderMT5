@@ -1210,6 +1210,12 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
 
         if (sig.action == "BUY" || sig.action == "SELL") {
+            if (!GptAdvisorSession.entryAllowed(curBase,tf,sig.action)) {
+                openSignalStreak = 0
+                lastOpenSignalAction = ""
+                lastStatusMsg = "GPT FILTER: WAIT | yangi REVIEW yoki ma’lumot kutilmoqda"
+                return
+            }
             val signalKey = "$curBase:$tf:${sig.action}"
             openSignalStreak = if (lastOpenSignalAction == signalKey) openSignalStreak + 1 else 1
             lastOpenSignalAction = signalKey
@@ -1389,7 +1395,8 @@ class Mt5AccessibilityService : AccessibilityService() {
             var opened = 0
             for (i in 1..cnt) {
                 if (!isTurboRunning || currentScreen != Mt5Screen.CHART || closeStage != CloseStage.IDLE ||
-                    MarketIntelEngine.normalizeBase(lastObservedChartSym) != base) break
+                    MarketIntelEngine.normalizeBase(lastObservedChartSym) != base ||
+                    !GptAdvisorSession.entryAllowed(base,"M5",side,request=false)) break
                 if (dispatchDirectTap(cx, cy)) {
                     opened++
                     lastStatusMsg = "SO'ROV ($opened/$cnt): $side @ $priceStr — broker tasdig'i kutilmoqda"

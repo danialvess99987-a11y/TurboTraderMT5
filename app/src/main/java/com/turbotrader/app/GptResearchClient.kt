@@ -33,7 +33,7 @@ object GptResearchClient {
         finally{connection?.disconnect()}
     }
 
-    fun analyze(endpoint:String, sessionToken:String, data:GptResearchSnapshot):String {
+    fun analyze(endpoint:String, sessionToken:String, data:GptResearchSnapshot, onAssessment:(GptAssessment)->Unit = {}):String {
         val url=GptResearchPolicy.gatewayUrl(endpoint) ?: return "GPT: HTTPS manzil noto‘g‘ri"
         if(sessionToken.length !in 24..256 || sessionToken.startsWith("sk-") ||
             !sessionToken.all{it.isLetterOrDigit()||it in "-_."})return "GPT: gateway ruxsat tokeni noto‘g‘ri"
@@ -74,6 +74,7 @@ object GptResearchClient {
             val reason=response.getString("reason")
             if(status !in setOf("INSUFFICIENT","CAUTION","REVIEW") || reason.length !in 1..600)
                 return "GPT: javob kontraktga mos emas"
+            onAssessment(GptAssessment.valueOf(status))
             "GPT tadqiqot: "+status+"\n"+reason+"\nBroker signali yoki savdo buyrug‘i emas."
         } catch(_:Exception) {
             "GPT: aloqa yoki javob xatosi"

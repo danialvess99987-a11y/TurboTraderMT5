@@ -11,8 +11,8 @@ android {
         applicationId "com.turbotrader.app"
         minSdk 26
         targetSdk 34
-        versionCode 26
-        versionName "9.2-fusion-gpt-connect"
+        versionCode 27
+        versionName "9.3-fusion-gpt-filter"
     }
 
     buildTypes {

@@ -44,7 +44,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("TurboTrader X v9.2 Fusion GPT Lab", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("TurboTrader X v9.3 Fusion GPT Lab", 22f, "#00E676", true, Gravity.CENTER))
         root.addView(label("M5/M15/H1 | 9 STRATEGIYA | FUSION LAB", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
@@ -86,6 +86,7 @@ class MainActivity : AppCompatActivity() {
                         token.error="URL yoki gateway tokeni yaroqsiz";return@setOnClickListener
                     }
                     token.text.clear()
+                    GptAdvisorSession.invalidate()
                     GptAdvisorSession.test()
                     dialog.dismiss()
                 }
@@ -100,6 +101,19 @@ class MainActivity : AppCompatActivity() {
             setOnCheckedChangeListener{_,checked->GptAdvisorSession.automatic=checked}
         }
         card.addView(autoSwitch)
+        card.addView(Switch(this).apply{
+            text="GPT qaror filtri (faqat M5; noaniqlikda yangi bitimni kutadi)"
+            textSize=13f;setTextColor(Color.WHITE);isChecked=GptAdvisorSession.gateEnabled()
+            setOnCheckedChangeListener{_,checked->
+                if(!checked)GptAdvisorSession.setGate(false)
+                else androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("GPT qaror filtri")
+                    .setMessage("Demo sinovi uchun. GPT yangi BUY/SELL yaratmaydi. Faqat mahalliy signalni ushlab turadi; xato, limit yoki eski ma’lumotda WAIT. TP/SL o‘zgarmaydi. Pullik so‘rovlar bo‘lishi mumkin.")
+                    .setNegativeButton("Bekor"){_,_->isChecked=false}
+                    .setOnCancelListener{isChecked=false}
+                    .setPositiveButton("Yoqish"){_,_->GptAdvisorSession.setGate(true)}.show()
+            }
+        })
         card.addView(gptResult)
         card.addView(gap())
         card.addView(label("💰 AVTO-YOPISH (3x BITIM) VA AVTO-ALMASHUV", 11.5f, "#00E676", true).apply { setPadding(0, 0, 0, 8) })
