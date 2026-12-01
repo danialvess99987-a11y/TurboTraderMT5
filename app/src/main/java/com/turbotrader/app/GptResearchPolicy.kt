@@ -7,7 +7,7 @@ data class GptResearchSnapshot(
     val source:String="public_reference_not_broker"
 ) {
     fun valid(now:Long):Boolean =
-        source in setOf("public_reference_not_broker","mt5_history_operator_supplied","mt5_screen_sampled") &&
+        source in setOf("public_reference_not_broker","mt5_history_operator_supplied","mt5_screen_sampled","mt5_screen_visual") &&
         symbol in setOf("BTCUSD","ETHBTC","XAUUSD","USOIL","XAGUSD","EURUSD","USDJPY","GBPUSD") &&
         observedAtMs>0 && now>=observedAtMs && now-observedAtMs<=360_000L &&
         score in 0..100 && atrPct.isFinite() && atrPct>=0.0 &&

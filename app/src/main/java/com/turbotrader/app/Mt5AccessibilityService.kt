@@ -1248,7 +1248,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             if (!GptAdvisorSession.entryAllowed(curBase,tf,sig.action)) {
                 openSignalStreak = 0
                 lastOpenSignalAction = ""
-                lastStatusMsg = "GPT FILTER: WAIT | yangi REVIEW yoki ma’lumot kutilmoqda"
+                lastStatusMsg = GptAdvisorSession.waitReason(curBase)
                 return
             }
             val signalKey = "$curBase:$tf:${sig.action}"

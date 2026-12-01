@@ -26,6 +26,11 @@ class ChartPixelHistoryTest {
         assertEquals(1.185,bars[0].high,1e-9)
         assertEquals(1.125,bars[0].low,1e-9)
     }
+    @Test fun toleratesOneColoredQuoteOrOcrOutlier(){
+        val labels=axis+ChartPixelHistory.Axis(100.0,1.178)
+        assertTrue(ChartPixelHistory.axisValid(labels))
+        assertEquals(5,ChartPixelHistory.read(sample(),w,h,labels).size)
+    }
     @Test fun rejectsInconsistentScale(){
         assertTrue(ChartPixelHistory.read(sample(),w,h,axis.dropLast(1)).isEmpty())
         assertTrue(ChartPixelHistory.read(sample(),w,h,axis.dropLast(1)+ChartPixelHistory.Axis(120.0,1.08)).isEmpty())

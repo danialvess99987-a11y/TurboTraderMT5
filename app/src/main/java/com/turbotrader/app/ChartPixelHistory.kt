@@ -10,20 +10,36 @@ object ChartPixelHistory {
     private data class Scale(val slope:Double,val intercept:Double) {
         fun at(y:Int)=intercept+slope*y
     }
+    // Colored Bid/Ask tags and occasional OCR errors must not invalidate an otherwise
+    // consistent price axis. Require a strict majority and at least three labels.
     private fun scale(labels:List<Axis>):Scale? {
         val a=labels.filter{it.y.isFinite()&&it.price.isFinite()&&it.price>0}
-            .distinctBy{it.y.roundToInt()}.sortedBy{it.y}
+            .distinctBy{it.y.roundToInt()}.sortedBy{it.y}.take(64)
         if(a.size<3||a.last().y-a.first().y<60)return null
-        val slopes=a.zipWithNext().mapNotNull{(u,v)->
-            ((v.price-u.price)/(v.y-u.y)).takeIf{it.isFinite()&&it<0}
-        }.sorted()
-        if(slopes.size!=a.size-1)return null
-        val s=slopes[slopes.size/2]
-        val intercepts=a.map{it.price-s*it.y}.sorted()
-        val z=intercepts[intercepts.size/2]
-        if(a.any{abs((z+s*it.y-it.price)/s)>2.5})return null
+        var best:List<Axis> = emptyList()
+        var bestError=Double.POSITIVE_INFINITY
+        for(i in 0 until a.lastIndex)for(j in i+1 until a.size){
+            val u=a[i];val v=a[j]
+            if(v.y-u.y<60)continue
+            val s=(v.price-u.price)/(v.y-u.y)
+            if(!s.isFinite()||s>=0)continue
+            val z=u.price-s*u.y
+            val inliers=a.filter{abs((z+s*it.y-it.price)/s)<=3.5}
+            if(inliers.size<3)continue
+            val error=inliers.sumOf{abs((z+s*it.y-it.price)/s)}
+            if(inliers.size>best.size||(inliers.size==best.size&&error<bestError)){
+                best=inliers;bestError=error
+            }
+        }
+        if(best.size<maxOf(3,(a.size*3+4)/5)||best.last().y-best.first().y<60)return null
+        val my=best.map{it.y}.average();val mp=best.map{it.price}.average()
+        val variance=best.sumOf{(it.y-my)*(it.y-my)}
+        val s=best.sumOf{(it.y-my)*(it.price-mp)}/variance
+        val z=mp-s*my
+        if(!s.isFinite()||s>=0||best.any{abs((z+s*it.y-it.price)/s)>3.5})return null
         return Scale(s,z)
     }
+    fun axisValid(labels:List<Axis>)=scale(labels)!=null
     private fun color(p:Int):Int {
         val r=p ushr 16 and 255;val g=p ushr 8 and 255;val b=p and 255
         return when {

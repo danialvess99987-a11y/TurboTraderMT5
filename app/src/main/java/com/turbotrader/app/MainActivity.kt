@@ -135,13 +135,13 @@ class MainActivity : AppCompatActivity() {
         }
         card.addView(autoSwitch)
         card.addView(Switch(this).apply{
-            text="GPT qaror filtri (faqat M5; noaniqlikda yangi bitimni kutadi)"
+            text="Boshqa strategiyalar: ixtiyoriy GPT filtri (OFF = mustaqil strategiya)"
             textSize=13f;setTextColor(Color.WHITE);isChecked=GptAdvisorSession.gateEnabled()
             setOnCheckedChangeListener{_,checked->
                 if(!checked)GptAdvisorSession.setGate(false)
                 else androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
                     .setTitle("GPT qaror filtri")
-                    .setMessage("GPT yangi BUY/SELL yaratmaydi. Faqat mahalliy signalni ushlab turadi; xato, limit yoki eski ma’lumotda WAIT. TP/SL o‘zgarmaydi. Pullik so‘rovlar bo‘lishi mumkin.")
+                    .setMessage("QUANT va boshqa rejimlarda filtr ixtiyoriy. Yoqilsa CAUTION, xato, limit yoki eski ma’lumotda WAIT bo‘ladi. GPT STRATEGY filtri doim majburiy. TP/SL o‘zgarmaydi. Pullik so‘rovlar bo‘lishi mumkin.")
                     .setNegativeButton("Bekor"){_,_->isChecked=false}
                     .setOnCancelListener{isChecked=false}
                     .setPositiveButton("Yoqish"){_,_->GptAdvisorSession.setGate(true)}.show()

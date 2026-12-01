@@ -422,6 +422,15 @@ object MarketIntelEngine {
         }
     }
 
+    /** Pixel-derived indicator research only, never published into the execution pick map. */
+    fun visualAdvisory(symbol:String,bars:List<ChartPixelHistory.Candle>,at:Long):GptResearchSnapshot?{
+        val base=normalizeBase(symbol)
+        if(base.isEmpty()||bars.size<21)return null
+        val recent=bars.takeLast(42)
+        val pick=analyzeInstitutionalM5(base,symbol,recent.map{it.open},recent.map{it.high},recent.map{it.low},recent.map{it.close},List(recent.size){0.0},"MT5_SCREEN_VISUAL")?:return null
+        return GptResearchSnapshot(base,at,pick.score,pick.atrPct,pick.rsi,pick.adx,pick.superTrendDir,"mt5_screen_visual").takeIf{it.valid(System.currentTimeMillis())}
+    }
+
     private fun analyzeInstitutionalM5(
         base: String, mt5Sym: String, opens: List<Double>, highs: List<Double>,
         lows: List<Double>, closes: List<Double>, vols: List<Double>, src: String

@@ -16,7 +16,7 @@ class LiveBarAccumulator {
         var maxSpread:Double,var gap:Boolean,var changes:Int)
     private var pending:Pending?=null
     private var reason="Birinchi to‘liq M5 sham kutilmoqda"
-    fun progress():String = pending?.let{"namuna ${it.count} | "+reason}?:reason
+    fun progress():String = pending?.let{"namuna ${it.count} | M5 ${((it.last-it.bucket)/1000).coerceIn(0,299)}s/300s | "+reason}?:reason
     fun reset(){if(pending!=null)reason="Kadr/aktiv uzildi";pending=null}
     fun offer(symbol:String,at:Long,bid:Double,ask:Double):Completed?{
         val key=BrokerHistoryFormat.exactSymbol(symbol)?:run{reset();return null}
