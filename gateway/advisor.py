@@ -73,6 +73,11 @@ class Budget:
             c.execute("INSERT INTO calls VALUES(?)",(now,))
             c.commit()
             return True
+    def status(self,now):
+        with sqlite3.connect(self.path,timeout=5) as c:
+            day=c.execute("SELECT count(*) FROM calls WHERE ts>=?",(now//86400*86400,)).fetchone()[0]
+            a,b=c.execute("SELECT coalesce(sum(input_tokens),0),coalesce(sum(output_tokens),0) FROM usage").fetchone()
+        return {"daily_calls":day,"daily_limit":DAILY_CALLS,"input_tokens":a,"output_tokens":b}
     def record(self,now,usage):
         a,b=usage.get("input_tokens"),usage.get("output_tokens")
         if type(a) is int and type(b) is int and a>=0 and b>=0:
@@ -132,9 +137,16 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
     def do_GET(self):
-        if self.path!="/healthz":
-            return self.reply(404,{"error":"not found"})
-        return self.reply(200,{"status":"ready","model":MODEL,"paid_api_verified":False})
+        if self.path=="/healthz":
+            return self.reply(200,{"status":"ready","model":MODEL,"paid_api_verified":False})
+        if self.path=="/v1/status":
+            if not hmac.compare_digest(self.headers.get("Authorization","").encode(),("Bearer "+self.server.token).encode()):
+                return self.reply(401,{"error":"unauthorized"})
+            try:
+                return self.reply(200,{"status":"ready","model":MODEL,**self.server.budget.status(int(time.time()))})
+            except (sqlite3.Error,OSError):
+                return self.reply(503,{"error":"status unavailable"})
+        return self.reply(404,{"error":"not found"})
     def do_POST(self):
         if self.path!="/v1/analysis":
             return self.reply(404,{"error":"not found"})

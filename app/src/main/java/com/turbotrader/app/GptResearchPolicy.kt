@@ -21,6 +21,8 @@ object GptResearchPolicy {
         previous=now
         return true
     }
+    fun validToken(s:String):Boolean = s.length in 32..128 && !s.startsWith("sk-") &&
+        s.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it in "-_." }
     fun gatewayUrl(raw:String):java.net.URL? = try {
         val u=java.net.URI(raw.trim())
         if(u.scheme!="https" || u.host.isNullOrBlank() || u.userInfo!=null ||

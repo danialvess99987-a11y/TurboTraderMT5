@@ -7,6 +7,32 @@ import javax.net.ssl.HttpsURLConnection
 
 /** Explicit one-shot HTTPS gateway. No OpenAI API key, background job or order access. */
 object GptResearchClient {
+    fun status(cfg:GptGatewayConfig):String {
+        val u=GptResearchPolicy.gatewayUrl(cfg.endpoint)?:return "GPT: HTTPS manzil noto‘g‘ri"
+        if(!GptResearchPolicy.validToken(cfg.token))return "GPT: token noto‘g‘ri"
+        var connection:HttpsURLConnection?=null
+        return try {
+            val c=java.net.URL(u.protocol,u.host,u.port,"/v1/status").openConnection() as HttpsURLConnection
+            connection=c
+            c.instanceFollowRedirects=false
+            c.connectTimeout=8000
+            c.readTimeout=10000
+            c.setRequestProperty("Authorization","Bearer "+cfg.token)
+            if(c.responseCode!=200)return "GPT: gateway tekshiruvi HTTP "+c.responseCode+" (404 bo‘lsa serverni yangilang)"
+            val bytes=c.inputStream.use{stream->
+                val out=java.io.ByteArrayOutputStream()
+                val buf=ByteArray(1024)
+                while(true){val n=stream.read(buf);if(n<0)break;if(out.size()+n>8192)return "GPT: javob katta";out.write(buf,0,n)}
+                out.toByteArray()
+            }
+            val j=JSONObject(String(bytes,Charsets.UTF_8))
+            if(j.getString("model")!="gpt-5.4-mini" || j.getString("status")!="ready")return "GPT: gateway kontrakti noto‘g‘ri"
+            "Gateway: ULANDI | GPT-5.4 mini\nBugun: "+j.getInt("daily_calls")+"/"+j.getInt("daily_limit")+
+                " so‘rov | jami kirish "+j.getLong("input_tokens")+" / chiqish "+j.getLong("output_tokens")+" token\nAPI pullik tahlil alohida tekshiriladi."
+        }catch(_:Exception){"GPT: aloqa xatosi — Tailscale va URL ni tekshiring"}
+        finally{connection?.disconnect()}
+    }
+
     fun analyze(endpoint:String, sessionToken:String, data:GptResearchSnapshot):String {
         val url=GptResearchPolicy.gatewayUrl(endpoint) ?: return "GPT: HTTPS manzil noto‘g‘ri"
         if(sessionToken.length !in 24..256 || sessionToken.startsWith("sk-") ||

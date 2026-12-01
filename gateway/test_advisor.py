@@ -46,5 +46,12 @@ class GatewayTests(unittest.TestCase):
                 self.assertFalse(b.reserve(86520))
                 self.assertTrue(b.reserve(172800))
                 self.assertFalse(g.Budget(p).reserve(259200))
+    def test_usage_status(self):
+        with tempfile.TemporaryDirectory() as d:
+            b=g.Budget(Path(d)/"budget.sqlite3")
+            self.assertTrue(b.reserve(86400))
+            b.record(86400,{"input_tokens":100,"output_tokens":30})
+            self.assertEqual(b.status(86400),{"daily_calls":1,"daily_limit":g.DAILY_CALLS,"input_tokens":100,"output_tokens":30})
+            self.assertEqual(b.status(172800)["daily_calls"],0)
     def test_redirect_denied(self):
         self.assertIsNone(g.NoRedirect().redirect_request(None,None,302,"",{}, "https://example.org"))

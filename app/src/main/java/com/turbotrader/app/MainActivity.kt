@@ -20,7 +20,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var metricsTv: TextView
     private lateinit var indTv: TextView
     private var monitorJob: Job? = null
-    private var gptJob: Job? = null
+    private lateinit var gptResult: TextView
     private val exportQuotes = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if(uri != null) {
             val app=applicationContext
@@ -36,6 +36,7 @@ class MainActivity : AppCompatActivity() {
         BrokerObservationLog.bind(applicationContext)
         MarketIntelEngine.bindNetworkMonitor(applicationContext)
         MarketIntelEngine.start()
+        GptAdvisorSession.bind(applicationContext)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -43,7 +44,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(30, 36, 30, 30)
         }
 
-        root.addView(label("TurboTrader X v9.1 Fusion GPT Lab", 22f, "#00E676", true, Gravity.CENTER))
+        root.addView(label("TurboTrader X v9.2 Fusion GPT Lab", 22f, "#00E676", true, Gravity.CENTER))
         root.addView(label("M5/M15/H1 | 9 STRATEGIYA | FUSION LAB", 11f, "#94A3B8", false, Gravity.CENTER).apply { setPadding(0, 6, 0, 14) })
 
         val card = LinearLayout(this).apply {
@@ -62,35 +63,43 @@ class MainActivity : AppCompatActivity() {
         })
         card.addView(gap())
         card.addView(label("GPT-5.4 mini | TADQIQOT", 12f, "#38BDF8", true))
-        val gptResult=label("GPT: ulanmagan. Faqat qo‘lda tahlil, order yo‘q.",11f,"#CBD5E1")
-        card.addView(actionBtn("GPT TAHLIL (Ixtiyoriy)", "#334155", Color.WHITE) {
-            val pick=MarketIntelEngine.getPickFor(Mt5AccessibilityService.latestSignal?.symbol)
-            if(pick==null){gptResult.text="GPT: yangi reference ma’lumot yo‘q";return@actionBtn}
-            val snap=GptResearchSnapshot(pick.baseSymbol,pick.observedAtMs,pick.score,pick.atrPct,pick.rsi,pick.adx,pick.superTrendDir)
-            if(!snap.valid(System.currentTimeMillis())){gptResult.text="GPT: reference ma’lumot yaroqsiz";return@actionBtn}
+        gptResult=label(GptAdvisorSession.result,11f,"#CBD5E1")
+        card.addView(actionBtn("GPT SOZLAMALARI", "#2563EB", Color.WHITE) {
+            val saved=GptGatewayStore.load(this)
             val fields=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,12,24,12)}
-            val endpoint=EditText(this).apply{hint="https://.../v1/analysis";setSingleLine(true)}
+            val endpoint=EditText(this).apply{hint="https://.../v1/analysis";setSingleLine(true);setText(saved?.endpoint?:"")}
             val token=EditText(this).apply{
                 hint="Gateway tokeni (OpenAI kaliti emas)"
                 inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             }
             fields.addView(endpoint);fields.addView(token)
-            androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("Bir martalik GPT tadqiqoti")
-                .setMessage("Faqat reference indikatorlari yuboriladi. API xarajati bo‘lishi mumkin. Hisob ma’lumoti va skrinshot yuborilmaydi.")
+            val dialog=androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("GPT ulanish sozlamalari")
+                .setMessage("Gateway tokeni Android Keystore bilan shifrlanadi. Bo‘sh token eski tokenni saqlaydi. OpenAI kalitini kiritmang.")
                 .setView(fields).setNegativeButton("Bekor",null)
-                .setPositiveButton("Tahlil"){_,_->
-                    val address=endpoint.text.toString()
-                    val access=token.text.toString()
-                    token.text.clear()
-                    gptResult.text="GPT: tahlil..."
-                    gptJob?.cancel()
-                    gptJob=CoroutineScope(Dispatchers.Main).launch{
-                        val result=withContext(Dispatchers.IO){GptResearchClient.analyze(address,access,snap)}
-                        if(isActive)gptResult.text=result
+                .setNeutralButton("O‘chirish"){_,_->GptAdvisorSession.reset()}
+                .setPositiveButton("Saqlash",null).create()
+            dialog.setOnShowListener{
+                dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener{
+                    val cfg=GptGatewayConfig(endpoint.text.toString().trim(),token.text.toString().trim().ifEmpty{saved?.token?:""})
+                    if(!GptGatewayStore.save(this,cfg)){
+                        token.error="URL yoki gateway tokeni yaroqsiz";return@setOnClickListener
                     }
-                }.show()
+                    token.text.clear()
+                    GptAdvisorSession.test()
+                    dialog.dismiss()
+                }
+            }
+            dialog.show()
         })
+        card.addView(actionBtn("ULANISHNI TEKSHIRISH (bepul)", "#334155", Color.WHITE) { GptAdvisorSession.test() })
+        card.addView(actionBtn("GPT TAHLIL", "#334155", Color.WHITE) { GptAdvisorSession.manual() })
+        val autoSwitch=Switch(this).apply{
+            text="Avtomatik GPT tadqiqoti (robot faol, har 5 daqiqada ko‘pi bilan)"
+            textSize=13f;setTextColor(Color.WHITE);isChecked=GptAdvisorSession.automatic
+            setOnCheckedChangeListener{_,checked->GptAdvisorSession.automatic=checked}
+        }
+        card.addView(autoSwitch)
         card.addView(gptResult)
         card.addView(gap())
         card.addView(label("💰 AVTO-YOPISH (3x BITIM) VA AVTO-ALMASHUV", 11.5f, "#00E676", true).apply { setPadding(0, 0, 0, 8) })
@@ -221,12 +230,13 @@ class MainActivity : AppCompatActivity() {
                         sig.detectedLot, sig.rsi, sig.stochK, sig.reasoning
                     ) + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.researchSummary ?: "Reference research: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.forecastSummary ?: "M5 prognoz: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.validationSummary ?: "PROFIT: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.institutionalSummary ?: "X LAB: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.modelSummary ?: "ONNX: ma’lumot yo‘q") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.structure?.summary() ?: "STRUCTURE: tarix yetarli emas") + "\n" + (MarketIntelEngine.getPickFor(sig.symbol)?.fusionSummary ?: "FUSION: ma’lumot yo‘q")
                 } else { indTv.text = Mt5AccessibilityService.screenContextLabel }
+                gptResult.text=GptAdvisorSession.result
                 delay(600)
             }
         }
     }
 
-    override fun onPause() { super.onPause(); monitorJob?.cancel(); gptJob?.cancel() }
+    override fun onPause() { super.onPause(); monitorJob?.cancel() }
 
     private fun label(t: String, s: Float, c: String, bold: Boolean = false, grav: Int = Gravity.START) = TextView(this).apply {
         text = t; textSize = s; setTextColor(Color.parseColor(c)); gravity = grav
