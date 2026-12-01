@@ -1,5 +1,6 @@
 """Transport checks; intentionally no trading functionality."""
 import os
+import pytest
 from fastapi.testclient import TestClient
 from server.app import app
 
@@ -13,12 +14,10 @@ def test_health():
 def test_unauthorized_ws():
     os.environ["TURBOTRADER_DIAG_TOKEN"] = "test-token"
     with TestClient(app) as client:
-        try:
+        with pytest.raises(Exception) as exc_info:
             with client.websocket_connect("/ws/diagnostics") as ws:
                 ws.receive_json()
-            assert False, "unauthorized connection accepted"
-        except Exception as exc:
-            assert getattr(exc, "code", None) == 1008
+        assert getattr(exc_info.value, "code", None) == 1008
 
 def test_ping_and_invalid_message():
     os.environ["TURBOTRADER_DIAG_TOKEN"] = "test-token"
