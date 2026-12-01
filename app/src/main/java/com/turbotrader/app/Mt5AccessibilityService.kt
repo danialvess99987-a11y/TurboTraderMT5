@@ -336,8 +336,8 @@ class Mt5AccessibilityService : AccessibilityService() {
     private fun findActiveAppRoot(): AccessibilityNodeInfo? {
         val active = try { rootInActiveWindow } catch (_: Exception) { null }
         val activePkg = active?.packageName?.toString() ?: ""
-        if (active != null && isMetaTraderPkg(activePkg)) return active
-
+        // Do not return early: an MT5 dropdown can be layered above the active chart.
+        // Inspect the window stack first, then fall back to the active root.
         try {
             val allWins = windows ?: emptyList()
             // Prefer the visible topmost MT5 window (dialog/dropdown) over a lower-layer chart.
