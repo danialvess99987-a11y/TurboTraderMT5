@@ -7,7 +7,8 @@ import java.util.Locale
 internal data class FusionIndicatorAuditRow(val name: String,val period: Int,val value: Double)
 internal data class FusionAuditChartObservation(
     val target: FusionScanTarget,val frameId: Long,val capturedAtMs: Long,
-    val indicators: List<FusionIndicatorAuditRow>
+    val indicators: List<FusionIndicatorAuditRow>,
+    val layout: FusionAuditLayout? = null
 )
 
 internal object FusionIndicatorAuditText {
