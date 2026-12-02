@@ -32,14 +32,22 @@ internal class FusionOandaChartTextReader(
                             !capture.frameRegistry.matchesCapture(FusionCapturedFrame(result.frameId,
                                 result.packageName,result.windowId,result.capturedAtMs),now)) null
                         else {
-                            val lines=task.result.textBlocks.flatMap { it.lines }.map { it.text }
+                            val detected=task.result.textBlocks.flatMap { it.lines }
+                            val lines=detected.map { it.text }
+                            val located=detected.map { line ->
+                                val b=line.boundingBox
+                                FusionLocatedText(line.text,b?.let {
+                                    FusionScreenRect(it.left,it.top,it.right,it.bottom)
+                                })
+                            }
                             val candidate=FusionChartTextProbe.read(symbol,lines)
                             if (candidate != null && candidate.header.timeframe == target.timeframe &&
                                 FusionSameFrameUiEvidence.confirm(prior,
                                     FusionEvidence(result.packageName,lines),target,result.frameId,
                                     result.capturedAtMs,now,setOf(symbol)) != null)
                                 FusionAuditChartObservation(target,result.frameId,result.capturedAtMs,
-                                    FusionIndicatorAuditText.read(lines))
+                                    FusionIndicatorAuditText.read(lines),
+                                    FusionAuditSpatialEvidence.measure(target,bitmap.width,bitmap.height,located))
                             else null
                         }
                     } catch (_: RuntimeException) { null }
