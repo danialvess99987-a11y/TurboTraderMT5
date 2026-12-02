@@ -61,5 +61,9 @@ internal class FusionChartInspectionCoordinator(
         if (Looper.myLooper() == Looper.getMainLooper()) sequence.tick(SystemClock.elapsedRealtime())
     }
 
+    fun cancel(reason: String) {
+        if (Looper.myLooper() == Looper.getMainLooper()) sequence.fail(reason)
+    }
+
     fun reset(): Boolean = Looper.myLooper() == Looper.getMainLooper() && sequence.reset()
 }
