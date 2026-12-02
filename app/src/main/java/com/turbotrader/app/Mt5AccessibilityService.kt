@@ -60,6 +60,8 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var lastStatusMsg = "APEX v19.0 QUANT — ▶ START bosing"
         @Volatile var lastScanAliveMs = 0L
         @Volatile var fusionUiStatus = "Fusion X8: ekran tekshiruvi kutilmoqda"
+        @Volatile var fusionDrainStatus = ""
+            private set
 
         fun totalTargetTp(count: Int = activeOrderCount): Double = takeProfitUsd * count.coerceAtLeast(1)
         fun totalTargetSl(count: Int = activeOrderCount): Double = stopLossUsd * count.coerceAtLeast(1)
@@ -288,8 +290,9 @@ class Mt5AccessibilityService : AccessibilityService() {
         val lease = captureLease.begin(android.os.SystemClock.elapsedRealtime(),
             FusionCaptureLease.Owner.DIAGNOSTIC) ?: run { callback(false); return }
         fusionDiagnosticBusy = true
-        val completion = FusionDiagnosticCompletion()
-        fun canAccept(): Boolean = completion.isAccepting() &&
+        val deadlineMs = 5_000L
+        val completion = FusionDiagnosticCompletion(lease.startedAtMs, deadlineMs)
+        fun canAccept(): Boolean = completion.isAccepting(android.os.SystemClock.elapsedRealtime()) &&
             captureLease.isCurrent(lease) && generation == fusionDiagnosticGeneration &&
             !isTurboRunning
         // The deadline reports failure, but never recycles an image still used
@@ -297,17 +300,18 @@ class Mt5AccessibilityService : AccessibilityService() {
         val watchdog = Runnable {
             if (captureLease.isCurrent(lease) && completion.timeout()) {
                 captureLease.endDiagnosticMode()
-                fusionUiStatus = "Fusion X8: OCR timeout — resurs bo'shashi kutilmoqda"
+                fusionDrainStatus = "OCR timeout — resurs bo'shashi kutilmoqda"
                 callback(false)
             }
         }
-        uiHandler.postDelayed(watchdog, 5_000L)
+        uiHandler.postDelayed(watchdog, deadlineMs)
         fun finish(ok: Boolean) {
             val accepted = ok && canAccept()
             val notify = completion.drained()
             uiHandler.removeCallbacks(watchdog)
             if (!captureLease.finish(lease)) return
             fusionDiagnosticBusy = false
+            fusionDrainStatus = ""
             if (notify) callback(accepted)
         }
         fusionCapture.capture("com.tradingview.tradingviewapp") { result ->
@@ -423,6 +427,7 @@ class Mt5AccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         captureLease.invalidate()
+        fusionDrainStatus = ""
         stopFusionDiagnosticCycle()
         fusionDiagnosticRecognizer?.close()
         fusionDiagnosticRecognizer = null
