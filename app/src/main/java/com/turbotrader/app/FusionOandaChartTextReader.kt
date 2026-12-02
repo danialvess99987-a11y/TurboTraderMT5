@@ -72,13 +72,15 @@ internal class FusionOandaChartTextReader(
                                 finally { bitmap.recycle() }
                                 service.mainExecutor.execute {
                                     val now=SystemClock.elapsedRealtime()
-                                    val root=service.rootInActiveWindow
-                                    val fresh=authorized() && root != null &&
-                                        root.packageName?.toString() == result.packageName &&
-                                        root.windowId == result.windowId &&
-                                        now-result.capturedAtMs in 0L..1500L &&
-                                        capture.frameRegistry.matchesCapture(FusionCapturedFrame(
-                                            result.frameId,result.packageName,result.windowId,result.capturedAtMs),now)
+                                    val fresh=try {
+                                        val root=service.rootInActiveWindow
+                                        authorized() && root != null &&
+                                            root.packageName?.toString() == result.packageName &&
+                                            root.windowId == result.windowId &&
+                                            now-result.capturedAtMs in 0L..1500L &&
+                                            capture.frameRegistry.matchesCapture(FusionCapturedFrame(
+                                                result.frameId,result.packageName,result.windowId,result.capturedAtMs),now)
+                                    } catch (_: RuntimeException) { false }
                                     done(if (fresh) observation.copy(pixels=pixelResult) else null)
                                 }
                             }
