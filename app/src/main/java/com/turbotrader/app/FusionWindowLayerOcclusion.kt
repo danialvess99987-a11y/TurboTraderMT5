@@ -64,3 +64,22 @@ internal object FusionWindowLayerOcclusion {
         a.left < b.right && a.right > b.left &&
             a.top < b.bottom && a.bottom > b.top
 }
+
+
+/**
+ * The app-owned floating overlay is drawn through a separate mechanism and
+ * may be absent from Accessibility's returned window list. Therefore
+ * "NO_REPORTED_OBSTRUCTION" alone is insufficient to set occluded=false.
+ * The overlay controller/geometry analyzer must independently confirm clear.
+ */
+internal object FusionChartObstructionGate {
+    fun chartOccluded(
+        layers: FusionObstruction,
+        ownOverlayKnownClear: Boolean?
+    ): Boolean? = when (layers) {
+        FusionObstruction.OBSTRUCTED -> true
+        FusionObstruction.UNKNOWN -> null
+        FusionObstruction.NO_REPORTED_OBSTRUCTION ->
+            if (ownOverlayKnownClear == true) false else null
+    }
+}
