@@ -19,7 +19,12 @@ internal data class FusionChartControlCandidate(
     val zone: FusionChartControlZone,
     val visible: Boolean,
     val enabled: Boolean,
-    val clickable: Boolean
+    val clickable: Boolean,
+    /** Auto scale is a toggle; action is allowed only when OFF is proven. */
+    val checkable: Boolean = false,
+    val checked: Boolean? = null,
+    /** Context must be gathered from the actual price-axis subtree, not guessed. */
+    val contextLabels: List<String> = emptyList()
 )
 internal enum class FusionChartControlStatus { FOUND, MISSING, AMBIGUOUS }
 internal data class FusionChartControlSelection(
@@ -44,6 +49,17 @@ internal object FusionChartControlLocator {
         }
         if (c.app != expected.first || c.zone != expected.second ||
             !c.visible || !c.enabled || !c.clickable) return false
+        val blockedTokens = setOf(
+            "buy", "sell", "order", "volume", "lot", "trade", "trading",
+            "position", "deposit", "купить", "продать", "ордер", "лот",
+            "объем", "объём", "торговля", "savdo"
+        )
+        if (c.contextLabels.any { label ->
+                Regex("[\\p{L}\\p{N}]+").findAll(normalize(label))
+                    .any { it.value in blockedTokens }
+            }) return false
+        if (action == FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE &&
+            (!c.checkable || c.checked != false)) return false
         val aliases = when (action) {
             FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE ->
                 setOf("auto", "auto scale", "autoscale", "авто", "автомасштаб")

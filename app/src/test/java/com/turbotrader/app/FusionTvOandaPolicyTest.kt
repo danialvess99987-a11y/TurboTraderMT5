@@ -5,7 +5,7 @@ import org.junit.Test
 
 class FusionTvOandaPolicyTest {
     private fun row(provider: String, symbol: String = "XAUUSD", key: String = provider) =
-        FusionTvSearchRow(key, provider, symbol, true, true)
+        FusionTvSearchRow(key, provider, symbol, true, true, isRowClickable = true)
 
     @Test fun screenshotGoldSearchChoosesOnlyOandaNotIceVantageForexcom() {
         val screenshotRows = listOf(
@@ -29,14 +29,14 @@ class FusionTvOandaPolicyTest {
         val choice = FusionTvOandaPolicy.selectUniqueRow(
             "XAUUSD", listOf(row("ICE"), row("FOREXCOM"), row("Vantage"))
         )
-        assertEquals(FusionTvSourceStatus.OANDA_MISSING, choice.status)
+        assertEquals(FusionTvSourceStatus.NOT_IN_VISIBLE_RESULTS, choice.status)
         assertNull(choice.row)
     }
 
     @Test fun partialSearchStringAndCryptoPerpetualNeverMatchGold() {
         val rows = listOf(row("OANDA", "XAUU", "partial"),
             row("OANDA", "XAUUSDT.P", "perpetual"))
-        assertEquals(FusionTvSourceStatus.OANDA_MISSING,
+        assertEquals(FusionTvSourceStatus.NOT_IN_VISIBLE_RESULTS,
             FusionTvOandaPolicy.selectUniqueRow("XAUUSD", rows).status)
     }
 
@@ -75,16 +75,57 @@ class FusionTvOandaPolicyTest {
     }
 
     @Test fun chartProofMustBeConfirmedAndFresh() {
-        val p = FusionTvChartSourceProof("OANDA:XAUUSD", observedAtMs=1000, screenConfirmed=true)
-        assertTrue(p.matches("XAUUSD", 2400))
-        assertFalse(p.matches("XAUUSD", 2600))
-        assertFalse(p.matches("EURUSD", 1100))
-        assertFalse(p.copy(screenConfirmed=false).matches("XAUUSD", 1100))
+        val p = FusionTvChartSourceProof.fromObservedChartLabels(
+            "OANDA", "XAUUSD", frameId=41L, windowId=7,
+            observedAtMs=1000, screenConfirmed=true
+        )!!
+        assertTrue(p.matches("XAUUSD",41L,2400))
+        assertFalse(p.matches("XAUUSD",41L,2600))
+        assertFalse(p.matches("EURUSD",41L,1100))
+        assertFalse(FusionTvChartSourceProof.fromObservedChartLabels(
+            "OANDA","XAUUSD",41L,7,1000,false
+        )!!.matches("XAUUSD",41L,1100))
     }
 
     @Test fun customUserSymbolCanOnlyBeUsedIfOandaReallyHasRow() {
         assertEquals("OANDA:CUSTOMUSD", FusionTvOandaPolicy.requiredChartTicker("CUSTOMUSD"))
-        assertEquals(FusionTvSourceStatus.OANDA_MISSING,
+        assertEquals(FusionTvSourceStatus.NOT_IN_VISIBLE_RESULTS,
             FusionTvOandaPolicy.selectUniqueRow("CUSTOMUSD", emptyList()).status)
+    }
+
+    @Test fun trueOandaMissingRequiresProvenExhaustedResultList() {
+        val missing = FusionTvOandaPolicy.selectUniqueRow(
+            "XAUUSD", listOf(row("ICE"), row("Vantage")), resultListExhausted = true
+        )
+        assertEquals(FusionTvSourceStatus.OANDA_MISSING, missing.status)
+    }
+
+    @Test fun oandaRowWithOnlyPlusChildClickableIsNotActionable() {
+        val plusOnly = row("OANDA").copy(isRowClickable = false)
+        assertEquals(FusionTvSourceStatus.NOT_ACTIONABLE,
+            FusionTvOandaPolicy.selectUniqueRow("XAUUSD", listOf(plusOnly)).status)
+    }
+
+    @Test fun missingOandaBelowFoldIsNotMisreportedAsMissingBrokerInstrument() {
+        val scannedPortion = listOf(row("ICE"), row("FOREXCOM"))
+        assertEquals(FusionTvSourceStatus.NOT_IN_VISIBLE_RESULTS,
+            FusionTvOandaPolicy.selectUniqueRow("XAUUSD", scannedPortion).status)
+    }
+
+    @Test fun chartProofCannotBeCreatedFromBareOrOtherBrokerTicker() {
+        assertNull(FusionTvChartSourceProof.fromObservedChartLabels(
+            "", "XAUUSD", 41L, 7, 1000L, true))
+        assertNull(FusionTvChartSourceProof.fromObservedChartLabels(
+            "ICE", "XAUUSD", 41L, 7, 1000L, true))
+        assertNull(FusionTvChartSourceProof.fromObservedChartLabels(
+            "OANDA", "OANDA:XAUUSD", 41L, 7, 1000L, true))
+    }
+
+    @Test fun sourceProofOnlyMatchesItsOwnObservationFrame() {
+        val p = FusionTvChartSourceProof.fromObservedChartLabels(
+            "OANDA","XAUUSD",41L,7,1000L,true)!!
+        assertFalse(p.matches("XAUUSD",null,1100L))
+        assertFalse(p.matches("XAUUSD",42L,1100L))
+        assertTrue(p.matches("XAUUSD",41L,1100L))
     }
 }

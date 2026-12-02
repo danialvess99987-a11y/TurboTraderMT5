@@ -28,7 +28,9 @@ internal data class FusionState(
     val observedAtMs: Long,
     val consecutiveMatches: Int,
     /** Timestamp of the FIRST matching observation, for post-tap verification. */
-    val streakStartedAtMs: Long = observedAtMs
+    val streakStartedAtMs: Long = observedAtMs,
+    /** Unique observation/screenshot ID; null means source cannot be correlated. */
+    val frameId: Long? = null
 )
 
 internal object FusionScreenClassifier {

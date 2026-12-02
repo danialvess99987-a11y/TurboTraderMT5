@@ -4,7 +4,7 @@ on:
   push:
     branches: [ "main" ]
   pull_request:
-    branches: [ "main", "feature/fusion-x8-accessibility-brain", "fix/fusion-x8-observer-p0", "feature/fusion-x8-navigation-brain", "feature/fusion-x8-window-vision", "fix/fusion-x8-claude-p0-navigation", "feature/fusion-x8-market-ranking", "feature/fusion-x8-order-reconciliation", "feature/fusion-x8-scan-session" ]
+    branches: [ "main", "feature/fusion-x8-accessibility-brain", "fix/fusion-x8-observer-p0", "feature/fusion-x8-navigation-brain", "feature/fusion-x8-window-vision", "fix/fusion-x8-claude-p0-navigation", "feature/fusion-x8-market-ranking", "feature/fusion-x8-order-reconciliation", "feature/fusion-x8-scan-session", "feature/fusion-x8-oanda-chart-autofit" ]
   workflow_dispatch:
 
 jobs:
