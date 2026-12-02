@@ -26,6 +26,11 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
         searchState: FusionState
     ): FusionTvSourceSelection = resolve(requestedBase,searchState,false,null,null)
 
+    /** Search-audit only: scroll verified result list, never open a chart. */
+    fun inspectWithScroll(requestedBase: String, searchState: FusionState,
+                          allowScroll: Boolean, evidence: FusionSearchScrollEvidence):
+        FusionTvSourceSelection = resolve(requestedBase,searchState,allowScroll,evidence,null)
+
     /** Re-resolve and verify the live row immediately before ACTION_CLICK.
      * Dispatch is not proof that the resulting chart opened.
      */
@@ -189,7 +194,7 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
                 expected, unique, resultListExhausted = false
             )
             if (!exactLiveQuery()) return failed("search-query-changed-during-probe")
-            if (action != null && allowScroll && scrollEvidence != null &&
+            if (allowScroll && scrollEvidence != null &&
                 selection.status == FusionTvSourceStatus.NOT_IN_VISIBLE_RESULTS) {
                 // Only scroll the unique result-list ancestor of visible target
                 // labels, never the whole screen or an unrelated scrollable.
@@ -245,7 +250,7 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
                 return selection.copy(reason = if (sent) "oanda-scroll-dispatched"
                     else "oanda-scroll-rejected")
             }
-            if (action == null || selection.status != FusionTvSourceStatus.MATCH)
+            if (selection.status != FusionTvSourceStatus.MATCH)
                 return selection
             val selected = selection.row ?: return failed("missing-selected-row")
             val row = rowNodes[selected.rowKey] ?: return failed("missing-selected-node")
@@ -264,6 +269,7 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
             if (!FusionTvOandaPolicy.refreshedRowMatches(expected, labels, KNOWN_OTHER_PROVIDERS))
                 return failed("row-source-changed-before-click")
             if (!exactLiveQuery()) return failed("search-query-changed-before-click")
+            if (action == null) return selection.copy(reason="oanda-row-refreshed-no-chart-opened")
             return if (action(row)) selection.copy(reason="oanda-row-click-dispatched-chart-unverified")
                 else failed("oanda-row-click-rejected")
         } catch (_: RuntimeException) {
