@@ -56,4 +56,30 @@ class FusionTvSearchFixtureTest {
         assertTrue(second.confirmed)
         assertEquals(FusionScreen.SYMBOL_SEARCH,second.reading.screen)
     }
+
+    @Test fun tvUsdcStablecoinMustNeverBeMisreadAsBtcUsdBrokerSuffix() {
+        val view=FusionScreenClassifier.classify(
+            FusionEvidence(pkg,listOf("BTCUSDC","5m","Chart"))
+        )
+        assertNull(view.symbol)
+        assertNotEquals(FusionScreen.CHART,view.screen)
+    }
+
+    @Test fun mt5BrokerSuffixStillRecognizesSameUnderlyingSymbol() {
+        val mt5=FusionScreenClassifier.classify(
+            FusionEvidence("net.metaquotes.metatrader5",
+                listOf("XAUUSDm","M5","Chart"))
+        )
+        assertEquals("XAUUSD",mt5.symbol)
+        assertEquals(FusionScreen.CHART,mt5.screen)
+    }
+
+    @Test fun categoryTabsWithUnambiguousOandaResultRemainSearch() {
+        val view=FusionScreenClassifier.classify(
+            FusionEvidence(pkg,listOf(
+                "All","Stocks","Funds","Futures","XAUUSD",
+                "OANDA","Add to watchlist","Chart"))
+        )
+        assertEquals(FusionScreen.SYMBOL_SEARCH,view.screen)
+    }
 }
