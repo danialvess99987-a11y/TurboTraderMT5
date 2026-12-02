@@ -15,7 +15,7 @@ internal class FusionOandaSourceAuditRunner(
     private val authorized: () -> Boolean,
     private val report: (String) -> Unit,
     private val finished: () -> Unit,
-    private val chartProbe: ((FusionScanTarget,FusionState,(Boolean)->Unit)->Unit)? = null
+    private val chartProbe: ((FusionScanTarget,FusionState,(FusionAuditChartObservation?)->Unit)->Unit)? = null
 ) {
     private val handler=Handler(Looper.getMainLooper())
     private val audit=FusionOandaSourceAudit(symbols)
@@ -78,8 +78,10 @@ internal class FusionOandaSourceAuditRunner(
         scroll.reset(); lastReason=""
     }
 
-    private fun advanceFrame(target: FusionScanTarget, ok: Boolean, reason: String, now: Long) {
-        if (!frames.record(target,ok,reason)) { cancel("timeframe target changed"); return }
+    private fun advanceFrame(target: FusionScanTarget, ok: Boolean, reason: String, now: Long,
+                             observation: FusionAuditChartObservation? = null) {
+        if (!(if (observation == null) frames.record(target,ok,reason)
+            else frames.recordObservation(target,observation,now))) { cancel("timeframe target changed"); return }
         report(summary())
         if (frames.next(target.baseSymbol) == null) {
             next(target.baseSymbol,if (frames.allMatched(target.baseSymbol))
@@ -193,7 +195,7 @@ internal class FusionOandaSourceAuditRunner(
                 val read=chartProbe ?: run { cancel("chart probe missing"); return }
                 phase=Phase.READ_CHART; since=now; chartPending=true
                 val readId=++readSequence
-                read(target,state) { ok ->
+                read(target,state) { observation ->
                     if (chartPending && readSequence == readId) {
                         chartPending=false
                         if (!stopped) {
@@ -201,7 +203,9 @@ internal class FusionOandaSourceAuditRunner(
                             if (!authorized()) cancel("audit bekor qilindi")
                             else if (received < since || received-since > 12_000L)
                                 cancel("grafik OCR timeout")
-                            else advanceFrame(target,ok,if(ok) "OCR mos" else "OCR noaniq",received)
+                            else advanceFrame(target,observation != null,
+                                if(observation != null) "OCR mos" else "OCR noaniq",
+                                received,observation)
                         }
                         drain()
                     }
