@@ -30,6 +30,21 @@ internal object FusionTvOandaPolicy {
         return provider.trim().uppercase(Locale.US) == REQUIRED_PROVIDER && validTicker
     }
 
+    /** A fresh row must still contain exactly one explicit target ticker and
+     * the OANDA label, without a recognized competing provider. */
+    fun refreshedRowMatches(base: String, labels: List<String>,
+                            competingProviders: Set<String>): Boolean {
+        val expected = normalizedBase(base)
+        if (expected.isBlank()) return false
+        val normalized = labels.map { it.trim().uppercase(Locale.US) }
+        val full = requiredChartTicker(expected)
+        return normalized.count { it == expected || it == full } == 1 &&
+            normalized.any { it == REQUIRED_PROVIDER || it == full } &&
+            normalized.none { it in competingProviders ||
+                (':' in it && it.substringBefore(':') != REQUIRED_PROVIDER &&
+                    it.substringAfter(':') == expected) }
+    }
+
     fun selectUniqueRow(
         base: String,
         candidates: List<FusionTvSearchRow>,
