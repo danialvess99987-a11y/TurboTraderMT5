@@ -12,7 +12,8 @@ internal enum class FusionTradeSide { BUY, SELL, NONE }
 internal enum class FusionDataStatus {
     READY, SYMBOL_NOT_CONFIGURED, BROKER_SYMBOL_UNKNOWN, BAD_QUOTE,
     QUOTE_STALE, MISSING_TIMEFRAME, INDICATORS_STALE, BAD_INDICATORS,
-    NO_ALIGNED_TREND, NO_MARKET_READING, AMBIGUOUS_READINGS
+    NO_ALIGNED_TREND, NO_MARKET_READING, AMBIGUOUS_READINGS,
+    TV_SOURCE_UNVERIFIED
 }
 internal data class FusionIndicatorSnapshot(
     val timeframe: String,
@@ -73,10 +74,13 @@ internal object FusionMarketRanking {
         configuredSymbols: List<String>,
         availableMt5Symbols: Set<String>,
         nowMs: Long,
-        settings: FusionScannerSettings = FusionScannerSettings()
+        settings: FusionScannerSettings = FusionScannerSettings(),
+        /** Exact owner-approved base -> broker symbol, never inferred from suffix. */
+        brokerSymbolMap: Map<String, String>
     ): List<FusionAssetAssessment> {
         val userSymbols = configuredSymbols.map { it.uppercase(Locale.US) }.distinct()
-        val allowedMt5 = availableMt5Symbols.map { it.uppercase(Locale.US) }.toSet()
+        val allowedMt5 = availableMt5Symbols // MT5 symbol names are case sensitive.
+        val mapped = brokerSymbolMap.mapKeys { it.key.uppercase(Locale.US) }
         val observed = readings.groupBy { it.baseSymbol.uppercase(Locale.US) }
         return userSymbols.map { symbol ->
             val versions = observed[symbol].orEmpty()
@@ -87,7 +91,10 @@ internal object FusionMarketRanking {
                     symbol, "", FusionDataStatus.NO_MARKET_READING,
                     FusionTradeSide.NONE, 0, null, "", "no-market-reading"
                 )
-                1 -> assess(versions.single(), symbol, allowedMt5, nowMs, settings)
+                1 -> assess(
+                    versions.single(), symbol, allowedMt5, mapped[symbol],
+                    nowMs, settings
+                )
                 else -> FusionAssetAssessment(
                     symbol, "", FusionDataStatus.AMBIGUOUS_READINGS,
                     FusionTradeSide.NONE, 0, null, "", "duplicate-or-conflicting-readings"
@@ -103,6 +110,7 @@ internal object FusionMarketRanking {
         sample: FusionMarketReading,
         expectedBase: String,
         mt5Symbols: Set<String>,
+        mappedBrokerSymbol: String?,
         now: Long,
         settings: FusionScannerSettings
     ): FusionAssetAssessment {
@@ -110,8 +118,15 @@ internal object FusionMarketRanking {
             expectedBase, sample.mt5Symbol, status, FusionTradeSide.NONE,
             0, null, sample.sourceLabel, why
         )
-        if (sample.mt5Symbol.uppercase(Locale.US) !in mt5Symbols)
+        if (mappedBrokerSymbol == null || mappedBrokerSymbol.isBlank())
+            return fail(FusionDataStatus.SYMBOL_NOT_CONFIGURED, "owner-mt5-mapping-required")
+        if (sample.mt5Symbol != mappedBrokerSymbol ||
+            mappedBrokerSymbol !in mt5Symbols)
             return fail(FusionDataStatus.BROKER_SYMBOL_UNKNOWN, "exact-mt5-symbol-not-verified")
+        val provenancePrefix = FusionTvOandaPolicy.requiredChartTicker(expectedBase) + " + MT5:"
+        if (!sample.sourceLabel.startsWith(provenancePrefix) ||
+            sample.sourceLabel.length == provenancePrefix.length)
+            return fail(FusionDataStatus.TV_SOURCE_UNVERIFIED, "exact-oanda-source-not-verified")
         val priceValid = sample.bid.isFinite() && sample.ask.isFinite() &&
             sample.bid > 0.0 && sample.ask >= sample.bid &&
             sample.estimatedSlippagePrice.isFinite() &&
