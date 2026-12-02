@@ -80,6 +80,8 @@ class Mt5AccessibilityService : AccessibilityService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var scannerJob: Job? = null
     private val captureLease = FusionCaptureLease()
+    private val engineMetrics = FusionEngineMetrics()
+    private var lastMetricsLogMs = 0L
     @Volatile private var consecutiveCaptureFailures = 0
     @Volatile private var currentScreen = Mt5Screen.OTHER_APP
     @Volatile private var needXRayNextScan = false
@@ -140,7 +142,9 @@ class Mt5AccessibilityService : AccessibilityService() {
     }
 
     fun onNetworkRestored() {
-        captureLease.expire(android.os.SystemClock.elapsedRealtime(),1_500L)
+        if (captureLease.expire(android.os.SystemClock.elapsedRealtime(),1_500L)) {
+            engineMetrics.timeout(FusionEngineMetrics.Stage.LEGACY_TOTAL)
+        }
         openSignalStreak = 0
         closeConfirmStreak = 0
         if (isTurboRunning) {
@@ -155,6 +159,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 val now = System.currentTimeMillis()
                 if (isTurboRunning) captureLease.endDiagnosticMode()
                 if (captureLease.expire(android.os.SystemClock.elapsedRealtime(),3_500L)) {
+                    engineMetrics.timeout(FusionEngineMetrics.Stage.LEGACY_TOTAL)
                     if (closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE) {
                         FloatingOverlayService.setXRayMode(false)
                     }
@@ -170,6 +175,11 @@ class Mt5AccessibilityService : AccessibilityService() {
                     // A failed loop iteration does not release another capture.
                 }
 
+                val metricsNow = android.os.SystemClock.elapsedRealtime()
+                if (metricsNow - lastMetricsLogMs >= 10_000L) {
+                    lastMetricsLogMs = metricsNow
+                    android.util.Log.i("FusionX8Timing", engineMetrics.summary())
+                }
                 val busy = isTurboRunning && (closeStage != CloseStage.IDLE || switchStage != SwitchStage.IDLE)
                 delay(if (busy) 650L else 900L)
             }
@@ -299,6 +309,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         // by ML Kit or pretends that a physical operation has completed.
         val watchdog = Runnable {
             if (captureLease.isCurrent(lease) && completion.timeout()) {
+                engineMetrics.timeout(FusionEngineMetrics.Stage.DIAGNOSTIC_TOTAL)
                 captureLease.endDiagnosticMode()
                 fusionDrainStatus = "OCR timeout — resurs bo'shashi kutilmoqda"
                 callback(false)
@@ -310,6 +321,10 @@ class Mt5AccessibilityService : AccessibilityService() {
             val notify = completion.drained()
             uiHandler.removeCallbacks(watchdog)
             if (!captureLease.finish(lease)) return
+            engineMetrics.record(FusionEngineMetrics.Stage.DIAGNOSTIC_DRAIN,
+                lease.startedAtMs, android.os.SystemClock.elapsedRealtime())
+            if (accepted) engineMetrics.record(FusionEngineMetrics.Stage.DIAGNOSTIC_TOTAL,
+                lease.startedAtMs, android.os.SystemClock.elapsedRealtime())
             fusionDiagnosticBusy = false
             fusionDrainStatus = ""
             if (notify) callback(accepted)
@@ -462,6 +477,8 @@ class Mt5AccessibilityService : AccessibilityService() {
                         try { hb.close() } catch (_: Exception) {}
                         return
                     }
+                    engineMetrics.record(FusionEngineMetrics.Stage.LEGACY_SCREENSHOT_CALLBACK,
+                        lease.startedAtMs, android.os.SystemClock.elapsedRealtime())
                     var softBmp: Bitmap? = null
                     try {
                         Bitmap.wrapHardwareBuffer(hb, res.colorSpace)?.let { hw ->
@@ -497,13 +514,22 @@ class Mt5AccessibilityService : AccessibilityService() {
                             } else raw
 
                             val finalBmp = bmp!!
+                            val ocrStartedAt = android.os.SystemClock.elapsedRealtime()
                             recognizer.process(InputImage.fromBitmap(finalBmp, 0))
                                 .addOnSuccessListener { visionText ->
                                     try {
                                         captureLease.publishIfCurrent(lease) {
                                             consecutiveCaptureFailures = 0
                                             lastScanAliveMs = System.currentTimeMillis()
+                                            val analysisStartedAt = android.os.SystemClock.elapsedRealtime()
+                                            engineMetrics.record(FusionEngineMetrics.Stage.LEGACY_OCR_CALLBACK,
+                                                ocrStartedAt, analysisStartedAt)
                                             analyzeVision(visionText, finalBmp, ow, oh, scale, useXRay)
+                                            val analysisEndedAt = android.os.SystemClock.elapsedRealtime()
+                                            engineMetrics.record(FusionEngineMetrics.Stage.LEGACY_ANALYSIS,
+                                                analysisStartedAt, analysisEndedAt)
+                                            engineMetrics.record(FusionEngineMetrics.Stage.LEGACY_TOTAL,
+                                                lease.startedAtMs, analysisEndedAt)
                                         }
                                     } catch (_: Exception) {}
                                 }
