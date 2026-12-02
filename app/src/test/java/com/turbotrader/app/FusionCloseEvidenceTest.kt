@@ -32,6 +32,18 @@ class FusionCloseEvidenceTest {
         assertFalse(FusionCloseEvidence.freshFrame(100,99))
         assertFalse(FusionCloseEvidence.freshFrame(-1,0))
     }
+    @Test fun riskSnapshotSurvivesRepeatedStartAndCloseInvalidation() {
+        val epoch=FusionActionEpoch()
+        epoch.setRunning(true,1,2.0)
+        epoch.invalidate()
+        epoch.setRunning(true,5,6.0)
+        assertEquals(1,epoch.batch(5))
+        assertEquals(2.0,epoch.loss(6.0),0.0)
+        epoch.setRunning(false)
+        epoch.setRunning(true,5,6.0)
+        assertEquals(5,epoch.batch(1))
+        assertEquals(6.0,epoch.loss(2.0),0.0)
+    }
     @Test fun conflictsAndInvalidBatchesAreRejected() {
         for (n in 0..8) assertEquals(n in listOf(1,3,5),FusionCloseEvidence.batchSize(n)==n)
         assertNull(FusionCloseEvidence.consistentTotal(listOf(-6.0,6.0)))

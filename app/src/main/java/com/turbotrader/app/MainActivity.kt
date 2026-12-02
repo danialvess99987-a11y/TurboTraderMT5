@@ -77,6 +77,7 @@ class MainActivity : AppCompatActivity() {
             Mt5AccessibilityService.takeProfitUsd = it
         })
 
+        card.addView(label("Bitim soni va SL keyingi START da kuchga kiradi. Zarar chegaradan oshishi mumkin.", 11.5f, "#FFCA28", false))
         card.addView(ownerChoice(listOf("1× bitim", "3× bitim", "5× bitim"),
             listOf(1,3,5), { Mt5AccessibilityService.ordersPerSignal }) {
             Mt5AccessibilityService.ordersPerSignal = it
