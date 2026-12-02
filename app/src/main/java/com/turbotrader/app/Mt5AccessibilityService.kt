@@ -405,8 +405,9 @@ class Mt5AccessibilityService : AccessibilityService() {
         return lPrice > 0.0 && rPrice >= lPrice && (rPrice - lPrice) / lPrice < 0.03 && yDiff < (h * 0.040).toInt()
     }
 
-    private fun collectDropdownSymbols(nodes: List<NodeInfo>, boxes: List<OcrBox>, w: Int, h: Int): List<OcrBox> {
+    private fun collectDropdownSymbols(nodes: List<NodeInfo>, boxes: List<OcrBox>, w: Int, h: Int, exactLabels: Boolean = false): List<OcrBox> {
         val list = mutableListOf<OcrBox>()
+        val exactSymbol = Regex("""[A-Za-z0-9._!#-]{5,32}""")
         val xMax = (w * 0.27).toInt()
         val yMinTop = (h * 0.193).toInt()
         val yMinCenter = (h * 0.198).toInt()
@@ -414,21 +415,21 @@ class Mt5AccessibilityService : AccessibilityService() {
 
         for (n in nodes) {
             if (n.rect.top >= yMinTop && n.rect.centerX() in 1..xMax && n.rect.centerY() in yMinCenter..yMax) {
-                val m = pureSymRegex.find(n.text)
-                if (m != null && m.groupValues[1] !in listOf("CHARTS", "QUOTES", "TRADE", "HISTORY")) {
-                    list.add(OcrBox(m.groupValues[1], m.groupValues[1].uppercase(Locale.US), n.rect))
+                val m = if (exactLabels) exactSymbol.matchEntire(n.text.trim()) else pureSymRegex.find(n.text)
+                if (m != null && m.value !in listOf("CHARTS", "QUOTES", "TRADE", "HISTORY")) {
+                    list.add(OcrBox(m.value, m.value.uppercase(Locale.US), n.rect))
                 }
             }
         }
         for (b in boxes) {
             if (b.rect.top >= yMinTop && b.rect.centerX() in 1..xMax && b.rect.centerY() in yMinCenter..yMax) {
-                val m = pureSymRegex.find(b.text)
-                if (m != null && m.groupValues[1] !in listOf("CHARTS", "QUOTES", "TRADE", "HISTORY")) {
-                    list.add(OcrBox(m.groupValues[1], m.groupValues[1].uppercase(Locale.US), b.rect))
+                val m = if (exactLabels) exactSymbol.matchEntire(b.text.trim()) else pureSymRegex.find(b.text)
+                if (m != null && m.value !in listOf("CHARTS", "QUOTES", "TRADE", "HISTORY")) {
+                    list.add(OcrBox(m.value, m.value.uppercase(Locale.US), b.rect))
                 }
             }
         }
-        return list.distinctBy { it.rect.centerY() / 32 }
+        return if (exactLabels) list else list.distinctBy { it.rect.centerY() / 32 }
     }
 
     private fun extractChartHeaderSymbol(nodes: List<NodeInfo>, boxes: List<OcrBox>, w: Int, h: Int): Triple<String?, String?, Rect?> {
@@ -1046,7 +1047,11 @@ class Mt5AccessibilityService : AccessibilityService() {
                     return
                 }
 
-                val targetBox = FusionExactMt5Switch.uniqueRow(targetSwitchLabel, dropSyms) { it.text }
+                // Retain raw, uncollapsed observations for exact target selection.
+                // The legacy dropdown list is only a screen-classifier hint.
+                val rawRows = collectDropdownSymbols(nodes, boxes, w, h, exactLabels = true)
+                val targetBox = FusionMt5RowGeometry.select(targetSwitchLabel, rawRows,
+                    { it.text }, { FusionScreenRect(it.rect.left, it.rect.top, it.rect.right, it.rect.bottom) })
                 if (targetBox != null) {
                     lastStatusMsg = "🌐 Tanlanmoqda: $targetSwitchLabel..."
                     tap(targetBox.rect.centerX().toFloat(), targetBox.rect.centerY().toFloat())
