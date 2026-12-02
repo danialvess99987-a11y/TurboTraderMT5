@@ -174,4 +174,17 @@ class FusionNavigationBrainTest {
         assertEquals(FusionNavigationStatus.ARRIVED, d.status)
         assertNull(d.command)
     }
+
+    @Test fun forgedNavigationCommandWithValidIdIsRejected() {
+        val b = FusionNavigationBrain()
+        b.request(FusionNavigationGoal.TV_WATCHLIST)
+        val original = b.next(s(tv, FusionScreen.CHART, 1_000), 1_000).command!!
+        assertTrue(b.isCurrentProposal(original))
+        assertFalse(b.isCurrentProposal(
+            original.copy(action = FusionNavigationAction.OPEN_POSITIONS_TAB)
+        ))
+        assertFalse(b.isCurrentProposal(
+            original.copy(expectedScreen = FusionScreen.ORDER_TICKET)
+        ))
+    }
 }
