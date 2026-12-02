@@ -28,7 +28,7 @@ internal class FusionSemanticNavigationExecutor(
         nowMs: Long = SystemClock.uptimeMillis()
     ): Outcome {
         if (Looper.myLooper() != Looper.getMainLooper()) return Outcome.WRONG_THREAD
-        if (!brain.isCurrentProposal(command.id)) return Outcome.STALE_PROPOSAL
+        if (!brain.isCurrentProposal(command)) return Outcome.STALE_PROPOSAL
 
         if (!state.confirmed || state.reading.confidence < 80 ||
             state.reading.app != command.app ||
