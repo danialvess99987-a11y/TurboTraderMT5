@@ -26,4 +26,20 @@ class FusionCloseEvidenceTest {
         assertTrue(FusionCloseEvidence.exactCloseAll("Закрыть все позиции"))
         assertFalse(FusionCloseEvidence.exactCloseAll("Close all profitable positions"))
     }
+    @Test fun accountCeilingNeverWidensTighterSettings() {
+        for (batch in listOf(1,3,5)) for (rows in 0..20) {
+            for (sl in listOf(1.0,2.0,3.0,5.0,10.0)) {
+                val limit=FusionCloseEvidence.lossLimit(sl,rows,batch)
+                assertEquals(minOf(6.0,sl*batch),limit,0.0)
+                assertTrue(-6.0 <= -limit)
+            }
+        }
+        assertEquals(6.0,FusionCloseEvidence.lossLimit(Double.NaN,1,5),0.0)
+    }
+    @Test fun missingOrContradictoryEvidenceCannotReleaseVerification() {
+        for (trade in listOf(false,true)) for (empty in listOf(false,true))
+            for (rows in listOf(false,true)) for (total in listOf(null,0.0,-6.0,1.0))
+                assertEquals(trade && empty && !rows && (total==null || total==0.0),
+                    FusionCloseEvidence.confirmedFlat(trade,empty,rows,total))
+    }
 }
