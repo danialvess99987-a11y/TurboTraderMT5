@@ -97,15 +97,40 @@ internal class FusionNavigationBrain(
     }
 
     /**
-     * Called by the executor ONLY after a confirmed, unique semantic control
-     * has actually been activated. This is never called speculatively.
+     * Reserve a command BEFORE the Accessibility tap. If a callback, timeout,
+     * or exception follows, the same intent is never emitted again.
+     *
+     * All times use the same elapsedRealtime clock supplied by the caller.
      */
-    fun acknowledgeDispatched(commandId: Long, atMs: Long): Boolean {
-        val c = proposed ?: return false
-        if (goal != c.goal || c.id != commandId || atMs < c.createdAtMs) return false
+    fun beginDispatch(command: FusionNavigationCommand, atMs: Long): Boolean {
+        if (!isCurrentProposal(command) || atMs < command.createdAtMs) return false
         proposed = null
-        pending = Pending(c, atMs)
+        pending = Pending(command, atMs)
         return true
+    }
+
+    /** Compatibility for old unit tests; semantically this is pre-tap reservation. */
+    fun acknowledgeDispatched(commandId: Long, atMs: Long): Boolean {
+        val candidate = proposed ?: return false
+        if (candidate.id != commandId) return false
+        return beginDispatch(candidate, atMs)
+    }
+
+    /** Clears a reserved but rejected/ambiguous tap without authorizing retry. */
+    fun abortDispatched(commandId: Long): Boolean {
+        if (pending?.command?.id != commandId) return false
+        cancel()
+        return true
+    }
+
+    /** Used by a scheduler when no accessibility events arrive after a tap. */
+    fun tick(nowMs: Long): FusionNavigationResult {
+        val inFlight = pending ?: return if (goal == null) blocked("no-active-goal")
+            else FusionNavigationResult(FusionNavigationStatus.WAITING_FOR_SCREEN, "awaiting-screen")
+        if (nowMs < inFlight.sentAtMs) return blockedAndCancel("clock-reversed")
+        return if (nowMs - inFlight.sentAtMs >= transitionTimeoutMs)
+            blockedAndCancel("transition-timeout-no-auto-repeat")
+        else FusionNavigationResult(FusionNavigationStatus.WAITING_FOR_TRANSITION, "verify-after-action")
     }
 
     /** Failed/no-such-target click means NO ACTION, not retry another coordinate. */
@@ -124,31 +149,31 @@ internal class FusionNavigationBrain(
 
         val inFlight = pending
         if (inFlight != null) {
-            val command = inFlight.command
+            val cmd = inFlight.command
             if (nowMs < inFlight.sentAtMs) return blockedAndCancel("clock-reversed")
-            if (reading.app != FusionApp.UNKNOWN && reading.app != command.app &&
-                fresh && state.confirmed) {
-                return blockedAndCancel("unexpected-foreground-app")
+            // A confirmed sensitive modal invalidates the entire navigation
+            // instead of allowing the old proposal to linger.
+            if (fresh && (reading.screen == FusionScreen.ORDER_TICKET ||
+                    reading.screen == FusionScreen.AD_DIALOG)) {
+                return blockedAndCancel("sensitive-screen-during-transition")
             }
-            // DO NOT reuse an old pre-dispatch snapshot as a post-tap success.
+            if (fresh && reading.app != cmd.app && reading.app != FusionApp.UNKNOWN)
+                return blockedAndCancel("unexpected-foreground-app")
+
             val verifiedDestination = fresh && state.confirmed &&
                 state.observedAtMs > inFlight.sentAtMs &&
-                reading.app == command.app &&
-                reading.screen == command.expectedScreen
+                state.streakStartedAtMs > inFlight.sentAtMs &&
+                reading.app == cmd.app &&
+                reading.screen == cmd.expectedScreen
             if (verifiedDestination) {
                 pending = null
                 if (reading.screen == currentGoal.destination) {
                     cancel()
                     return FusionNavigationResult(FusionNavigationStatus.ARRIVED, "destination-confirmed")
                 }
-                // A multi-step navigation requires a *new* next() to issue
-                // the subsequent command, still using the confirmed UI state.
                 return planFromConfirmed(currentGoal, state, nowMs)
             }
-            if (nowMs - inFlight.sentAtMs >= transitionTimeoutMs) {
-                return blockedAndCancel("transition-timeout-no-auto-repeat")
-            }
-            return FusionNavigationResult(FusionNavigationStatus.WAITING_FOR_TRANSITION, "verify-after-action")
+            return tick(nowMs)
         }
 
         if (!fresh || !state.confirmed || reading.screen == FusionScreen.UNKNOWN ||
