@@ -117,6 +117,8 @@ internal class FusionScanSession(
 
     fun reports(): List<FusionScanRecord> = records.values.toList()
 
+    fun configuredAssets(): List<String> = instruments.toList()
+
     fun framesFor(symbol: String): List<FusionIndicatorSnapshot> =
         records.values.filter {
             it.target.baseSymbol == symbol.uppercase(Locale.US) &&
