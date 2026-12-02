@@ -43,6 +43,27 @@ jobs:
             sleep $((attempt * 12))
           done
 
+      - name: Ten independent unit-test executions
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p audit-ten-runs
+          for attempt in $(seq 1 10); do
+            echo "Independent execution $attempt/10"
+            gradle :app:testDebugUnitTest --rerun --no-build-cache 2>&1 | tee "audit-ten-runs/run-$attempt.log"
+            test -d app/build/test-results/testDebugUnitTest
+            cp -a app/build/test-results/testDebugUnitTest "audit-ten-runs/results-$attempt"
+            find "audit-ten-runs/results-$attempt" -name 'TEST-*.xml' -print -quit | grep -q .
+          done
+          git ls-files > audit-ten-runs/source-inventory.txt
+      - name: Upload ten-run audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fusion-X8-ten-run-audit
+          path: audit-ten-runs/
+          if-no-files-found: warn
+
       - name: Build Debug APK
         run: gradle assembleDebug
 
