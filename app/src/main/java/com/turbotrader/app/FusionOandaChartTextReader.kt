@@ -14,37 +14,39 @@ internal class FusionOandaChartTextReader(
     private val reader: TextRecognizer,
     private val authorized: () -> Boolean
 ) {
-    fun read(target: FusionScanTarget, prior: FusionState, done: (Boolean)->Unit) {
+    fun read(target: FusionScanTarget, prior: FusionState, done: (FusionAuditChartObservation?)->Unit) {
         val symbol=target.baseSymbol
-        if (!authorized()) { done(false); return }
+        if (!authorized()) { done(null); return }
         capture.capture("com.tradingview.tradingviewapp") { result ->
-            if (result !is FusionWindowCapture.Result.Image) { done(false); return@capture }
+            if (result !is FusionWindowCapture.Result.Image) { done(null); return@capture }
             val bitmap=result.bitmap
-            if (!authorized()) { bitmap.recycle(); done(false); return@capture }
+            if (!authorized()) { bitmap.recycle(); done(null); return@capture }
             try {
                 reader.process(InputImage.fromBitmap(bitmap,0)).addOnCompleteListener(service.mainExecutor) { task ->
-                    val ok=try {
+                    val observation=try {
                         val now=SystemClock.elapsedRealtime()
                         val root=service.rootInActiveWindow
                         if (!authorized() || !task.isSuccessful || root == null ||
                             root.packageName?.toString() != result.packageName || root.windowId != result.windowId ||
                             now-result.capturedAtMs !in 0L..1500L ||
                             !capture.frameRegistry.matchesCapture(FusionCapturedFrame(result.frameId,
-                                result.packageName,result.windowId,result.capturedAtMs),now)) false
+                                result.packageName,result.windowId,result.capturedAtMs),now)) null
                         else {
                             val lines=task.result.textBlocks.flatMap { it.lines }.map { it.text }
                             val candidate=FusionChartTextProbe.read(symbol,lines)
-                            candidate != null && candidate.header.timeframe == target.timeframe &&
+                            if (candidate != null && candidate.header.timeframe == target.timeframe &&
                                 FusionSameFrameUiEvidence.confirm(prior,
-                                FusionEvidence(result.packageName,lines),
-                                target,result.frameId,
-                                result.capturedAtMs,now,setOf(symbol)) != null
+                                    FusionEvidence(result.packageName,lines),target,result.frameId,
+                                    result.capturedAtMs,now,setOf(symbol)) != null)
+                                FusionAuditChartObservation(target,result.frameId,result.capturedAtMs,
+                                    FusionIndicatorAuditText.read(lines))
+                            else null
                         }
-                    } catch (_: RuntimeException) { false }
+                    } catch (_: RuntimeException) { null }
                     finally { bitmap.recycle() }
-                    done(ok)
+                    done(observation)
                 }
-            } catch (_: RuntimeException) { bitmap.recycle(); done(false) }
+            } catch (_: RuntimeException) { bitmap.recycle(); done(null) }
         }
     }
 }
