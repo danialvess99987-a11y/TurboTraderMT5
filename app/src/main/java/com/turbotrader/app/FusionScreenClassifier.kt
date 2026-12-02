@@ -191,7 +191,8 @@ internal class FusionUiTracker(
         streak = 0
     }
 
-    fun observe(evidence: FusionEvidence, atMs: Long): FusionState {
+    /** Supply frameId ONLY when evidence was read from that exact screenshot. */
+    fun observe(evidence: FusionEvidence, atMs: Long, frameId: Long? = null): FusionState {
         val current = FusionScreenClassifier.classify(evidence, knownSymbols)
         val last = previous
         val same = last != null && current.app == last.app &&
@@ -212,7 +213,8 @@ internal class FusionUiTracker(
                 current.confidence >= 80,
             observedAtMs = atMs,
             consecutiveMatches = streak,
-            streakStartedAtMs = firstAt
+            streakStartedAtMs = firstAt,
+            frameId = frameId
         )
     }
 }

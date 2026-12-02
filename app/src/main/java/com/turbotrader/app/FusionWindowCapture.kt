@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityWindowInfo
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Android 14+ window-only visual capture. The specified TradingView or MT5
@@ -28,7 +29,10 @@ internal class FusionWindowCapture(private val service: AccessibilityService) {
             val bitmap: Bitmap,
             val windowBoundsOnScreen: Rect,
             val windowId: Int,
-            val capturedAtMs: Long
+            val capturedAtMs: Long,
+            /** Generated only on a successful real target-window capture. */
+            val frameId: Long,
+            val packageName: String
         ) : Result()
 
         data class Failure(
@@ -51,6 +55,8 @@ internal class FusionWindowCapture(private val service: AccessibilityService) {
 
     private val inFlight = AtomicBoolean(false)
     private val mainHandler = Handler(Looper.getMainLooper())
+    /** Registered exclusively from successful Android target-window captures. */
+    val frameRegistry = FusionWindowFrameRegistry()
 
     /** Captures one explicitly identified target package; no generic screen scrape. */
     fun capture(
@@ -142,8 +148,26 @@ internal class FusionWindowCapture(private val service: AccessibilityService) {
                             callback(Result.Failure(Cause.EMPTY_BITMAP))
                         } else {
                             // Caller owns bitmap and must recycle it after analysis.
-                            callback(Result.Image(image, Rect(rect), window.id,
-                                SystemClock.uptimeMillis()))
+                            val captureTime = SystemClock.elapsedRealtime()
+                            val id = CAPTURE_FRAME_SEQUENCE.incrementAndGet()
+                            if (!frameRegistry.register(FusionCapturedFrame(
+                                frameId = id,
+                                packageName = expectedPackage,
+                                windowId = window.id,
+                                capturedAtMs = captureTime
+                            ))) {
+                                image.recycle()
+                                callback(Result.Failure(Cause.SCREENSHOT_FAILED))
+                                return
+                            }
+                            callback(Result.Image(
+                                bitmap = image,
+                                windowBoundsOnScreen = Rect(rect),
+                                windowId = window.id,
+                                capturedAtMs = captureTime,
+                                frameId = id,
+                                packageName = expectedPackage
+                            ))
                         }
                     }
 
@@ -181,5 +205,7 @@ internal class FusionWindowCapture(private val service: AccessibilityService) {
         private const val TRADING_VIEW = "com.tradingview.tradingviewapp"
         private const val META_TRADER_5 = "net.metaquotes.metatrader5"
         private const val TIMEOUT_MS = 3_000L
+        /** Monotonic within this Android process; old frames never reused. */
+        private val CAPTURE_FRAME_SEQUENCE = AtomicLong(0L)
     }
 }
