@@ -288,21 +288,39 @@ class Mt5AccessibilityService : AccessibilityService() {
         val lease = captureLease.begin(android.os.SystemClock.elapsedRealtime(),
             FusionCaptureLease.Owner.DIAGNOSTIC) ?: run { callback(false); return }
         fusionDiagnosticBusy = true
+        val completion = FusionDiagnosticCompletion()
+        fun canAccept(): Boolean = completion.isAccepting() &&
+            captureLease.isCurrent(lease) && generation == fusionDiagnosticGeneration &&
+            !isTurboRunning
+        // The deadline reports failure, but never recycles an image still used
+        // by ML Kit or pretends that a physical operation has completed.
+        val watchdog = Runnable {
+            if (captureLease.isCurrent(lease) && completion.timeout()) {
+                captureLease.endDiagnosticMode()
+                fusionUiStatus = "Fusion X8: OCR timeout — resurs bo'shashi kutilmoqda"
+                callback(false)
+            }
+        }
+        uiHandler.postDelayed(watchdog, 5_000L)
         fun finish(ok: Boolean) {
+            val accepted = ok && canAccept()
+            val notify = completion.drained()
+            uiHandler.removeCallbacks(watchdog)
             if (!captureLease.finish(lease)) return
             fusionDiagnosticBusy = false
-            callback(ok && generation == fusionDiagnosticGeneration && !isTurboRunning)
+            if (notify) callback(accepted)
         }
         fusionCapture.capture("com.tradingview.tradingviewapp") { result ->
             if (result !is FusionWindowCapture.Result.Image) { finish(false); return@capture }
             try {
-                if (!captureLease.isCurrent(lease) || generation != fusionDiagnosticGeneration || isTurboRunning) {
+                if (!canAccept()) {
                     finish(false)
                 } else {
                     val reader = fusionDiagnosticRecognizer ?: TextRecognition.getClient(
                         TextRecognizerOptions.DEFAULT_OPTIONS).also { fusionDiagnosticRecognizer = it }
                     FusionChartOcrCoordinator(reader,mainExecutor,pipeline).read(
-                        result,header,legend,prior,periods,symbols,::finish)
+                        result,header,legend,prior,periods,symbols,
+                        callback = ::finish, canAccept = ::canAccept)
                 }
             } catch (_: RuntimeException) { finish(false) }
             finally { result.bitmap.recycle() }
