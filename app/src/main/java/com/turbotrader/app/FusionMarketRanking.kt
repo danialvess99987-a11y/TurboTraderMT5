@@ -1,10 +1,6 @@
 package com.turbotrader.app
 
 import java.util.Locale
-import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.min
-
 /**
  * Read-only opportunity comparison. NOT a feed connector, trading signal
  * authority, or order executor. Every input must come from a separately
@@ -16,7 +12,7 @@ internal enum class FusionTradeSide { BUY, SELL, NONE }
 internal enum class FusionDataStatus {
     READY, SYMBOL_NOT_CONFIGURED, BROKER_SYMBOL_UNKNOWN, BAD_QUOTE,
     QUOTE_STALE, MISSING_TIMEFRAME, INDICATORS_STALE, BAD_INDICATORS,
-    NO_ALIGNED_TREND
+    NO_ALIGNED_TREND, NO_MARKET_READING, AMBIGUOUS_READINGS
 }
 internal data class FusionIndicatorSnapshot(
     val timeframe: String,
@@ -84,15 +80,19 @@ internal object FusionMarketRanking {
         val observed = readings.groupBy { it.baseSymbol.uppercase(Locale.US) }
         return userSymbols.map { symbol ->
             val versions = observed[symbol].orEmpty()
-            // Multiple conflicting sources are not silently fused: freshest
-            // record is evaluated, and its source is displayed in every result.
-            val newest = versions.maxByOrNull { it.quoteAsOfMs }
-            if (newest == null) {
-                FusionAssetAssessment(
-                    symbol, "", FusionDataStatus.MISSING_TIMEFRAME,
+            // Do NOT silently pick the newest of conflicting readings:
+            // identical symbol from two sources is an ambiguous market state.
+            when (versions.size) {
+                0 -> FusionAssetAssessment(
+                    symbol, "", FusionDataStatus.NO_MARKET_READING,
                     FusionTradeSide.NONE, 0, null, "", "no-market-reading"
                 )
-            } else assess(newest, symbol, allowedMt5, nowMs, settings)
+                1 -> assess(versions.single(), symbol, allowedMt5, nowMs, settings)
+                else -> FusionAssetAssessment(
+                    symbol, "", FusionDataStatus.AMBIGUOUS_READINGS,
+                    FusionTradeSide.NONE, 0, null, "", "duplicate-or-conflicting-readings"
+                )
+            }
         }.sortedWith(
             compareByDescending<FusionAssetAssessment> { it.hasUsableEvidence }
                 .thenByDescending { it.score }.thenBy { it.baseSymbol }
