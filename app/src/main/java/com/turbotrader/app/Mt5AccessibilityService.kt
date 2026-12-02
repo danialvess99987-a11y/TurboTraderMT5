@@ -151,6 +151,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         scannerJob = serviceScope.launch {
             while (isActive) {
                 val now = System.currentTimeMillis()
+                if (isTurboRunning) captureLease.endDiagnosticMode()
                 if (captureLease.expire(android.os.SystemClock.elapsedRealtime(),3_500L)) {
                     if (closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE) {
                         FloatingOverlayService.setXRayMode(false)
@@ -198,6 +199,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                                        brokerMapping: Map<String,String>): Boolean {
         if (Looper.myLooper() != Looper.getMainLooper() ||
             isTurboRunning || fusionDiagnosticBusy || symbols.none { it.isNotBlank() }) return false
+        if (!captureLease.beginDiagnosticMode()) return false
         fusionDiagnosticGeneration++
         fusionDiagnosticNavigation.cancel()
         fusionCapture.frameRegistry.invalidateAll()
@@ -213,6 +215,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         fusionDiagnostic?.pause()
         fusionDiagnostic = null
         fusionCapture.frameRegistry.invalidateAll()
+        captureLease.endDiagnosticMode()
     }
 
     internal fun fusionDiagnosticProgress(): FusionScanProgress? = fusionDiagnostic?.progress()
@@ -282,15 +285,18 @@ class Mt5AccessibilityService : AccessibilityService() {
         val prior = fusionObserver.latest ?: run { callback(false); return }
         val generation = fusionDiagnosticGeneration
         val symbols = fusionDiagnosticSymbols
+        val lease = captureLease.begin(android.os.SystemClock.elapsedRealtime(),
+            FusionCaptureLease.Owner.DIAGNOSTIC) ?: run { callback(false); return }
         fusionDiagnosticBusy = true
         fun finish(ok: Boolean) {
+            if (!captureLease.finish(lease)) return
             fusionDiagnosticBusy = false
             callback(ok && generation == fusionDiagnosticGeneration && !isTurboRunning)
         }
         fusionCapture.capture("com.tradingview.tradingviewapp") { result ->
             if (result !is FusionWindowCapture.Result.Image) { finish(false); return@capture }
             try {
-                if (generation != fusionDiagnosticGeneration || isTurboRunning) {
+                if (!captureLease.isCurrent(lease) || generation != fusionDiagnosticGeneration || isTurboRunning) {
                     finish(false)
                 } else {
                     val reader = fusionDiagnosticRecognizer ?: TextRecognition.getClient(
@@ -373,6 +379,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                     cycle.phase == FusionDiagnosticCycle.Phase.FAILED) {
                     fusionCycleTick = null
                     fusionCycle = null
+                    captureLease.endDiagnosticMode()
                     return
                 }
                 uiHandler.postDelayed(this,400L)
