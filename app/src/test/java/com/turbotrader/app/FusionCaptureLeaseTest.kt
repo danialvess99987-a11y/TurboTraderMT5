@@ -79,4 +79,48 @@ class FusionCaptureLeaseTest {
         assertFalse(lease.finishWith(token) { updates++ })
         assertEquals(1, updates)
     }
+    @Test fun diagnosticReservationRequiresIdleAndExcludesLegacy() {
+        val lease = FusionCaptureLease()
+        val old = lease.begin(100L)!!
+        assertFalse(lease.beginDiagnosticMode())
+        assertTrue(lease.finish(old))
+        assertTrue(lease.beginDiagnosticMode())
+        assertFalse(lease.beginDiagnosticMode())
+        assertNull(lease.begin(101L))
+        val diagnostic = lease.begin(102L, FusionCaptureLease.Owner.DIAGNOSTIC)!!
+        assertNull(lease.begin(103L, FusionCaptureLease.Owner.DIAGNOSTIC))
+        assertFalse(lease.expire(10000L,3500L))
+        assertTrue(lease.isCurrent(diagnostic))
+    }
+
+    @Test fun modeHandoffWaitsForDiagnosticCompletion() {
+        val lease = FusionCaptureLease()
+        assertTrue(lease.beginDiagnosticMode())
+        val diagnostic = lease.begin(100L, FusionCaptureLease.Owner.DIAGNOSTIC)!!
+        lease.endDiagnosticMode()
+        assertNull(lease.begin(101L))
+        assertTrue(lease.finish(diagnostic))
+        assertNull(lease.begin(102L, FusionCaptureLease.Owner.DIAGNOSTIC))
+        val legacy = lease.begin(103L)!!
+        assertFalse(lease.finish(diagnostic))
+        assertTrue(lease.isCurrent(legacy))
+    }
+
+    @Test fun destructionInvalidatesDiagnosticReservation() {
+        val lease = FusionCaptureLease()
+        assertTrue(lease.beginDiagnosticMode())
+        val diagnostic = lease.begin(100L, FusionCaptureLease.Owner.DIAGNOSTIC)!!
+        lease.invalidate()
+        assertFalse(lease.finish(diagnostic))
+        assertNotNull(lease.begin(101L))
+    }
+
+    @Test fun completedDiagnosticFrameDoesNotEndSession() {
+        val lease = FusionCaptureLease()
+        assertTrue(lease.beginDiagnosticMode())
+        val diagnostic = lease.begin(100L, FusionCaptureLease.Owner.DIAGNOSTIC)!!
+        assertTrue(lease.finish(diagnostic))
+        assertNull(lease.begin(101L))
+        assertNotNull(lease.begin(102L, FusionCaptureLease.Owner.DIAGNOSTIC))
+    }
 }
