@@ -47,4 +47,36 @@ class FusionCaptureLeaseTest {
         assertFalse(lease.expire(3600L,3500L))
         assertTrue(lease.isCurrent(first))
     }
+    @Test fun staleFailureCannotMutateOrReleaseNewGeneration() {
+        val lease = FusionCaptureLease()
+        val old = lease.begin(100L)!!
+        assertTrue(lease.expire(3601L,3500L))
+        val next = lease.begin(3602L)!!
+        var updates = 0
+        assertFalse(lease.finishWith(old) { updates++ })
+        assertTrue(lease.isCurrent(next))
+        assertEquals(0, updates)
+        assertTrue(lease.finishWith(next) { updates++ })
+        assertEquals(1, updates)
+        assertFalse(lease.isCurrent(next))
+    }
+
+    @Test fun failingFinalMutationStillReleasesOwner() {
+        val lease = FusionCaptureLease()
+        val token = lease.begin(100L)!!
+        try {
+            lease.finishWith(token) { throw IllegalStateException("test") }
+            fail("expected exception")
+        } catch (_: IllegalStateException) {}
+        assertNotNull(lease.begin(101L))
+    }
+
+    @Test fun duplicateFinalCallbackCannotMutateTwice() {
+        val lease = FusionCaptureLease()
+        val token = lease.begin(100L)!!
+        var updates = 0
+        assertTrue(lease.finishWith(token) { updates++ })
+        assertFalse(lease.finishWith(token) { updates++ })
+        assertEquals(1, updates)
+    }
 }
