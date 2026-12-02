@@ -1025,6 +1025,16 @@ class Mt5AccessibilityService : AccessibilityService() {
         val visibleText = "$nodeText $fullOcr"
         val topHeaderText = nodes.filter { it.rect.top < (h * 0.13).toInt() }.joinToString(" ") { it.upper }
 
+        // Exact independent Trade header and Positions row override weak
+        // legacy history/dropdown heuristics on the user-observed UI.
+        val tradeHeader = nodes.any { it.rect.top < h*0.14 &&
+            FusionCloseEvidence.isTradeTitle(it.text) } ||
+            boxes.any { it.rect.top < h*0.14 && FusionCloseEvidence.isTradeTitle(it.text) }
+        val positionsHeader = nodes.any { it.rect.top in (h*0.18).toInt()..(h*0.65).toInt() &&
+            FusionCloseEvidence.isPositionsTitle(it.text) } ||
+            boxes.any { it.rect.top in (h*0.18).toInt()..(h*0.65).toInt() &&
+                FusionCloseEvidence.isPositionsTitle(it.text) }
+
         val hasBulkMenu = nodes.any {
             listOf("ГРУППОВЫЕ", "ЗАКРЫТЬ ВСЕ", "BULK OPERATIONS", "CLOSE ALL").any { k -> it.upper.contains(k) }
         } || boxes.any {
@@ -1032,6 +1042,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 listOf("ГРУППОВЫЕ", "ЗАКРЫТЬ ВСЕ", "BULK OPERATIONS", "CLOSE ALL").any { k -> it.upper.contains(k) }
         }
         if (hasBulkMenu) return Mt5Screen.BULK_MENU
+        if (tradeHeader && positionsHeader) return Mt5Screen.TRADE
 
         if (listOf("НОВЫЙ ОРДЕР", "NEW ORDER", "ИЗМЕНИТЬ ПОЗИЦ", "MODIFY POS", "ИСПОЛНЕНИЕ ПО РЫНКУ", "MARKET EXECUTION", "SELL BY MARKET", "BUY BY MARKET")
                 .any { visibleText.contains(it) }) {
@@ -1136,6 +1147,23 @@ class Mt5AccessibilityService : AccessibilityService() {
             if (targetSwitchBase.isNotEmpty()) unavailableBases[targetSwitchBase] = System.currentTimeMillis() + 300_000L
             lastSwitchAttemptTime = System.currentTimeMillis()
             resetSwitch()
+        }
+        // Account loss monitoring takes priority over an asset switch.
+        // A signed badge only starts the Trade verification path.
+        if (isTurboRunning && autoCloseEnabled &&
+            rootInActiveWindow?.packageName?.toString()=="net.metaquotes.metatrader5" &&
+            (screen==Mt5Screen.CHART || screen==Mt5Screen.TRADE)) {
+            val riskPnl=if (screen==Mt5Screen.TRADE)
+                readVerifiedTradePnl(bmp,scale,nodes,boxes,emptyList(),h)
+            else readSignedChartBadge(nodes,boxes,w,h)
+            if (riskPnl!=null && riskPnl<=-totalTargetSl()) {
+                resetSwitch()
+                startClose("SL",riskPnl,if (screen==Mt5Screen.TRADE)
+                    CloseStage.TAP_BULK_DOTS else CloseStage.TO_TRADE)
+                needXRayNextScan=true
+                runStrictBulkClose(bmp,scale,nodes,boxes,full,w,h,screen)
+                return
+            }
         }
         if (isTurboRunning && switchStage != SwitchStage.IDLE) {
             needXRayNextScan = true
@@ -1726,12 +1754,12 @@ class Mt5AccessibilityService : AccessibilityService() {
         bmp: Bitmap, scale: Float, nodes: List<NodeInfo>, boxes: List<OcrBox>, positions: List<PosRow>, h: Int
     ): Double? {
         // A visible subset of positions is not an account-wide total.
-        val headers = boxes.filter { it.rect.top < (h * 0.14).toInt() && it.upper.contains("USD") }.map {
-            FusionCloseEvidence.usdTotal(it.text,detectRectTextColor(bmp,it.rect,scale).name)
-        } + nodes.filter { it.rect.top < (h * 0.14).toInt() && it.upper.contains("USD") }.map {
-            FusionCloseEvidence.usdTotal(it.text,detectRectTextColor(bmp,it.rect,scale).name)
-        }
-        return headers.filterNotNull().distinct().singleOrNull()
+        val frame = boxes.filter { it.rect.top < (h * 0.14).toInt() && it.upper.contains("USD") }
+            .mapNotNull { FusionCloseEvidence.usdTotal(it.text,detectRectTextColor(bmp,it.rect,scale).name) }.distinct()
+        if (frame.isNotEmpty()) return frame.singleOrNull()
+        return nodes.filter { it.rect.top < (h * 0.14).toInt() && it.upper.contains("USD") }
+            .mapNotNull { FusionCloseEvidence.usdTotal(it.text,detectRectTextColor(bmp,it.rect,scale).name) }
+            .distinct().singleOrNull()
     }
 
     private fun extractLotValue(nodes: List<NodeInfo>, boxes: List<OcrBox>, w: Int, barTop: Int, barBot: Int): Double {
@@ -1998,12 +2026,10 @@ class Mt5AccessibilityService : AccessibilityService() {
 
     private fun clickCloseAllByOcr(boxes: List<OcrBox>, w: Int, h: Int): Boolean {
         if (!isTurboRunning) return false
-        val btn = boxes.filter {
-            it.rect.top in (h * 0.75).toInt()..(h * 0.88).toInt() &&
-                it.rect.centerX() < w * 0.70 &&
-                FusionCloseEvidence.exactCloseAll(it.text)
-        }.singleOrNull() ?: return false
-        return tap(btn.rect.centerX().toFloat(), btn.rect.centerY().toFloat())
+        val bounds = FusionCloseEvidence.closeAllBounds(boxes.map {
+            FusionLocatedText(it.text,FusionScreenRect(it.rect.left,it.rect.top,it.rect.right,it.rect.bottom))
+        },w,h) ?: return false
+        return tap((bounds.left+bounds.right)/2f,(bounds.top+bounds.bottom)/2f)
     }
 
     private fun scanPositions(bmp: Bitmap, scale: Float, nodes: List<NodeInfo>, boxes: List<OcrBox>, w: Int, h: Int): List<PosRow> {
@@ -2025,6 +2051,19 @@ class Mt5AccessibilityService : AccessibilityService() {
                     }
                 }
             }
+    }
+
+    private fun readSignedChartBadge(nodes: List<NodeInfo>,boxes: List<OcrBox>,w: Int,h: Int): Double? {
+        fun inBadge(r: Rect)=r.centerX() in (w*0.40).toInt()..(w*0.60).toInt() &&
+            r.top>=h*0.84 && r.bottom<=h*0.96
+        val frame=boxes.filter { inBadge(it.rect) }.mapNotNull {
+            FusionCloseEvidence.signedBadge(it.text)
+        }.distinct()
+        // Do not combine OCR and a later Accessibility observation as if atomic.
+        if (frame.isNotEmpty()) return frame.singleOrNull()
+        return nodes.filter { inBadge(it.rect) }.mapNotNull {
+            FusionCloseEvidence.signedBadge(it.text)
+        }.distinct().singleOrNull()
     }
 
     private fun extractChartPnlStrict(
