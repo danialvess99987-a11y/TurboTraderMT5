@@ -45,7 +45,7 @@ internal object FusionSemanticControl {
             "quotes", "котировки", "kotirovkalar"
         ),
         FusionNavigationAction.OPEN_POSITIONS_TAB to setOf(
-            "trade", "trading", "торговля", "savdo"
+            "positions", "open positions", "позиции", "pozitsiyalar"
         ),
         FusionNavigationAction.NAVIGATE_UP to setOf(
             "navigate up", "back", "назад", "orqaga"
@@ -61,6 +61,21 @@ internal object FusionSemanticControl {
         FusionNavigationAction.OPEN_POSITIONS_TAB to setOf("tab trade", "nav trade"),
         FusionNavigationAction.NAVIGATE_UP to setOf("nav back", "navigate up")
     )
+
+    /** Match labels before querying potentially expensive Accessibility parents. */
+    fun labelMatches(
+        action: FusionNavigationAction,
+        text: String?,
+        description: String?,
+        resourceId: String?
+    ): Boolean = matches(action, FusionControlCandidate(
+        text = text,
+        contentDescription = description,
+        viewId = resourceId,
+        clickable = true,
+        enabled = true,
+        visible = true
+    ))
 
     fun matches(action: FusionNavigationAction, candidate: FusionControlCandidate): Boolean {
         if (!candidate.clickable || !candidate.enabled || !candidate.visible) return false

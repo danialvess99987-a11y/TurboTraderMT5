@@ -7,11 +7,11 @@ import android.view.accessibility.AccessibilityNodeInfo
 import java.util.ArrayDeque
 
 /**
- * Activates uniquely matched UI navigation controls only after an explicitly
- * requested FusionNavigationBrain command and a verified current screen.
+ * Conservative semantic UI navigation only. No order/position modification,
+ * broker login, password handling, demo/real branching, or hidden quotas.
  *
- * No automated trading order functions exist in this class. The app's existing
- * order execution code is NOT connected to this navigator.
+ * PRE-COMMIT SAFETY: classifies the fresh foreground node tree and reserves
+ * the exact command BEFORE performing ACTION_CLICK.
  */
 internal class FusionSemanticNavigationExecutor(
     private val service: AccessibilityService,
@@ -22,23 +22,27 @@ internal class FusionSemanticNavigationExecutor(
         NO_UNIQUE_CONTROL, ACCESSIBILITY_REJECTED
     }
 
+    private data class Snapshot(
+        val evidence: FusionEvidence,
+        val controls: List<AccessibilityNodeInfo>
+    )
+
     fun dispatch(
         command: FusionNavigationCommand,
         state: FusionState,
-        nowMs: Long = SystemClock.uptimeMillis()
+        nowMs: Long = SystemClock.elapsedRealtime()
     ): Outcome {
         if (Looper.myLooper() != Looper.getMainLooper()) return Outcome.WRONG_THREAD
         if (!brain.isCurrentProposal(command)) return Outcome.STALE_PROPOSAL
-
         if (!state.confirmed || state.reading.confidence < 80 ||
             state.reading.app != command.app ||
             state.reading.screen != command.sourceScreen ||
-            state.observedAtMs < 0L || nowMs < state.observedAtMs ||
-            nowMs - state.observedAtMs > 1_000L) {
+            state.observedAtMs < 0 || nowMs < state.observedAtMs ||
+            nowMs - state.observedAtMs > MAX_EVIDENCE_AGE_MS) {
             brain.rejectDispatch(command.id)
             return Outcome.UNCONFIRMED_SCREEN
         }
-        val expectedPackage = when (command.app) {
+        val pkg = when (command.app) {
             FusionApp.TRADING_VIEW -> "com.tradingview.tradingviewapp"
             FusionApp.META_TRADER_5 -> "net.metaquotes.metatrader5"
             FusionApp.UNKNOWN -> {
@@ -47,81 +51,105 @@ internal class FusionSemanticNavigationExecutor(
             }
         }
 
-        return try {
-            // Never click a cached node. Obtain a fresh root from the actual
-            // foreground app and reject an unrelated floating/system window.
+        var reserved = false
+        try {
+            // The caller's previous evidence is not enough. A newly opened MT5
+            // order ticket can have the same package as the chart.
             val root = service.rootInActiveWindow
-            if (root == null || root.packageName?.toString() != expectedPackage) {
+            if (root == null || root.packageName?.toString() != pkg) {
                 brain.rejectDispatch(command.id)
                 return Outcome.DIFFERENT_APP
             }
-            val controls = locateControls(root, command.action)
-            if (controls.size != 1) {
+            val fresh = scan(root, pkg, command.action)
+            if (fresh == null || fresh.evidence.truncated) {
                 brain.rejectDispatch(command.id)
                 return Outcome.NO_UNIQUE_CONTROL
             }
-            val clickable = controls.single()
-            if (!clickable.isEnabled || !clickable.isVisibleToUser ||
-                !clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            val classified = FusionScreenClassifier.classify(fresh.evidence)
+            if (classified.confidence < 80 || classified.app != command.app ||
+                classified.screen != command.sourceScreen ||
+                classified.symbol != state.reading.symbol) {
                 brain.rejectDispatch(command.id)
+                return Outcome.UNCONFIRMED_SCREEN
+            }
+            if (fresh.controls.size != 1) {
+                brain.rejectDispatch(command.id)
+                return Outcome.NO_UNIQUE_CONTROL
+            }
+
+            val target = fresh.controls.single()
+            if (!target.isVisibleToUser || !target.isEnabled || !target.isClickable) {
+                brain.rejectDispatch(command.id)
+                return Outcome.NO_UNIQUE_CONTROL
+            }
+
+            // An action can change state synchronously. Reserve FIRST, then tap.
+            if (!brain.beginDispatch(command, nowMs)) return Outcome.STALE_PROPOSAL
+            reserved = true
+            val ok = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (!ok) {
+                brain.abortDispatched(command.id)
                 return Outcome.ACCESSIBILITY_REJECTED
             }
-            // The actual result is NOT assumed. Verify destination via new
-            // Accessibility events after the dispatched tap.
-            if (!brain.acknowledgeDispatched(command.id, SystemClock.uptimeMillis())) {
-                return Outcome.ACCESSIBILITY_REJECTED
-            }
-            Outcome.SENT
+            return Outcome.SENT
         } catch (_: RuntimeException) {
-            brain.rejectDispatch(command.id)
-            Outcome.ACCESSIBILITY_REJECTED
+            if (reserved) brain.abortDispatched(command.id)
+            else brain.rejectDispatch(command.id)
+            return Outcome.ACCESSIBILITY_REJECTED
         }
     }
 
-    private fun locateControls(
+    private fun scan(
         root: AccessibilityNodeInfo,
+        packageName: String,
         action: FusionNavigationAction
-    ): List<AccessibilityNodeInfo> {
+    ): Snapshot? {
         val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
-        val unique = LinkedHashSet<AccessibilityNodeInfo>()
+        val matchedControls = LinkedHashSet<AccessibilityNodeInfo>()
+        val texts = ArrayList<String>()
+        val viewIds = ArrayList<String>()
         queue.add(root to 0)
         val started = SystemClock.elapsedRealtimeNanos()
         var count = 0
+        var incomplete = false
 
-        while (queue.isNotEmpty() && count < MAX_NODES &&
-            SystemClock.elapsedRealtimeNanos() - started < MAX_SCAN_NANOS) {
+        while (queue.isNotEmpty()) {
+            if (count >= MAX_NODES ||
+                SystemClock.elapsedRealtimeNanos() - started >= MAX_SCAN_NANOS) {
+                incomplete = true
+                break
+            }
             val (node, depth) = queue.removeFirst()
             count++
-            // Text may be in the non-clickable child; choose nearest clickable
-            // ancestor only if it is visible and enabled.
-            val clickable = findClickableAncestor(node)
-            if (clickable != null &&
-                FusionSemanticControl.matches(action, FusionControlCandidate(
-                    text = if (node.isPassword) null else node.text?.toString(),
-                    contentDescription = if (node.isPassword) null
-                        else node.contentDescription?.toString(),
-                    viewId = node.viewIdResourceName,
-                    clickable = true,
-                    enabled = clickable.isEnabled,
-                    visible = clickable.isVisibleToUser
-                ))) {
-                unique.add(clickable)
+            val id = node.viewIdResourceName
+            val safeText = if (!node.isPassword && !node.isEditable) node.text?.toString() else null
+            val safeDescription = if (!node.isPassword && !node.isEditable)
+                node.contentDescription?.toString() else null
+            if (!safeText.isNullOrBlank()) texts.add(safeText.take(100))
+            if (!safeDescription.isNullOrBlank()) texts.add(safeDescription.take(100))
+            if (!id.isNullOrBlank()) viewIds.add(id.take(110))
+
+            // Only a MATCHED label needs parent IPC, not every node in the tree.
+            if (FusionSemanticControl.labelMatches(action, safeText, safeDescription, id)) {
+                findClickableAncestor(node)?.let { matchedControls.add(it) }
             }
-            if (depth < MAX_DEPTH) {
-                for (i in 0 until node.childCount.coerceAtMost(MAX_CHILDREN)) {
-                    try {
-                        node.getChild(i)?.let { queue.addLast(it to depth + 1) }
-                    } catch (_: RuntimeException) {
-                        // Never substitute a coordinate for a missing node.
-                        return emptyList()
-                    }
-                }
+            val children = node.childCount
+            if (depth >= MAX_DEPTH) {
+                if (children > 0) incomplete = true
+                continue
+            }
+            if (children > MAX_CHILDREN) incomplete = true
+            for (i in 0 until children.coerceAtMost(MAX_CHILDREN)) {
+                node.getChild(i)?.let { queue.addLast(it to depth + 1) }
             }
         }
-
-        // Truncation makes uniqueness unprovable: NEVER click.
-        if (queue.isNotEmpty() || count >= MAX_NODES) return emptyList()
-        return unique.toList()
+        if (incomplete || queue.isNotEmpty()) return null
+        return Snapshot(FusionEvidence(
+            packageName = packageName,
+            texts = texts,
+            viewIds = viewIds,
+            truncated = false
+        ), matchedControls.toList())
     }
 
     private fun findClickableAncestor(source: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -139,5 +167,6 @@ internal class FusionSemanticNavigationExecutor(
         private const val MAX_DEPTH = 12
         private const val MAX_CHILDREN = 32
         private const val MAX_SCAN_NANOS = 18_000_000L
+        private const val MAX_EVIDENCE_AGE_MS = 1_000L
     }
 }

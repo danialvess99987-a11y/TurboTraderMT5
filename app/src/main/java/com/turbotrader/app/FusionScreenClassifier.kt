@@ -2,7 +2,7 @@ package com.turbotrader.app
 
 import java.util.Locale
 
-/** Read-only Android-independent evidence interpretation. Never an order authorizer. */
+/** Observations are UI evidence, never authorization to submit a trade. */
 internal enum class FusionApp { TRADING_VIEW, META_TRADER_5, UNKNOWN }
 internal enum class FusionScreen {
     CHART, WATCHLIST, SYMBOL_SEARCH, INDICATORS, SETTINGS,
@@ -26,20 +26,22 @@ internal data class FusionState(
     val reading: FusionReading,
     val confirmed: Boolean,
     val observedAtMs: Long,
-    val consecutiveMatches: Int
+    val consecutiveMatches: Int,
+    /** Timestamp of the FIRST matching observation, for post-tap verification. */
+    val streakStartedAtMs: Long = observedAtMs
 )
 
 internal object FusionScreenClassifier {
     private const val TV_PACKAGE = "com.tradingview.tradingviewapp"
     private const val MT5_PACKAGE = "net.metaquotes.metatrader5"
 
+    /** Existing eight are user project defaults, NOT licensing/volume restrictions. */
     val DEFAULT_SYMBOLS = linkedSetOf(
         "BTCUSD", "ETHBTC", "XAUUSD", "USOIL",
         "XAGUSD", "EURUSD", "USDJPY", "GBPUSD"
     )
-
     private val wordRegex = Regex("[\\p{L}\\p{N}]+")
-    private fun words(value: String): List<String> =
+    private fun tokens(value: String): List<String> =
         wordRegex.findAll(value.lowercase(Locale.ROOT)).map { it.value }.toList()
 
     fun classify(
@@ -51,105 +53,108 @@ internal object FusionScreenClassifier {
             MT5_PACKAGE -> FusionApp.META_TRADER_5
             else -> FusionApp.UNKNOWN
         }
-        if (app == FusionApp.UNKNOWN) {
+        if (app == FusionApp.UNKNOWN)
             return FusionReading(app, FusionScreen.UNKNOWN, 0, "unrecognized-package")
-        }
 
-        // Strip the app package from view IDs. Never match "trade" in "metatrader5".
-        val entries = (evidence.texts.take(200) +
-            evidence.viewIds.take(200).map {
-                it.substringAfter(":id/", it).substringAfterLast('/')
-                    .replace('_', ' ').replace('-', ' ')
-            }).map(::words)
-        val allWords = entries.flatten().toSet()
-        fun hasToken(vararg candidates: String) = candidates.any { it in allWords }
-        fun hasPhrase(phrase: String): Boolean {
-            val needle = words(phrase)
-            if (needle.isEmpty()) return false
-            return entries.any { entry ->
-                entry.size >= needle.size &&
-                    entry.windowed(needle.size).any { it == needle }
+        val entries = (evidence.texts.take(200) + evidence.viewIds.take(200).map {
+            it.substringAfter(":id/", it).substringAfterLast('/')
+                .replace('_', ' ').replace('-', ' ')
+        }).map(::tokens)
+        val tokenSet = entries.flatten().toSet()
+        fun has(vararg choices: String) = choices.any { it in tokenSet }
+        fun phrase(value: String): Boolean {
+            val t = tokens(value)
+            return t.isNotEmpty() && entries.any { e ->
+                e.size >= t.size && e.windowed(t.size).any { it == t }
             }
         }
-        fun hasAnyPhrase(vararg phrases: String) = phrases.any(::hasPhrase)
+        fun anyPhrase(vararg p: String) = p.any(::phrase)
 
-        // Extract the actual active symbol; it is part of the UI-state identity.
-        // Suffixes like XAUUSDm are supported, but arbitrary words are not.
-        val bases = knownSymbols.map { it.uppercase(Locale.US) }.sortedByDescending { it.length }
-        val symbol = entries.flatten().firstNotNullOfOrNull { token ->
-            val upper = token.uppercase(Locale.US)
-            bases.firstOrNull { base ->
-                upper == base ||
-                    (upper.startsWith(base) &&
-                        upper.length - base.length in 1..3 &&
-                        upper.drop(base.length).all { it.isLetterOrDigit() })
+        // Exact symbols or well-known broker suffixes only. BTCUSDT must NOT
+        // become BTCUSD, and a multi-symbol list has no verified active symbol.
+        val normalizedBases = knownSymbols.map { it.uppercase(Locale.US) }
+        val seen = linkedSetOf<String>()
+        for (token in entries.flatten()) {
+            val candidate = token.uppercase(Locale.US)
+            for (base in normalizedBases) {
+                val tail = candidate.removePrefix(base)
+                if (candidate == base || (candidate.startsWith(base) &&
+                    tail.lowercase(Locale.US) in setOf("m", "c", "pro", "ecn", "micro"))) {
+                    seen.add(base)
+                }
             }
         }
+        val symbol = seen.singleOrNull()
+        fun result(screen: FusionScreen, score: Int, why: String) = FusionReading(
+            app, screen, if (evidence.truncated) score.coerceAtMost(70) else score,
+            why, symbol
+        )
 
-        fun result(screen: FusionScreen, confidence: Int, reason: String) =
-            FusionReading(
-                app, screen,
-                if (evidence.truncated) confidence.coerceAtMost(70) else confidence,
-                reason, symbol
-            )
-
-        // "Close" alone is not sufficient evidence of an ad. Payment, order and
-        // security dialogs may also show such a button.
-        if (hasToken("advertisement", "sponsored", "реклама", "reklama") &&
-            hasAnyPhrase("skip ad", "close ad", "skip advertisement", "пропустить рекламу")) {
+        if (has("advertisement", "sponsored", "реклама", "reklama") &&
+            anyPhrase("skip ad", "close ad", "skip advertisement", "пропустить рекламу")) {
             return result(FusionScreen.AD_DIALOG, 96, "explicit-ad-controls")
         }
 
+        if (app == FusionApp.META_TRADER_5) {
+            val marketMode = anyPhrase("market execution", "instant execution",
+                "исполнение по рынку", "рыночное исполнение")
+            val marketSide = anyPhrase("buy by market", "sell by market",
+                "покупка по рынку", "продажа по рынку")
+            val sensitive = anyPhrase("buy limit", "sell limit", "buy stop", "sell stop",
+                "close position", "modify position", "modify order", "close order",
+                "закрыть позицию", "изменить позицию", "отложенный ордер",
+                "купить по рынку", "продать по рынку")
+            if (sensitive || (marketMode && marketSide))
+                return result(FusionScreen.ORDER_TICKET, 96, "sensitive-trading-ticket")
+            if (marketMode || has("sl", "tp") && anyPhrase("new order", "новый ордер"))
+                return result(FusionScreen.UNKNOWN, 0, "unverified-order-modal")
+        }
+        // A dialog that is not positively identified is never a chart.
+        if (evidence.dialogWindow)
+            return result(FusionScreen.UNKNOWN, 0, "unrecognized-modal")
+
         return if (app == FusionApp.TRADING_VIEW) {
             when {
-                hasAnyPhrase("symbol search", "search symbol", "поиск символа") ||
-                    (hasToken("symbol", "symbols", "ticker", "символ", "символы") &&
-                        hasToken("search", "поиск", "qidiruv")) ->
-                    result(FusionScreen.SYMBOL_SEARCH, 91, "symbol-search")
-                hasToken("indicator", "indicators", "индикатор", "индикаторы", "indikator") &&
-                    hasToken("search", "favorites", "favourites", "избранное", "qidiruv") ->
-                    result(FusionScreen.INDICATORS, 90, "indicator-browser")
-                hasToken("watchlist", "kuzatuv") &&
-                    (hasAnyPhrase("add symbol") || hasToken("symbols", "добавить", "add")) ->
-                    result(FusionScreen.WATCHLIST, 85, "watchlist")
-                hasAnyPhrase("chart settings", "chart type", "chart properties", "настройки графика") ->
-                    result(FusionScreen.SETTINGS, 85, "chart-settings")
+                has("watchlist", "watchlists", "kuzatuv") &&
+                    (anyPhrase("add symbol", "add symbols", "добавить символ") ||
+                        has("добавить", "symbols")) ->
+                    result(FusionScreen.WATCHLIST, 91, "watchlist-with-add-control")
+                anyPhrase("symbol search", "search symbol", "search symbols", "поиск символа") ->
+                    result(FusionScreen.SYMBOL_SEARCH, 92, "explicit-symbol-search")
+                has("indicator", "indicators", "индикатор", "индикаторы", "indikator") &&
+                    has("favorites", "favourites", "избранное", "my", "scripts") ->
+                    result(FusionScreen.INDICATORS, 91, "indicator-library")
+                anyPhrase("chart settings", "chart properties", "настройки графика") ->
+                    result(FusionScreen.SETTINGS, 89, "chart-settings")
                 symbol != null &&
-                    (hasToken("1m", "5m", "15m", "m1", "m5", "m15", "candles", "chart") ||
-                        hasAnyPhrase("ut bot")) ->
-                    result(FusionScreen.CHART, 83, "symbol-and-chart-context")
+                    (has("1m", "5m", "15m", "1h", "4h", "1d",
+                        "m1", "m5", "m15", "h1", "h4", "d1", "candles", "chart") ||
+                        anyPhrase("ut bot")) ->
+                    result(FusionScreen.CHART, 84, "chart-symbol-and-timeframe")
                 else -> result(FusionScreen.UNKNOWN, 0, "insufficient-tv-evidence")
             }
         } else {
             when {
-                // "New order" is present on other screens. Confirm the actual
-                // execution mode AND an executable market order action.
-                hasAnyPhrase("market execution", "instant execution", "исполнение по рынку") &&
-                    hasAnyPhrase("sell by market", "buy by market", "sell by", "buy by") ->
-                    result(FusionScreen.ORDER_TICKET, 94, "verified-order-ticket")
-                // HISTORY must precede POSITIONS: both may show Balance / Profit.
-                hasToken("deals", "сделки", "history", "история") &&
-                    (hasToken("deals", "сделки") ||
-                        hasAnyPhrase("orders history", "deposit history")) ->
+                has("deals", "сделки", "history", "история") &&
+                    (has("deals", "сделки") ||
+                        anyPhrase("orders history", "deposit history")) ->
                     result(FusionScreen.HISTORY, 90, "history-deals")
-                hasToken("balance", "equity", "margin", "баланс", "средства") &&
-                    hasToken("positions", "позиции", "торговля", "trade") ->
+                has("balance", "equity", "margin", "баланс", "средства") &&
+                    has("positions", "позиции", "торговля", "trade") ->
                     result(FusionScreen.POSITIONS, 88, "positions-summary")
-                hasToken("bid", "ask") &&
-                    hasToken("symbols", "quotes", "котировки", "spread") ->
+                has("bid", "ask") &&
+                    has("symbols", "quotes", "котировки", "spread") ->
                     result(FusionScreen.QUOTES, 87, "bid-ask-quotes")
-                symbol != null && hasToken("m1", "m5", "m15", "h1", "chart", "график") ->
-                    result(FusionScreen.CHART, 83, "mt5-symbol-and-chart")
+                symbol != null &&
+                    has("m1", "m5", "m15", "m30", "h1", "h4", "d1", "chart", "график") ->
+                    result(FusionScreen.CHART, 83, "mt5-symbol-chart")
                 else -> result(FusionScreen.UNKNOWN, 0, "insufficient-mt5-evidence")
             }
         }
     }
 }
 
-/**
- * Two observations plus minimum dwell. Repeated ticks cannot confirm a different
- * symbol's screen without resetting the state.
- */
+/** Same screen, same symbol, and enough dwell are required for confirmation. */
 internal class FusionUiTracker(
     private val minConfirmations: Int = 2,
     private val minDwellMs: Long = 250L,
@@ -160,7 +165,6 @@ internal class FusionUiTracker(
         require(minDwellMs >= 0)
         require(maxConfirmationGapMs > 0)
     }
-
     private var previous: FusionReading? = null
     private var previousAt = Long.MIN_VALUE
     private var firstAt = Long.MIN_VALUE
@@ -174,31 +178,27 @@ internal class FusionUiTracker(
     }
 
     fun observe(evidence: FusionEvidence, atMs: Long): FusionState {
-        val candidate = FusionScreenClassifier.classify(evidence)
-        val prev = previous
-        val same = prev != null &&
-            candidate.app == prev.app &&
-            candidate.screen == prev.screen &&
-            candidate.symbol == prev.symbol &&
-            candidate.screen != FusionScreen.UNKNOWN &&
-            atMs >= previousAt &&
-            atMs - previousAt <= maxConfirmationGapMs
-        if (same) {
-            streak++
-        } else {
-            streak = if (candidate.screen == FusionScreen.UNKNOWN) 0 else 1
+        val current = FusionScreenClassifier.classify(evidence)
+        val last = previous
+        val same = last != null && current.app == last.app &&
+            current.screen == last.screen && current.symbol == last.symbol &&
+            current.screen != FusionScreen.UNKNOWN && current.confidence >= 80 &&
+            atMs >= previousAt && atMs - previousAt <= maxConfirmationGapMs
+        if (same) streak++ else {
+            streak = if (current.screen == FusionScreen.UNKNOWN ||
+                current.confidence < 80) 0 else 1
             firstAt = atMs
         }
-        previous = candidate
+        previous = current
         previousAt = atMs
-        val dwell = if (firstAt == Long.MIN_VALUE) 0L else atMs - firstAt
         return FusionState(
-            reading = candidate,
+            reading = current,
             confirmed = streak >= minConfirmations &&
-                dwell >= minDwellMs &&
-                candidate.confidence >= 80,
+                atMs - firstAt >= minDwellMs &&
+                current.confidence >= 80,
             observedAtMs = atMs,
-            consecutiveMatches = streak
+            consecutiveMatches = streak,
+            streakStartedAtMs = firstAt
         )
     }
 }
