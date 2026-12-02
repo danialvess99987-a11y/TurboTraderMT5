@@ -30,14 +30,17 @@ class FusionMarketRankingTest {
         quoteAsOfMs = quotedAt, bid = bid, ask = ask,
         estimatedSlippagePrice = slippage,
         commissionPriceEquivalent = commission,
-        frames = frames, sourceLabel = "test-fixture"
+        frames = frames, sourceLabel = "OANDA:" + base + " + MT5:UI"
     )
 
     private fun rank(
         inputs: List<FusionMarketReading>,
         symbols: List<String> = bases,
-        available: Set<String> = bases.map { it + "m" }.toSet()
-    ) = FusionMarketRanking.evaluate(inputs, symbols, available, now)
+        available: Set<String> = bases.map { it + "m" }.toSet(),
+        mapping: Map<String, String> = symbols.associateWith { it + "m" }
+    ) = FusionMarketRanking.evaluate(
+        inputs, symbols, available, now, brokerSymbolMap = mapping
+    )
 
     @Test fun evaluatesAllEightConfiguredAssetsWithoutHiddenWhitelist() {
         val all = rank(bases.map(::reading))
@@ -125,7 +128,8 @@ class FusionMarketRankingTest {
         val opts = FusionScannerSettings(quoteMaxAgeMs = 20000, indicatorMaxAgeMs = 80000)
         val result = FusionMarketRanking.evaluate(
             listOf(reading("XAUUSD", quotedAt = now - 15000)),
-            listOf("XAUUSD"), setOf("XAUUSDm"), now, opts
+            listOf("XAUUSD"), setOf("XAUUSDm"), now, opts,
+            brokerSymbolMap = mapOf("XAUUSD" to "XAUUSDm")
         )
         assertEquals(FusionDataStatus.READY, result.single().status)
     }
@@ -137,5 +141,41 @@ class FusionMarketRankingTest {
         val ranked=rank(listOf(normal,conflicting),listOf("XAUUSD"))
         assertEquals(FusionDataStatus.AMBIGUOUS_READINGS,ranked.single().status)
         assertEquals(FusionTradeSide.NONE,ranked.single().side)
+    }
+
+    @Test fun userMustApproveExactBrokerMappingBeforeRanking() {
+        val sample=reading("XAUUSD")
+        assertEquals(FusionDataStatus.SYMBOL_NOT_CONFIGURED,
+            rank(listOf(sample),listOf("XAUUSD"), mapping=emptyMap()).single().status)
+    }
+
+    @Test fun crossInstrumentMappingNeverLooksReady() {
+        val sample=reading("XAUUSD").copy(mt5Symbol="EURUSDm")
+        val result=rank(listOf(sample), listOf("XAUUSD"),
+            available=setOf("XAUUSDm","EURUSDm")).single()
+        assertEquals(FusionDataStatus.BROKER_SYMBOL_UNKNOWN,result.status)
+    }
+
+    @Test fun mt5BrokerSymbolIsComparedCaseSensitively() {
+        val sample=reading("XAUUSD").copy(mt5Symbol="XAUUSDM")
+        val ranked=rank(listOf(sample),listOf("XAUUSD"),
+            available=setOf("XAUUSDm","XAUUSDM")).single()
+        assertEquals(FusionDataStatus.BROKER_SYMBOL_UNKNOWN,ranked.status)
+    }
+
+    @Test fun nonOandaOrBareTickerCannotProduceReadyAssessment() {
+        val values=listOf("ICE:XAUUSD + MT5:UI","XAUUSD + MT5:UI",
+            "FOREXCOM:XAUUSD + MT5:UI","OANDA:EURUSD + MT5:UI")
+        for (s in values) {
+            val result=rank(listOf(reading("XAUUSD").copy(sourceLabel=s)),
+                listOf("XAUUSD")).single()
+            assertEquals(FusionDataStatus.TV_SOURCE_UNVERIFIED,result.status)
+        }
+    }
+
+    @Test fun sourceLabelCannotBeEmptyEvenWithValidBrokerMapping() {
+        val result=rank(listOf(reading("XAUUSD").copy(sourceLabel="")),
+            listOf("XAUUSD")).single()
+        assertEquals(FusionDataStatus.TV_SOURCE_UNVERIFIED,result.status)
     }
 }
