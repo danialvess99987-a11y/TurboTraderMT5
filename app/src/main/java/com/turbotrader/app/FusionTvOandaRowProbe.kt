@@ -16,21 +16,21 @@ import java.util.Locale
  * search result or a "+" button.
  *
  * WebView versions may hide accessibility descendants; in that case report
- * OANDA_MISSING, never guess a row coordinate or choose another provider.
+ * PROBE_FAILED/NOT_IN_VISIBLE_RESULTS, never guess a row coordinate or choose another provider.
  */
 internal class FusionTvOandaRowProbe(private val service: AccessibilityService) {
 
     fun inspect(requestedBase: String): FusionTvSourceSelection {
         val root = try { service.rootInActiveWindow }
             catch (_: RuntimeException) { null }
-            ?: return missing("tradingview-root-unavailable")
+            ?: return failed("tradingview-root-unavailable")
         if (root.packageName?.toString() != TV_PACKAGE)
-            return missing("tradingview-not-active")
+            return failed("tradingview-not-active")
 
         val rootBounds = Rect()
         try { root.getBoundsInScreen(rootBounds) }
-        catch (_: RuntimeException) { return missing("invalid-root-bounds") }
-        if (rootBounds.isEmpty) return missing("invalid-root-bounds")
+        catch (_: RuntimeException) { return failed("invalid-root-bounds") }
+        if (rootBounds.isEmpty) return failed("invalid-root-bounds")
 
         val expected = FusionTvOandaPolicy.normalizedBase(requestedBase)
         val candidates = ArrayList<AccessibilityNodeInfo>()
@@ -43,7 +43,7 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
             while (queue.isNotEmpty()) {
                 if (nodesSeen++ >= MAX_NODES ||
                     SystemClock.elapsedRealtimeNanos() - started >= MAX_WORK_NS)
-                    return missing("search-tree-incomplete")
+                    return failed("search-tree-incomplete")
                 val (node, depth) = queue.removeFirst()
                 if (!node.isPassword && !node.isEditable) {
                     val label = node.text?.toString()?.trim()?.uppercase(Locale.US)
@@ -52,11 +52,11 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
                     }
                 }
                 if (depth >= MAX_DEPTH) {
-                    if (node.childCount != 0) return missing("search-tree-too-deep")
+                    if (node.childCount != 0) return failed("search-tree-too-deep")
                     continue
                 }
                 if (node.childCount > MAX_CHILDREN)
-                    return missing("search-tree-too-wide")
+                    return failed("search-tree-too-wide")
                 for (i in 0 until node.childCount) {
                     node.getChild(i)?.let { queue.addLast(it to depth + 1) }
                 }
@@ -77,7 +77,7 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
                         continue
                     }
                     val rowLabels = collectRowLabels(row)
-                    if (rowLabels == null) return missing("oanda-row-incomplete")
+                    if (rowLabels == null) return failed("oanda-row-incomplete")
                     val present = rowLabels.toSet()
                     val sameBase = expected in present || ("OANDA:" + expected) in present
                     val sameProvider = "OANDA" in present ||
@@ -90,11 +90,13 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
                             rect.right + ":" + rect.bottom
                         rows.add(FusionTvSearchRow(
                             rowKey = key,
-                            providerLabel = "OANDA",
-                            tickerLabel = expected,
+                            providerLabel = present.first { it == "OANDA" || it == "OANDA:" + expected }
+                                .substringBefore(':'),
+                            tickerLabel = present.first { it == expected || it == "OANDA:" + expected },
                             isVisible = row.isVisibleToUser,
                             isEnabled = row.isEnabled,
-                            hasCompetingProviderInSameRow = competitors
+                            hasCompetingProviderInSameRow = competitors,
+                            isRowClickable = row.isClickable
                         ))
                         // The nearest shared row is sufficient. No need to
                         // inspect the larger list container.
@@ -109,7 +111,7 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
             val unique = rows.distinctBy { it.rowKey }
             return FusionTvOandaPolicy.selectUniqueRow(expected, unique)
         } catch (_: RuntimeException) {
-            return missing("stale-accessibility-nodes")
+            return failed("stale-accessibility-nodes")
         }
     }
 
@@ -141,8 +143,8 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
         return result
     }
 
-    private fun missing(reason: String) = FusionTvSourceSelection(
-        FusionTvSourceStatus.OANDA_MISSING, null, reason
+    private fun failed(reason: String) = FusionTvSourceSelection(
+        FusionTvSourceStatus.PROBE_FAILED, null, reason
     )
 
     companion object {
