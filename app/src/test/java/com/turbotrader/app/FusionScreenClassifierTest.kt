@@ -79,10 +79,74 @@ class FusionScreenClassifierTest {
         val chart = FusionEvidence(tv, listOf("XAUUSD", "5m", "UT Bot Alerts"))
         val unknown = FusionEvidence(tv, listOf("Some unknown popup"))
         t.observe(chart, 1_000)
-        assertTrue(t.observe(chart, 1_100).confirmed)
-        assertFalse(t.observe(unknown, 1_200).confirmed)
-        assertFalse(t.observe(chart, 1_300).confirmed)
+        assertTrue(t.observe(chart, 1_400).confirmed)
+        assertFalse(t.observe(unknown, 1_500).confirmed)
+        assertFalse(t.observe(chart, 1_600).confirmed)
         assertFalse(t.observe(chart, 10_000).confirmed)
         assertTrue(t.observe(chart, 10_200).confirmed)
+    }
+
+    @Test fun mt5PackagePrefixInResourceIdIsNotTradeEvidence() {
+        val r = FusionScreenClassifier.classify(FusionEvidence(
+            mt5, listOf("Balance", "Margin"),
+            viewIds = listOf("net.metaquotes.metatrader5:id/balance")
+        ))
+        assertNotEquals(FusionScreen.POSITIONS, r.screen)
+    }
+
+    @Test fun newOrderButtonAloneIsNotAnOrderTicket() {
+        val r = FusionScreenClassifier.classify(FusionEvidence(
+            mt5, listOf("New order", "XAUUSD", "M5", "Buy", "Sell")
+        ))
+        assertNotEquals(FusionScreen.ORDER_TICKET, r.screen)
+    }
+
+    @Test fun historyDealsHasPriorityOverPositionsSummary() {
+        val r = FusionScreenClassifier.classify(FusionEvidence(
+            mt5, listOf("History", "Deals", "Balance", "Profit", "Trade")
+        ))
+        assertEquals(FusionScreen.HISTORY, r.screen)
+    }
+
+    @Test fun everyConfiguredSymbolIsRecognizedIncludingBrokerSuffix() {
+        for (base in FusionScreenClassifier.DEFAULT_SYMBOLS) {
+            val tvResult = FusionScreenClassifier.classify(
+                FusionEvidence(tv, listOf(base + "m", "5m", "Candles"))
+            )
+            val mt5Result = FusionScreenClassifier.classify(
+                FusionEvidence(mt5, listOf(base + "m", "M5", "Chart"))
+            )
+            assertEquals(base, tvResult.symbol)
+            assertEquals(base, mt5Result.symbol)
+            assertEquals(FusionScreen.CHART, tvResult.screen)
+            assertEquals(FusionScreen.CHART, mt5Result.screen)
+        }
+    }
+
+    @Test fun shortDwellIsNotEnoughForConfirmation() {
+        val tracker = FusionUiTracker()
+        val e = FusionEvidence(tv, listOf("XAUUSD", "5m", "Candles"))
+        assertFalse(tracker.observe(e, 1_000).confirmed)
+        assertFalse(tracker.observe(e, 1_050).confirmed)
+        assertTrue(tracker.observe(e, 1_300).confirmed)
+    }
+
+    @Test fun changingSymbolInvalidatesPreviousConfirmation() {
+        val tracker = FusionUiTracker()
+        val gold = FusionEvidence(tv, listOf("XAUUSD", "5m", "Candles"))
+        val oil = FusionEvidence(tv, listOf("USOIL", "5m", "Candles"))
+        tracker.observe(gold, 1_000)
+        assertTrue(tracker.observe(gold, 1_350).confirmed)
+        assertFalse(tracker.observe(oil, 1_450).confirmed)
+        assertTrue(tracker.observe(oil, 1_800).confirmed)
+        tracker.reset()
+        assertFalse(tracker.observe(oil, 1_900).confirmed)
+    }
+
+    @Test fun truncatedEvidenceNeverBecomesConfirmed() {
+        val tracker = FusionUiTracker()
+        val incomplete = FusionEvidence(tv, listOf("XAUUSD", "5m", "Candles"), truncated = true)
+        tracker.observe(incomplete, 1_000)
+        assertFalse(tracker.observe(incomplete, 1_500).confirmed)
     }
 }
