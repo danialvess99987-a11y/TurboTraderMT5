@@ -20,7 +20,17 @@ import java.util.Locale
  */
 internal class FusionTvOandaRowProbe(private val service: AccessibilityService) {
 
-    fun inspect(requestedBase: String): FusionTvSourceSelection {
+    /** A result-list probe must never run on a chart or watchlist screen. */
+    fun inspect(
+        requestedBase: String,
+        searchState: FusionState
+    ): FusionTvSourceSelection {
+        if (!searchState.confirmed ||
+            searchState.reading.app != FusionApp.TRADING_VIEW ||
+            searchState.reading.screen != FusionScreen.SYMBOL_SEARCH ||
+            searchState.reading.confidence < 80) {
+            return failed("tradingview-symbol-search-not-confirmed")
+        }
         val root = try { service.rootInActiveWindow }
             catch (_: RuntimeException) { null }
             ?: return failed("tradingview-root-unavailable")
@@ -46,8 +56,10 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
                     return failed("search-tree-incomplete")
                 val (node, depth) = queue.removeFirst()
                 if (!node.isPassword && !node.isEditable) {
-                    val label = node.text?.toString()?.trim()?.uppercase(Locale.US)
-                    if (label == expected || label == "OANDA:" + expected) {
+                    val labels = listOfNotNull(
+                        node.text?.toString(), node.contentDescription?.toString()
+                    ).map { it.trim().uppercase(Locale.US) }
+                    if (labels.any { it == expected || it == "OANDA:" + expected }) {
                         candidates.add(node)
                     }
                 }
@@ -109,7 +121,11 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
             // Multiple detected label nodes can refer to the same row; only
             // distinct row rectangles count as separate source candidates.
             val unique = rows.distinctBy { it.rowKey }
-            return FusionTvOandaPolicy.selectUniqueRow(expected, unique)
+            // A visible subtree alone does NOT prove the whole search result
+            // list has been exhausted. Another OANDA row might be below fold.
+            return FusionTvOandaPolicy.selectUniqueRow(
+                expected, unique, resultListExhausted = false
+            )
         } catch (_: RuntimeException) {
             return failed("stale-accessibility-nodes")
         }
