@@ -75,11 +75,16 @@ class FusionTvOandaPolicyTest {
     }
 
     @Test fun chartProofMustBeConfirmedAndFresh() {
-        val p = FusionTvChartSourceProof("OANDA:XAUUSD", observedAtMs=1000, screenConfirmed=true)
-        assertTrue(p.matches("XAUUSD", 2400))
-        assertFalse(p.matches("XAUUSD", 2600))
-        assertFalse(p.matches("EURUSD", 1100))
-        assertFalse(p.copy(screenConfirmed=false).matches("XAUUSD", 1100))
+        val p = FusionTvChartSourceProof.fromObservedChartLabels(
+            "OANDA", "XAUUSD", frameId=41L, windowId=7,
+            observedAtMs=1000, screenConfirmed=true
+        )!!
+        assertTrue(p.matches("XAUUSD",41L,2400))
+        assertFalse(p.matches("XAUUSD",41L,2600))
+        assertFalse(p.matches("EURUSD",41L,1100))
+        assertFalse(FusionTvChartSourceProof.fromObservedChartLabels(
+            "OANDA","XAUUSD",41L,7,1000,false
+        )!!.matches("XAUUSD",41L,1100))
     }
 
     @Test fun customUserSymbolCanOnlyBeUsedIfOandaReallyHasRow() {
@@ -105,5 +110,22 @@ class FusionTvOandaPolicyTest {
         val scannedPortion = listOf(row("ICE"), row("FOREXCOM"))
         assertEquals(FusionTvSourceStatus.NOT_IN_VISIBLE_RESULTS,
             FusionTvOandaPolicy.selectUniqueRow("XAUUSD", scannedPortion).status)
+    }
+
+    @Test fun chartProofCannotBeCreatedFromBareOrOtherBrokerTicker() {
+        assertNull(FusionTvChartSourceProof.fromObservedChartLabels(
+            "", "XAUUSD", 41L, 7, 1000L, true))
+        assertNull(FusionTvChartSourceProof.fromObservedChartLabels(
+            "ICE", "XAUUSD", 41L, 7, 1000L, true))
+        assertNull(FusionTvChartSourceProof.fromObservedChartLabels(
+            "OANDA", "OANDA:XAUUSD", 41L, 7, 1000L, true))
+    }
+
+    @Test fun sourceProofOnlyMatchesItsOwnObservationFrame() {
+        val p = FusionTvChartSourceProof.fromObservedChartLabels(
+            "OANDA","XAUUSD",41L,7,1000L,true)!!
+        assertFalse(p.matches("XAUUSD",null,1100L))
+        assertFalse(p.matches("XAUUSD",42L,1100L))
+        assertTrue(p.matches("XAUUSD",41L,1100L))
     }
 }
