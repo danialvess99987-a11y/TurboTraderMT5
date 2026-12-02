@@ -61,6 +61,11 @@ internal class FusionAccessibilityObserver(
         observePackage(pkg)
     }
 
+    /** Explicit scan-cycle refresh, even when the chart emits no new events. */
+    fun refreshForeground() {
+        if (Looper.myLooper() == Looper.getMainLooper()) observeForeground()
+    }
+
     fun dispose() {
         handler.removeCallbacks(trailingRecheck)
         tracker.reset()

@@ -307,13 +307,101 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
     }
 
+    private var fusionCycle: FusionDiagnosticCycle? = null
+    private var fusionCycleTick: Runnable? = null
+
+    /** Explicit diagnostic pass. Does not start trading or change settings. */
+    internal fun startFusionDiagnosticCycle(symbols: List<String>, mapping: Map<String,String>,
+                                           header: FusionScreenRect, legend: FusionScreenRect,
+                                           periods: FusionIndicatorPeriods): Boolean {
+        if (Looper.myLooper() != Looper.getMainLooper() || fusionCycle != null ||
+            !header.valid || !legend.valid || !beginFusionDiagnostic(symbols,mapping)) return false
+        val cycle = FusionDiagnosticCycle()
+        fusionCycle = cycle
+        val generation = fusionDiagnosticGeneration
+        val tick = object : Runnable {
+            override fun run() {
+                if (fusionCycle !== cycle || generation != fusionDiagnosticGeneration) return
+                if (isTurboRunning) {
+                    stopFusionDiagnosticCycle()
+                    return
+                }
+                fusionObserver.refreshForeground()
+                val now = android.os.SystemClock.elapsedRealtime()
+                cycle.sync(fusionDiagnostic?.current(),now)
+                val state = fusionObserver.latest
+                when (cycle.phase) {
+                    FusionDiagnosticCycle.Phase.SEARCH -> {
+                        val r = navigateFusionDiagnosticSearch()
+                        if (r.status == FusionNavigationStatus.ARRIVED) cycle.searchArrived(now)
+                        else if (r.status == FusionNavigationStatus.BLOCKED) cycle.fail(r.reason)
+                    }
+                    FusionDiagnosticCycle.Phase.ENTER -> when (enterFusionDiagnosticSymbol()) {
+                        FusionTvSearchInput.Result.SENT, FusionTvSearchInput.Result.ALREADY_SET ->
+                            cycle.querySet(android.os.SystemClock.elapsedRealtime())
+                        FusionTvSearchInput.Result.REJECTED, FusionTvSearchInput.Result.AMBIGUOUS ->
+                            cycle.fail("search-input-not-unique-or-rejected")
+                        else -> Unit
+                    }
+                    FusionDiagnosticCycle.Phase.OPEN_ROW -> {
+                        if (cycle.freshAfterAction(state,now)) {
+                            val r = openFusionDiagnosticOandaRow()
+                            when (r.status) {
+                                FusionTvSourceStatus.MATCH -> cycle.rowSent(android.os.SystemClock.elapsedRealtime())
+                                FusionTvSourceStatus.AMBIGUOUS_ROWS, FusionTvSourceStatus.NOT_ACTIONABLE,
+                                FusionTvSourceStatus.OANDA_MISSING -> cycle.fail(r.reason)
+                                else -> if (r.reason == "oanda-row-click-rejected") cycle.fail(r.reason)
+                            }
+                        }
+                    }
+                    FusionDiagnosticCycle.Phase.WAIT_CHART -> cycle.chartObserved(state,now)
+                    FusionDiagnosticCycle.Phase.INTERVAL -> when (selectFusionDiagnosticTimeframe()) {
+                        FusionTvTimeframeSelector.Result.SENT -> cycle.intervalSent(android.os.SystemClock.elapsedRealtime())
+                        FusionTvTimeframeSelector.Result.ALREADY_SELECTED -> cycle.intervalAlreadySelected(now)
+                        FusionTvTimeframeSelector.Result.REJECTED -> cycle.fail("interval-action-rejected")
+                        else -> Unit
+                    }
+                    FusionDiagnosticCycle.Phase.WAIT_INTERVAL -> cycle.intervalObserved(state,now)
+                    FusionDiagnosticCycle.Phase.CAPTURE -> {
+                        cycle.captureStarted(now)
+                        readFusionDiagnostic(header,legend,periods) { ok ->
+                            if (fusionCycle === cycle && generation == fusionDiagnosticGeneration)
+                                cycle.captureFinished(ok)
+                        }
+                    }
+                    else -> Unit
+                }
+                val p = fusionDiagnosticProgress()
+                fusionUiStatus = "Fusion X8: ${cycle.phase.name} ${p?.collected ?: 0}/${p?.total ?: 0} ${cycle.reason}"
+                if (cycle.phase == FusionDiagnosticCycle.Phase.COMPLETE ||
+                    cycle.phase == FusionDiagnosticCycle.Phase.FAILED) {
+                    fusionCycleTick = null
+                    fusionCycle = null
+                    return
+                }
+                uiHandler.postDelayed(this,400L)
+            }
+        }
+        fusionCycleTick = tick
+        uiHandler.post(tick)
+        return true
+    }
+
+    internal fun stopFusionDiagnosticCycle() {
+        if (Looper.myLooper() != Looper.getMainLooper()) return
+        fusionCycleTick?.let { uiHandler.removeCallbacks(it) }
+        fusionCycleTick = null
+        fusionCycle = null
+        endFusionDiagnostic()
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         fusionObserver.onEvent(event)
     }
     override fun onInterrupt() {}
 
     override fun onDestroy() {
-        endFusionDiagnostic()
+        stopFusionDiagnosticCycle()
         fusionDiagnosticRecognizer?.close()
         fusionDiagnosticRecognizer = null
         fusionObserver.dispose()
