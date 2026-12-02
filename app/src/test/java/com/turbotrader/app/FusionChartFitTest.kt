@@ -202,4 +202,49 @@ class FusionChartFitTest {
         assertEquals(FusionChartFitStatus.WAIT_FOR_EVIDENCE,
             FusionChartFitPlanner.assess(v().copy(clippedBottom=null),t+100).status)
     }
+
+    @Test fun mt5AutoScaleMayOnlyBeToggledOncePerCalibrationSession() {
+        val session=FusionChartFitSession()
+        val clipped=v(app=FusionApp.META_TRADER_5,topY=3,proof=null)
+        val first=session.next(clipped,t+100)
+        assertEquals(FusionChartFitAction.RESTORE_MT5_PRICE_SCALE,first.action)
+        assertTrue(session.markAdjustmentDispatched(first.action,t+200))
+        val nextFrame=clipped.copy(measuredAtMs=t+450,frameId=42L,
+            visibleCandleCount=55)
+        val second=session.next(nextFrame,t+500)
+        assertEquals(FusionChartFitStatus.UNAVAILABLE,second.status)
+        assertEquals("auto-scale-toggle-requires-independent-state-verification",
+            second.reason)
+    }
+
+    @Test fun staleFrameAfterChartGestureDoesNotAuthorizeNextAction() {
+        val session=FusionChartFitSession()
+        val clipped=v(topY=3)
+        val first=session.next(clipped,t+100)
+        assertTrue(session.markAdjustmentDispatched(first.action,t+200))
+        val recycled=clipped.copy(measuredAtMs=t+450,frameId=41L)
+        val result=session.next(recycled,t+500)
+        assertEquals(FusionChartFitStatus.WAIT_FOR_EVIDENCE,result.status)
+        assertEquals("awaiting-different-frame-after-adjustment",result.reason)
+    }
+
+    @Test fun initiallyMissingOandaHeaderDoesNotPermanentlyBindWrongIdentity() {
+        val session=FusionChartFitSession()
+        val loading=v().copy(tradingViewSourceProof=null)
+        val wait=session.next(loading,t+100)
+        assertEquals(FusionChartFitStatus.WAIT_FOR_EVIDENCE,wait.status)
+        val verified=v()
+        assertEquals(FusionChartFitStatus.READY,session.next(verified,t+200).status)
+    }
+
+    @Test fun missingChartControlDoesNotCountAsUnsuccessfulAdjustment() {
+        val session=FusionChartFitSession()
+        val clipped=v(topY=3)
+        val first=session.next(clipped,t+100)
+        assertEquals(FusionChartFitStatus.ADJUST,first.status)
+        // No call to markAdjustmentDispatched: the command wasn't executed.
+        val same=session.next(clipped,t+200)
+        assertEquals(FusionChartFitStatus.ADJUST,same.status)
+        assertEquals(first.action,same.action)
+    }
 }
