@@ -20,7 +20,8 @@ class FusionChartFitTest {
             FusionTvChartSourceProof("OANDA:XAUUSD", t, true)
     ) = FusionChartViewport(
         app, symbol, "M5", plot, count, firstX, lastX,
-        topY, bottomY, true, true, auto, proof, measuredAt
+        topY, bottomY, true, true, auto, proof, measuredAt,
+        realtimeEdgeVisible = true
     )
 
     @Test fun readableOandaGoldChartRequiresNoAdjustment() {
@@ -133,5 +134,45 @@ class FusionChartFitTest {
             listOf("TRADE", "LOT", "ACCOUNT", "DEMO", "REAL", "ORDER", "BUY", "SELL")
                 .any { name.contains(it) }
         })
+    }
+
+    @Test fun candleClippedOutsidePlotRequestsResetInsteadOfWaitingForever() {
+        assertEquals(FusionChartFitAction.RESET_TRADINGVIEW_PRICE_SCALE,
+            FusionChartFitPlanner.assess(v(bottomY=400), t+200).action)
+        assertEquals(FusionChartFitAction.RESET_TRADINGVIEW_PRICE_SCALE,
+            FusionChartFitPlanner.assess(v(bottomY=null).copy(clippedBottom=true), t+200).action)
+    }
+
+    @Test fun historicalChartNeverQualifiesAsRealtimeReady() {
+        val history = v().copy(realtimeEdgeVisible=false)
+        assertEquals(FusionChartFitAction.PAN_TO_LATEST_CANDLE,
+            FusionChartFitPlanner.assess(history,t+100).action)
+        assertEquals(FusionChartFitStatus.WAIT_FOR_EVIDENCE,
+            FusionChartFitPlanner.assess(v().copy(realtimeEdgeVisible=null),t+100).status)
+    }
+
+    @Test fun autoScaleMayOnlyBeToggledOncePerCalibrationSession() {
+        val session = FusionChartFitSession()
+        val initial = v(auto=false)
+        val first = session.next(initial, t+100)
+        assertEquals(FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE,first.action)
+        assertTrue(session.markAdjustmentDispatched(first.action,t+200))
+        val after = initial.copy(measuredAtMs=t+450,visibleCandleCount=50,
+            tradingViewSourceProof=FusionTvChartSourceProof("OANDA:XAUUSD",t+450,true))
+        val again = session.next(after,t+500)
+        assertEquals(FusionChartFitStatus.UNAVAILABLE,again.status)
+        assertEquals("auto-scale-toggle-requires-independent-state-verification",again.reason)
+    }
+
+    @Test fun calibrationIdentityMismatchOnNextTimeframeAborts() {
+        val session = FusionChartFitSession()
+        val init = v(topY=3)
+        val first = session.next(init,t+100)
+        assertTrue(session.markAdjustmentDispatched(first.action,t+200))
+        val different = v(measuredAt=t+450).copy(timeframe="M15",
+            tradingViewSourceProof=FusionTvChartSourceProof("OANDA:XAUUSD",t+450,true))
+        val result = session.next(different,t+500)
+        assertEquals(FusionChartFitStatus.UNAVAILABLE,result.status)
+        assertEquals("chart-identity-changed-after-adjustment",result.reason)
     }
 }
