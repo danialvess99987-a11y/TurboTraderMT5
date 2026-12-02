@@ -185,9 +185,7 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
             val refreshedKey = "${refreshed.left}:${refreshed.top}:${refreshed.right}:${refreshed.bottom}"
             if (refreshedKey != selected.rowKey) return failed("row-moved-before-click")
             val labels = collectRowLabels(row) ?: return failed("row-unreadable-before-click")
-            if (labels.count { it == expected || it == "OANDA:" + expected } != 1 ||
-                labels.none { it == "OANDA" || it == "OANDA:" + expected } ||
-                labels.any { it in KNOWN_OTHER_PROVIDERS })
+            if (!FusionTvOandaPolicy.refreshedRowMatches(expected, labels, KNOWN_OTHER_PROVIDERS))
                 return failed("row-source-changed-before-click")
             return if (action(row)) selection.copy(reason="oanda-row-click-dispatched-chart-unverified")
                 else failed("oanda-row-click-rejected")
