@@ -59,6 +59,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var liveFloatingPnlValue: Double? = null
         @Volatile var lastStatusMsg = "APEX v19.0 QUANT — ▶ START bosing"
         @Volatile var lastScanAliveMs = 0L
+        @Volatile var fusionUiStatus = "Fusion X8: ekran tekshiruvi kutilmoqda"
 
         fun totalTargetTp(count: Int = activeOrderCount): Double = takeProfitUsd * count.coerceAtLeast(1)
         fun totalTargetSl(count: Int = activeOrderCount): Double = stopLossUsd * count.coerceAtLeast(1)
@@ -181,7 +182,16 @@ class Mt5AccessibilityService : AccessibilityService() {
         recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    // Fusion X8: read-only UI intelligence. Existing trade execution is untouched.
+    private val fusionObserver by lazy {
+        FusionAccessibilityObserver(this) { state ->
+            fusionUiStatus = state.reading.app.name + " / " + state.reading.screen.name +
+                (if (state.confirmed) " [ANIQLANDI]" else " [TEKSHIRILMOQDA]")
+        }
+    }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        fusionObserver.onEvent(event)
+    }
     override fun onInterrupt() {}
 
     override fun onDestroy() {
