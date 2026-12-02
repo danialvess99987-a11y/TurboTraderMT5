@@ -5,6 +5,8 @@ import org.junit.Test
 
 class FusionScanAssemblerTest {
     private val now = 100_000L
+    private fun proof(symbol: String) =
+        FusionTvChartSourceProof(FusionTvOandaPolicy.requiredChartTicker(symbol), now, true)
     private fun fullSession(symbol: String = "XAUUSD"): FusionScanSession {
         val s = FusionScanSession(listOf(symbol))
         while (s.current() != null) {
@@ -14,7 +16,7 @@ class FusionScanAssemblerTest {
             )
             val state = FusionState(FusionReading(FusionApp.TRADING_VIEW,
                 FusionScreen.CHART, 92, "verified", symbol), true, now, 2)
-            assertTrue(s.record(target, frame, state, target.timeframe, now, "TradingView"))
+            assertTrue(s.record(target, frame, state, target.timeframe, now, "TradingView", proof(symbol)))
         }
         return s
     }

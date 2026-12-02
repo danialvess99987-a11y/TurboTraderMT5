@@ -33,6 +33,12 @@ internal object FusionScanAssembler {
                 it.symbol == exactBrokerSymbol && it.sourceName.isNotBlank()
             }
             if (quotes.size != 1) return@mapNotNull null
+            val exactOandaChart = FusionTvOandaPolicy.requiredChartTicker(base)
+            val collected = session.reports().filter {
+                it.target.baseSymbol == base && it.outcome == FusionScanOutcome.COLLECTED
+            }
+            if (collected.size != 3 || collected.any { it.source != exactOandaChart })
+                return@mapNotNull null
             val frames = session.framesFor(base)
             if (frames.size != 3 ||
                 frames.map { it.timeframe.uppercase(Locale.US) }.toSet() !=
@@ -47,7 +53,7 @@ internal object FusionScanAssembler {
                 estimatedSlippagePrice = quote.slippagePriceEstimate,
                 commissionPriceEquivalent = quote.commissionPriceEquivalent,
                 frames = frames,
-                sourceLabel = "TradingView UI + " + quote.sourceName
+                sourceLabel = exactOandaChart + " + MT5:" + quote.sourceName
             )
         }
     }

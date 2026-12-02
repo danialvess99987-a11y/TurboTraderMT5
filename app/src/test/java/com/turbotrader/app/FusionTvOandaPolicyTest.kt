@@ -1,0 +1,90 @@
+package com.turbotrader.app
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class FusionTvOandaPolicyTest {
+    private fun row(provider: String, symbol: String = "XAUUSD", key: String = provider) =
+        FusionTvSearchRow(key, provider, symbol, true, true)
+
+    @Test fun screenshotGoldSearchChoosesOnlyOandaNotIceVantageForexcom() {
+        val screenshotRows = listOf(
+            row("ICE", key="row-1"),
+            row("OKX", "XAUUSDT.P", "row-2"),
+            row("Bybit", "XAUUSDT.P", "row-3"),
+            row("Vantage", key="row-4"),
+            row("FOREXCOM", key="row-5"),
+            row("OANDA", key="row-6"),
+            row("Capital.com", key="row-7"),
+            row("FXCM", key="row-8"),
+            row("IC", key="row-9")
+        )
+        val choice = FusionTvOandaPolicy.selectUniqueRow("XAUUSD", screenshotRows)
+        assertEquals(FusionTvSourceStatus.MATCH, choice.status)
+        assertEquals("row-6", choice.row?.rowKey)
+        assertEquals("OANDA:XAUUSD", FusionTvOandaPolicy.requiredChartTicker("XAUUSD"))
+    }
+
+    @Test fun anotherProviderNeverActsAsFallback() {
+        val choice = FusionTvOandaPolicy.selectUniqueRow(
+            "XAUUSD", listOf(row("ICE"), row("FOREXCOM"), row("Vantage"))
+        )
+        assertEquals(FusionTvSourceStatus.OANDA_MISSING, choice.status)
+        assertNull(choice.row)
+    }
+
+    @Test fun partialSearchStringAndCryptoPerpetualNeverMatchGold() {
+        val rows = listOf(row("OANDA", "XAUU", "partial"),
+            row("OANDA", "XAUUSDT.P", "perpetual"))
+        assertEquals(FusionTvSourceStatus.OANDA_MISSING,
+            FusionTvOandaPolicy.selectUniqueRow("XAUUSD", rows).status)
+    }
+
+    @Test fun multipleOandaRowsAreAmbiguous() {
+        val choice = FusionTvOandaPolicy.selectUniqueRow(
+            "XAUUSD", listOf(row("OANDA", key="a"), row("OANDA", key="b"))
+        )
+        assertEquals(FusionTvSourceStatus.AMBIGUOUS_ROWS, choice.status)
+    }
+
+    @Test fun competingProviderInsideSameRowIsNotSafeToTap() {
+        val mixed = row("OANDA").copy(hasCompetingProviderInSameRow = true)
+        assertEquals(FusionTvSourceStatus.AMBIGUOUS_ROWS,
+            FusionTvOandaPolicy.selectUniqueRow("XAUUSD", listOf(mixed)).status)
+    }
+
+    @Test fun invisibleOrDisabledRowCannotBeSelected() {
+        val invisible = row("OANDA").copy(isVisible = false)
+        assertEquals(FusionTvSourceStatus.NOT_ACTIONABLE,
+            FusionTvOandaPolicy.selectUniqueRow("XAUUSD", listOf(invisible)).status)
+    }
+
+    @Test fun exactOandaProviderTokenRequired() {
+        assertFalse(FusionTvOandaPolicy.verifiedSearchRow("XAUUSD", "OANDA FX", "XAUUSD"))
+        assertFalse(FusionTvOandaPolicy.verifiedSearchRow("XAUUSD", "OANDA-Demo", "XAUUSD"))
+        assertFalse(FusionTvOandaPolicy.verifiedSearchRow("XAUUSD", "OAND", "XAUUSD"))
+        assertTrue(FusionTvOandaPolicy.verifiedSearchRow("XAUUSD", " OANDA ", "xauusd"))
+    }
+
+    @Test fun chartProofRejectsUnqualifiedOrWrongSourceTicker() {
+        for (chart in listOf("XAUUSD", "ICE:XAUUSD", "FOREXCOM:XAUUSD",
+            "OANDA:XAGUSD", "OANDA:XAUUSDT.P")) {
+            assertFalse(FusionTvOandaPolicy.verifiedChartTicker("XAUUSD", chart))
+        }
+        assertTrue(FusionTvOandaPolicy.verifiedChartTicker("XAUUSD", "oanda:xauusd"))
+    }
+
+    @Test fun chartProofMustBeConfirmedAndFresh() {
+        val p = FusionTvChartSourceProof("OANDA:XAUUSD", observedAtMs=1000, screenConfirmed=true)
+        assertTrue(p.matches("XAUUSD", 2400))
+        assertFalse(p.matches("XAUUSD", 2600))
+        assertFalse(p.matches("EURUSD", 1100))
+        assertFalse(p.copy(screenConfirmed=false).matches("XAUUSD", 1100))
+    }
+
+    @Test fun customUserSymbolCanOnlyBeUsedIfOandaReallyHasRow() {
+        assertEquals("OANDA:CUSTOMUSD", FusionTvOandaPolicy.requiredChartTicker("CUSTOMUSD"))
+        assertEquals(FusionTvSourceStatus.OANDA_MISSING,
+            FusionTvOandaPolicy.selectUniqueRow("CUSTOMUSD", emptyList()).status)
+    }
+}
