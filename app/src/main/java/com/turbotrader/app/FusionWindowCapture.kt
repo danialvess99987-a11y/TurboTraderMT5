@@ -76,151 +76,114 @@ internal class FusionWindowCapture(private val service: AccessibilityService) {
             FusionScreenRect(bounds.left, bounds.top, bounds.right, bounds.bottom))
     }
 
-    /** Captures one explicitly identified target package; no generic screen scrape. */
+    /** A timeout reports logical failure separately. The result callback
+     * is terminal only after Android's physical callback or dispatch rejection.
+     * If Android never calls back, the request remains quarantined. */
     fun capture(
         expectedPackage: String,
+        onTimeout: () -> Unit = {},
         callback: (Result) -> Unit
     ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            callback(Result.Failure(Cause.WRONG_THREAD))
-            return
+            callback(Result.Failure(Cause.WRONG_THREAD)); return
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            callback(Result.Failure(Cause.API_UNSUPPORTED))
-            return
+            callback(Result.Failure(Cause.API_UNSUPPORTED)); return
         }
         if (expectedPackage != TRADING_VIEW && expectedPackage != META_TRADER_5) {
-            callback(Result.Failure(Cause.INVALID_PACKAGE))
-            return
+            callback(Result.Failure(Cause.INVALID_PACKAGE)); return
         }
-        if (!inFlight.compareAndSet(false, true)) {
-            callback(Result.Failure(Cause.BUSY))
-            return
+        if (!inFlight.compareAndSet(false,true)) {
+            callback(Result.Failure(Cause.BUSY)); return
         }
-        try {
-            // A system permission/confirmation dialog blocks the target app;
-            // never image the app behind it and mistake it for active controls.
-            if (service.rootInActiveWindow?.packageName?.toString() != expectedPackage) {
-                inFlight.set(false)
-                callback(Result.Failure(Cause.NOT_FOREGROUND))
-                return
-            }
-            val identity = foregroundIdentity(expectedPackage)
-            if (identity == null) {
-                inFlight.set(false)
-                callback(Result.Failure(Cause.NO_MATCHING_WINDOW))
-                return
-            }
-            val rect = Rect(identity.bounds.left, identity.bounds.top,
-                identity.bounds.right, identity.bounds.bottom)
-            val requestedAtMs = SystemClock.elapsedRealtime()
-            val completed = AtomicBoolean(false)
-            val watchdog = Runnable {
-                if (completed.compareAndSet(false, true)) {
-                    inFlight.set(false)
-                    callback(Result.Failure(Cause.TIMEOUT))
-                }
-            }
-            mainHandler.postDelayed(watchdog, TIMEOUT_MS)
+        val identity = try { foregroundIdentity(expectedPackage) }
+            catch (_: RuntimeException) { null }
+        if (identity == null) {
+            inFlight.set(false)
+            callback(Result.Failure(Cause.NO_MATCHING_WINDOW)); return
+        }
+        val rect = Rect(identity.bounds.left,identity.bounds.top,
+            identity.bounds.right,identity.bounds.bottom)
+        val requestedAtMs = SystemClock.elapsedRealtime()
+        val lifecycle = FusionNativeCaptureLifecycle(requestedAtMs,TIMEOUT_MS)
+        val watchdog = Runnable {
+            if (lifecycle.timeout()) onTimeout()
+            // Never clear inFlight here: Android still owns the request.
+        }
+        mainHandler.postDelayed(watchdog,TIMEOUT_MS)
 
-            try {
-            service.takeScreenshotOfWindow(
-                identity.windowId,
-                service.mainExecutor,
+        fun terminal(): FusionNativeCaptureLifecycle.Outcome {
+            val outcome = lifecycle.complete(SystemClock.elapsedRealtime())
+            if (outcome != FusionNativeCaptureLifecycle.Outcome.DUPLICATE) {
+                mainHandler.removeCallbacks(watchdog)
+                inFlight.set(false)
+            }
+            return outcome
+        }
+        fun failure(error: Int? = null) {
+            when (terminal()) {
+                FusionNativeCaptureLifecycle.Outcome.DUPLICATE -> Unit
+                FusionNativeCaptureLifecycle.Outcome.EXPIRED ->
+                    callback(Result.Failure(Cause.TIMEOUT))
+                FusionNativeCaptureLifecycle.Outcome.ACCEPT ->
+                    callback(Result.Failure(Cause.SCREENSHOT_FAILED,error))
+            }
+        }
+
+        try {
+            service.takeScreenshotOfWindow(identity.windowId,service.mainExecutor,
                 object : AccessibilityService.TakeScreenshotCallback {
                     override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
                         val buffer = result.hardwareBuffer
                         var bitmap: Bitmap? = null
                         try {
-                            if (completed.get()) return
-                            val wrapped = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
-                            bitmap = try {
-                                wrapped?.copy(Bitmap.Config.ARGB_8888, false)
-                            } finally {
-                                wrapped?.recycle()
+                            if (lifecycle.accepting(SystemClock.elapsedRealtime())) {
+                                val wrapped = Bitmap.wrapHardwareBuffer(buffer,result.colorSpace)
+                                bitmap = try { wrapped?.copy(Bitmap.Config.ARGB_8888,false) }
+                                    finally { wrapped?.recycle() }
                             }
                         } catch (_: RuntimeException) {
                             bitmap = null
                         } finally {
-                            // This buffer MUST be closed, even after timeout.
                             try { buffer.close() } catch (_: RuntimeException) {}
                         }
-                        if (!completed.compareAndSet(false, true)) {
-                            bitmap?.recycle()
-                            return
+                        when (terminal()) {
+                            FusionNativeCaptureLifecycle.Outcome.DUPLICATE -> {
+                                bitmap?.recycle(); return
+                            }
+                            FusionNativeCaptureLifecycle.Outcome.EXPIRED -> {
+                                bitmap?.recycle()
+                                callback(Result.Failure(Cause.TIMEOUT)); return
+                            }
+                            FusionNativeCaptureLifecycle.Outcome.ACCEPT -> Unit
                         }
-                        mainHandler.removeCallbacks(watchdog)
-                        inFlight.set(false)
                         val image = bitmap
                         if (image == null || image.isRecycled ||
                             image.width <= 0 || image.height <= 0) {
                             image?.recycle()
-                            callback(Result.Failure(Cause.EMPTY_BITMAP))
-                        } else {
-                            // Caller owns bitmap and must recycle it after analysis.
-                            val receivedAtMs = SystemClock.elapsedRealtime()
-                            val current = try { foregroundIdentity(expectedPackage) }
-                                catch (_: RuntimeException) { null }
-                            if (!FusionCaptureIdentityPolicy.matches(identity, current,
-                                    requestedAtMs, receivedAtMs, TIMEOUT_MS)) {
-                                image.recycle()
-                                callback(Result.Failure(Cause.WINDOW_CHANGED))
-                                return
-                            }
-                            // Do not rejuvenate a delayed screenshot by stamping it
-                            // with callback time. Request time is conservative.
-                            val captureTime = requestedAtMs
-                            val id = CAPTURE_FRAME_SEQUENCE.incrementAndGet()
-                            if (!frameRegistry.register(FusionCapturedFrame(
-                                frameId = id,
-                                packageName = expectedPackage,
-                                windowId = identity.windowId,
-                                capturedAtMs = captureTime
-                            ))) {
-                                image.recycle()
-                                callback(Result.Failure(Cause.SCREENSHOT_FAILED))
-                                return
-                            }
-                            callback(Result.Image(
-                                bitmap = image,
-                                windowBoundsOnScreen = Rect(rect),
-                                windowId = identity.windowId,
-                                capturedAtMs = captureTime,
-                                frameId = id,
-                                packageName = expectedPackage,
-                                windowLayers = layerProbe.snapshot(identity.windowId)
-                            ))
+                            callback(Result.Failure(Cause.EMPTY_BITMAP)); return
                         }
+                        val received = SystemClock.elapsedRealtime()
+                        val current = try { foregroundIdentity(expectedPackage) }
+                            catch (_: RuntimeException) { null }
+                        if (!FusionCaptureIdentityPolicy.matches(identity,current,
+                                requestedAtMs,received,TIMEOUT_MS)) {
+                            image.recycle()
+                            callback(Result.Failure(Cause.WINDOW_CHANGED)); return
+                        }
+                        val id = CAPTURE_FRAME_SEQUENCE.incrementAndGet()
+                        if (!frameRegistry.register(FusionCapturedFrame(id,expectedPackage,
+                                identity.windowId,requestedAtMs))) {
+                            image.recycle()
+                            callback(Result.Failure(Cause.SCREENSHOT_FAILED)); return
+                        }
+                        callback(Result.Image(image,Rect(rect),identity.windowId,
+                            requestedAtMs,id,expectedPackage,layerProbe.snapshot(identity.windowId)))
                     }
 
-                    override fun onFailure(errorCode: Int) {
-                        if (!completed.compareAndSet(false, true)) return
-                        mainHandler.removeCallbacks(watchdog)
-                        inFlight.set(false)
-                        callback(Result.Failure(Cause.SCREENSHOT_FAILED, errorCode))
-                    }
-                }
-            )
-            } catch (_: SecurityException) {
-                if (completed.compareAndSet(false, true)) {
-                    mainHandler.removeCallbacks(watchdog)
-                    inFlight.set(false)
-                    callback(Result.Failure(Cause.SCREENSHOT_FAILED))
-                }
-            } catch (_: RuntimeException) {
-                if (completed.compareAndSet(false, true)) {
-                    mainHandler.removeCallbacks(watchdog)
-                    inFlight.set(false)
-                    callback(Result.Failure(Cause.SCREENSHOT_FAILED))
-                }
-            }
-        } catch (_: SecurityException) {
-            inFlight.set(false)
-            callback(Result.Failure(Cause.SCREENSHOT_FAILED))
-        } catch (_: RuntimeException) {
-            inFlight.set(false)
-            callback(Result.Failure(Cause.SCREENSHOT_FAILED))
-        }
+                    override fun onFailure(errorCode: Int) { failure(errorCode) }
+                })
+        } catch (_: RuntimeException) { failure() }
     }
 
     companion object {
