@@ -238,7 +238,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             status = { fusionDrainStatus = it },
             onResult = callback,
             onDrained = {
-                reader.close()
+                try { reader.close() } catch (_: RuntimeException) {}
                 if (captureLease.finish(token)) {
                     captureLease.endDiagnosticMode()
                     fusionDiagnosticBusy = false
