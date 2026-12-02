@@ -51,7 +51,8 @@ internal class FusionWindowFrameRegistry(
         indicator: FusionIndicatorSnapshot,
         nowMs: Long
     ): Boolean {
-        val record = frames[ui.frameId] ?: return false
+        val id = ui.frameId ?: return false
+        val record = frames[id] ?: return false
         if (nowMs < record.capturedAtMs ||
             nowMs - record.capturedAtMs > maxAgeMs ||
             record.packageName != "com.tradingview.tradingviewapp" ||
