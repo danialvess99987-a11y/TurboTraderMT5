@@ -110,4 +110,12 @@ class FusionScanAssemblerTest {
             mapOf("XAUUSD" to "XAUUSDm", "EURUSD" to "XAUUSDm"),now
         ).isEmpty())
     }
+
+    @Test fun caseVariantMappingCannotSilentlyOverrideOwnerChoice() {
+        val mappings = mapOf("XAUUSD" to "GOLD", "xauusd" to "XAUUSDm")
+        for (m in listOf(mappings, mappings.entries.reversed().associate { it.toPair() })) {
+            assertTrue(FusionScanAssembler.combine(fullSession(), listOf(quote()),
+                m, now).isEmpty())
+        }
+    }
 }
