@@ -37,7 +37,11 @@ class Mt5AccessibilityService : AccessibilityService() {
         private val runEpoch=FusionActionEpoch()
         var isTurboRunning: Boolean
             get() = runEpoch.isRunning()
-            set(value) { runEpoch.setRunning(value) }
+            set(value) {
+                val batch=ordersPerSignal
+                runEpoch.setRunning(value,batch,FusionCloseEvidence.lossLimit(stopLossUsd,0,batch))
+            }
+        val sessionOrders: Int get() = runEpoch.batch(ordersPerSignal)
         @Volatile var lastTradeTime = 0L
         var cooldownMs = 15_000L
         @Volatile var ordersPerSignal = 3
@@ -82,7 +86,7 @@ class Mt5AccessibilityService : AccessibilityService() {
 
         fun totalTargetTp(count: Int = activeOrderCount): Double = takeProfitUsd * count.coerceAtLeast(1)
         fun totalTargetSl(count: Int = activeOrderCount): Double =
-            FusionCloseEvidence.lossLimit(stopLossUsd,count,ordersPerSignal)
+            runEpoch.loss(FusionCloseEvidence.lossLimit(stopLossUsd,count,ordersPerSignal))
     }
 
     private enum class Mt5Screen {
@@ -173,7 +177,7 @@ class Mt5AccessibilityService : AccessibilityService() {
 
     private fun startScannerLoop() {
         scannerJob?.cancel()
-        scannerJob = serviceScope.launch {
+        scannerJob = serviceScope.launch(Dispatchers.Main) {
             while (isActive) {
                 val now = System.currentTimeMillis()
                 if (isTurboRunning) captureLease.endDiagnosticMode()
@@ -1289,7 +1293,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 activeOrderCount = positions.size
             } else if (!hasOpenPos) {
                 positionLockUntilMs = 0L
-                activeOrderCount = ordersPerSignal
+                activeOrderCount = sessionOrders
             }
 
             val verifiedPnl = readVerifiedTradePnl(bmp, scale, nodes, boxes, positions, h)
@@ -1368,7 +1372,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         } else {
             if (System.currentTimeMillis() >= positionLockUntilMs && ++noPositionScansCount >= 5) {
                 positionsLockedInMemory = false
-                activeOrderCount = ordersPerSignal
+                activeOrderCount = sessionOrders
             }
         }
 
@@ -1474,9 +1478,9 @@ class Mt5AccessibilityService : AccessibilityService() {
 
         needXRayNextScan = false
         val tf = readTf ?: lastObservedChartTf
-        screenContextLabel = "$sym ($tf) [X$ordersPerSignal]"
+        screenContextLabel = "$sym ($tf) [X$sessionOrders]"
 
-        val sig = TurboEngine.onExnessTick(sym, tf, lot, bid, ask, ordersPerSignal)
+        val sig = TurboEngine.onExnessTick(sym, tf, lot, bid, ask, sessionOrders)
         latestSignal = sig
 
         if (!isTurboRunning) {
@@ -1521,7 +1525,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             openSignalStreak = if (lastOpenSignalAction == sig.action) openSignalStreak + 1 else 1
             lastOpenSignalAction = sig.action
             if (openSignalStreak < 2) {
-                lastStatusMsg = "Tasdiqlanmoqda: ${sig.action} X$ordersPerSignal (${sig.confidence}%)..."
+                lastStatusMsg = "Tasdiqlanmoqda: ${sig.action} X$sessionOrders (${sig.confidence}%)..."
                 return
             }
 
@@ -1539,7 +1543,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                     lastStatusMsg = "Himoya: MT5 lot hajmi o‘qilmoqda..."
                     return
                 }
-                val cnt = FusionCloseEvidence.batchSize(ordersPerSignal) ?: return
+                val cnt = FusionCloseEvidence.batchSize(sessionOrders) ?: return
                 if (lot * cnt > TurboEngine.maxAllowedLot + 0.0001) {
                     lastStatusMsg = "XAVF: ${cnt}x${fmt2(lot)} = ${fmt2(lot * cnt)} > limit (${fmt2(TurboEngine.maxAllowedLot)})! 0.01 qo‘ying!"
                     return
@@ -1722,7 +1726,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 if (needPass) delay(60L)
                 for (i in 1..cnt) {
                     if (symbol != lastObservedChartSym || fusionDiagnostic?.matchesLeader(symbol,side,
-                            android.os.SystemClock.elapsedRealtime()) != true || cnt != ordersPerSignal || !canDispatchOrder(epoch,expectedWindow)) break
+                            android.os.SystemClock.elapsedRealtime()) != true || cnt != sessionOrders || !canDispatchOrder(epoch,expectedWindow)) break
                     // Wait for the physical gesture result before another
                     // gesture. Completion does NOT certify broker execution.
                     val result=withTimeoutOrNull(1500L) {
@@ -1888,6 +1892,11 @@ class Mt5AccessibilityService : AccessibilityService() {
             lastStatusMsg = if (android.os.SystemClock.elapsedRealtime()-closeStartedAt >= 10_000L)
                 "Yopilish tasdiqlanmadi! MT5 Trade ni qo‘lda tekshiring. Yangi savdo kutilmoqda."
             else "SL/TP: MT5 yopish natijasi kutilmoqda"
+            if (screen == Mt5Screen.CHART && closeRetries < 2 &&
+                android.os.SystemClock.elapsedRealtime()-closeStartedAt >= 1000L*(closeRetries+1)) {
+                closeRetries++
+                clickBottomTabNode(isTrade=true,w=w,h=h)
+            }
             if (screen != Mt5Screen.TRADE) return
         }
 
@@ -1899,6 +1908,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             val clicked = clickCloseAllNode() || clickCloseAllByOcr(boxes, w, h)
             if (clicked) {
                 lastStatusMsg = "$label -> 'Закрыть все позиции' bosildi"
+                closeRetries = 0
                 closeStage = CloseStage.VERIFY_CLOSED
                 closeStartedAt = android.os.SystemClock.elapsedRealtime()
             } else resetClose()
@@ -1966,7 +1976,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
 
             CloseStage.VERIFY_CLOSED -> {
-                if (screen == Mt5Screen.CHART) { resetClose(); return }
                 if (screen == Mt5Screen.TRADE) {
                     updateKnownBalanceFromTradeScreen(nodes, boxes, w, h)
                     val remaining = scanPositions(bmp, scale, nodes, boxes, w, h)
@@ -1978,7 +1987,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                             nodes.any { it.rect.top < h*0.14 && FusionCloseEvidence.nonzeroUsd(it.text) } ||
                             boxes.any { it.rect.top < h*0.14 && FusionCloseEvidence.nonzeroUsd(it.text) },
                         readVerifiedTradePnl(bmp,scale,nodes,boxes,remaining,h))) {
-                        positionsLockedInMemory = false; positionLockUntilMs = 0L; activeOrderCount = ordersPerSignal
+                        positionsLockedInMemory = false; positionLockUntilMs = 0L; activeOrderCount = sessionOrders
                         lastSwitchTime = 0L; manualHoldUntilMs = 0L
                         val isWin = closeReason == "TP"
                         if (isWin) tpClosedCount++ else slClosedCount++
