@@ -116,7 +116,17 @@ internal object FusionScreenClassifier {
             return result(FusionScreen.UNKNOWN, 0, "unrecognized-modal")
 
         return if (app == FusionApp.TRADING_VIEW) {
+            // TradingView Android symbol-search UI can show only the category
+            // tabs All / Stocks / Funds / Futures and broker-labeled results.
+            // The words "Symbol search" may be absent from Accessibility.
+            val searchTabCount = listOf("all", "stocks", "funds", "futures")
+                .count { it in tokenSet }
+            val brokerResultEvidence = has(
+                "oanda", "ice", "forexcom", "vantage", "fxcm", "bybit", "okx"
+            )
             when {
+                searchTabCount >= 3 && brokerResultEvidence && symbol != null ->
+                    result(FusionScreen.SYMBOL_SEARCH, 91, "tv-search-tabs-and-broker-results")
                 has("watchlist", "watchlists", "kuzatuv") &&
                     (anyPhrase("add symbol", "add symbols", "добавить символ") ||
                         has("добавить", "symbols")) ->
