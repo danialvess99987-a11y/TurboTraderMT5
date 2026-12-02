@@ -25,7 +25,23 @@ jobs:
           gradle-version: '8.7'
 
       - name: Run Unit Tests
-        run: gradle :app:testDebugUnitTest
+        shell: bash
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            set +e
+            gradle :app:testDebugUnitTest 2>&1 | tee gradle-unit-tests.log
+            result=${PIPESTATUS[0]}
+            set -e
+            if [ "$result" -eq 0 ]; then exit 0; fi
+            # Retry only transient repository HTTP errors, not failed tests
+            # or compiler errors. A false-positive test pass is unacceptable.
+            if ! grep -Eq 'status code (429|503)|Too Many Requests|Service Unavailable' gradle-unit-tests.log; then
+              exit "$result"
+            fi
+            if [ "$attempt" -eq 3 ]; then exit "$result"; fi
+            sleep $((attempt * 12))
+          done
 
       - name: Build Debug APK
         run: gradle assembleDebug
