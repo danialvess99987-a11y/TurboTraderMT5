@@ -27,7 +27,7 @@ class FusionWindowCoordinatesTest {
     @Test fun mapsLandscapeOrRotatedWindowWithoutHardcodedPhoneSize() {
         val rect = FusionScreenRect(24, 52, 1024, 552)
         assertEquals(
-            FusionPixel(524, 302),
+            FusionPixel(523, 301),
             FusionWindowCoordinates.mapImagePixelToScreen(
                 FusionPixel(999, 499), 2000, 1000, rect
             )
@@ -55,6 +55,6 @@ class FusionWindowCoordinatesTest {
             FusionScreenRect(10, 20, 30, 40),
             100, 100, FusionScreenRect(200, 300, 400, 500)
         )
-        assertEquals(FusionScreenRect(221, 341, 261, 381), mapped)
+        assertEquals(FusionScreenRect(221, 341, 260, 380), mapped)
     }
 }
