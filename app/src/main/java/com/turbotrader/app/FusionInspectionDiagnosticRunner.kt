@@ -98,7 +98,8 @@ internal class FusionInspectionDiagnosticRunner(
             prior.reading.screen != FusionScreen.CHART ||
             prior.reading.symbol != target.baseSymbol) return
         capturePending=true
-        capture.capture("com.tradingview.tradingviewapp") { result ->
+        capture.capture("com.tradingview.tradingviewapp",
+            onTimeout = { cancel("inspection-native-screenshot-timeout") }) { result ->
             if (result !is FusionWindowCapture.Result.Image) {
                 capturePending=false
                 if (!terminal) cancel("inspection-capture-"+result.let {
