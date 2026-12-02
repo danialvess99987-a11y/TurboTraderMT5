@@ -1,0 +1,124 @@
+package com.turbotrader.app
+
+import android.accessibilityservice.AccessibilityService
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+
+/** User-visible, bounded search audit. Only harmless navigation, search text
+ * and verified semantic result-list scrolling; never selects a result row.
+ * The service owns the shared diagnostic lease for the entire audit. */
+internal class FusionOandaSourceAuditRunner(
+    service: AccessibilityService,
+    symbols: List<String>,
+    private val stateProvider: () -> FusionState?,
+    private val authorized: () -> Boolean,
+    private val report: (String) -> Unit,
+    private val finished: () -> Unit
+) {
+    private val handler=Handler(Looper.getMainLooper())
+    private val audit=FusionOandaSourceAudit(symbols)
+    private val nav=FusionNavigationBrain()
+    private val navigator=FusionSemanticNavigationExecutor(service,nav)
+    private val input=FusionTvSearchInput(service)
+    private val probe=FusionTvOandaRowProbe(service)
+    private val scroll=FusionSearchScrollEvidence()
+    private enum class Phase { NAVIGATE, ENTER, PROBE }
+    private var phase=Phase.NAVIGATE
+    private var since=0L
+    private var actionAt=0L
+    private var scrollCount=0
+    private var stopped=false
+    private var lastReason=""
+    private val tick=object: Runnable {
+        override fun run() {
+            if (stopped) return
+            try { step() } catch (_: RuntimeException) { cancel("Accessibility xatosi") }
+            if (!stopped) handler.postDelayed(this,400L)
+        }
+    }
+
+    fun start() {
+        since=SystemClock.elapsedRealtime()
+        report(audit.summary())
+        handler.post(tick)
+    }
+
+    fun cancel(reason: String) {
+        if (stopped) return
+        stopped=true
+        handler.removeCallbacks(tick)
+        nav.cancel()
+        try { report(audit.summary()+"\n"+reason) } finally { finished() }
+    }
+
+    private fun next(symbol: String, result: FusionOandaSourceAudit.Result, now: Long) {
+        if (!audit.record(symbol,result)) { cancel("audit target changed"); return }
+        report(audit.summary())
+        if (audit.complete) { cancel("Qidiruv tekshiruvi yakunlandi; grafik dalili emas"); return }
+        phase=Phase.ENTER; since=now; actionAt=0L; scrollCount=0
+        scroll.reset(); lastReason=""
+    }
+
+    private fun step() {
+        if (!authorized()) { cancel("audit bekor qilindi"); return }
+        val symbol=audit.current ?: run { cancel("audit yakunlandi"); return }
+        val state=stateProvider()
+        val now=SystemClock.elapsedRealtime()
+        if (state != null && state.confirmed &&
+            (state.reading.app != FusionApp.TRADING_VIEW ||
+                state.reading.screen in setOf(FusionScreen.AD_DIALOG,FusionScreen.ORDER_TICKET))) {
+            cancel("TradingView oynasi o'zgardi"); return
+        }
+        val freshSearch=state != null && state.confirmed &&
+            state.reading.app==FusionApp.TRADING_VIEW &&
+            state.reading.screen==FusionScreen.SYMBOL_SEARCH &&
+            now-state.observedAtMs in 0L..1500L
+        if (now < since || now-since > 12_000L) {
+            if (phase == Phase.PROBE && freshSearch) next(symbol,
+                FusionOandaSourceAudit.Result.UNVERIFIED,now)
+            else cancel("audit timeout: "+phase.name+" "+lastReason)
+            return
+        }
+        if (state == null) return
+        when (phase) {
+            Phase.NAVIGATE -> {
+                if (nav.activeGoal == null) nav.request(FusionNavigationGoal.TV_SYMBOL_SEARCH)
+                val d=nav.next(state,now)
+                when (d.status) {
+                    FusionNavigationStatus.ARRIVED -> { phase=Phase.ENTER; since=now }
+                    FusionNavigationStatus.BLOCKED -> cancel(d.reason)
+                    else -> d.command?.let {
+                        if (navigator.dispatch(it,state) != FusionSemanticNavigationExecutor.Outcome.SENT)
+                            cancel("qidiruv navigatsiyasi tasdiqlanmadi")
+                    }
+                }
+            }
+            Phase.ENTER -> if (freshSearch) {
+                when (input.enter(symbol,state)) {
+                    FusionTvSearchInput.Result.SENT, FusionTvSearchInput.Result.ALREADY_SET -> {
+                        phase=Phase.PROBE; since=SystemClock.elapsedRealtime(); actionAt=since
+                    }
+                    FusionTvSearchInput.Result.AMBIGUOUS, FusionTvSearchInput.Result.REJECTED ->
+                        cancel("qidiruv maydoni tasdiqlanmadi")
+                    else -> Unit
+                }
+            }
+            Phase.PROBE -> if (freshSearch && state.observedAtMs > actionAt && now-actionAt >= 700L) {
+                val r=probe.inspectWithScroll(symbol,state,scrollCount<3,scroll)
+                lastReason=r.reason
+                if (r.reason=="oanda-scroll-dispatched" || r.reason=="oanda-scroll-rejected") {
+                    scrollCount=if (r.reason=="oanda-scroll-rejected") 3 else scrollCount+1
+                    actionAt=SystemClock.elapsedRealtime()
+                }
+                when (r.status) {
+                    FusionTvSourceStatus.MATCH -> next(symbol,FusionOandaSourceAudit.Result.ROW_FOUND,now)
+                    FusionTvSourceStatus.AMBIGUOUS_ROWS -> next(symbol,FusionOandaSourceAudit.Result.AMBIGUOUS,now)
+                    FusionTvSourceStatus.NOT_ACTIONABLE -> next(symbol,FusionOandaSourceAudit.Result.NOT_ACTIONABLE,now)
+                    FusionTvSourceStatus.OANDA_MISSING -> next(symbol,FusionOandaSourceAudit.Result.UNVERIFIED,now)
+                    else -> Unit
+                }
+            }
+        }
+    }
+}

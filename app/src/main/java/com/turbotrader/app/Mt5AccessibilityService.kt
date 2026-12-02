@@ -60,6 +60,8 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var lastStatusMsg = "APEX v19.0 QUANT — ▶ START bosing"
         @Volatile var lastScanAliveMs = 0L
         @Volatile var fusionUiStatus = "Fusion X8: ekran tekshiruvi kutilmoqda"
+        @Volatile var fusionAuditStatus = ""
+            private set
         @Volatile var fusionProbeStatus = ""
             private set
         @Volatile var fusionDrainStatus = ""
@@ -210,6 +212,49 @@ class Mt5AccessibilityService : AccessibilityService() {
     private var fusionDiagnosticRecognizer: TextRecognizer? = null
     private var inspectionRunner: FusionInspectionDiagnosticRunner? = null
     private var fusionProbeCancel: (() -> Unit)? = null
+    private var sourceAudit: FusionOandaSourceAuditRunner? = null
+    internal fun isFusionSourceAuditRunning() = sourceAudit != null
+
+    /** Explicit X8 search-result audit, separate from indicator/trade pipeline. */
+    internal fun toggleFusionSourceAudit(): Boolean {
+        if (Looper.myLooper() != Looper.getMainLooper()) return false
+        sourceAudit?.let { it.cancel("foydalanuvchi to'xtatdi"); return true }
+        if (isTurboRunning || fusionDiagnosticBusy || fusionCycle != null ||
+            inspectionRunner != null || fusionProbeCancel != null) {
+            fusionAuditStatus = "X8: savdo to'xtatilgan va xizmat bo'sh bo'lishi kerak"
+            return false
+        }
+        fusionObserver.refreshForeground()
+        val state = fusionObserver.latest
+        if (state == null || !state.confirmed || state.reading.app != FusionApp.TRADING_VIEW ||
+            state.reading.screen !in setOf(FusionScreen.CHART,FusionScreen.WATCHLIST,FusionScreen.SYMBOL_SEARCH)) {
+            fusionAuditStatus = "X8: TradingView grafik yoki watchlistni oching, qayta bosing"
+            return false
+        }
+        if (!captureLease.beginDiagnosticMode()) {
+            fusionAuditStatus = "X8: ekran resursi band, qayta bosing"
+            return false
+        }
+        val token = captureLease.begin(android.os.SystemClock.elapsedRealtime(),
+            FusionCaptureLease.Owner.DIAGNOSTIC)
+        if (token == null) { captureLease.endDiagnosticMode(); return false }
+        fusionDiagnosticBusy = true
+        val runner = FusionOandaSourceAuditRunner(this,
+            FusionScreenClassifier.DEFAULT_SYMBOLS.toList(),
+            stateProvider = { fusionObserver.refreshForeground(); fusionObserver.latest },
+            authorized = { captureLease.isCurrent(token) && !isTurboRunning },
+            report = { fusionAuditStatus = it },
+            finished = {
+                if (captureLease.finish(token)) {
+                    captureLease.endDiagnosticMode()
+                    fusionDiagnosticBusy = false
+                }
+                sourceAudit = null
+            })
+        sourceAudit = runner
+        runner.start()
+        return true
+    }
 
     /** Explicit user-triggered observation only; never sends a gesture or order.
      * Reports strict OCR text candidates, not calibrated chart/candle evidence. */
@@ -619,6 +664,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        sourceAudit?.cancel("xizmat to'xtatildi")
         stopFusionInspectionDiagnostic()
         fusionProbeCancel?.invoke()
         captureLease.invalidate()
