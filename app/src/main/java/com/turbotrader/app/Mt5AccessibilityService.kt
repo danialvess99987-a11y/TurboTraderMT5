@@ -219,6 +219,18 @@ class Mt5AccessibilityService : AccessibilityService() {
 
     internal fun fusionDiagnosticProgress(): FusionScanProgress? = fusionDiagnostic?.progress()
 
+    /** Navigate only the current diagnostic target in TradingView.
+     * The later chart capture must independently confirm source and timeframe. */
+    internal fun openFusionDiagnosticOandaRow(): FusionTvSourceSelection {
+        fun failure(reason: String) = FusionTvSourceSelection(
+            FusionTvSourceStatus.PROBE_FAILED,null,reason)
+        if (Looper.myLooper() != Looper.getMainLooper() ||
+            isTurboRunning || fusionDiagnosticBusy) return failure("diagnostic-navigation-not-ready")
+        val target = fusionDiagnostic?.current() ?: return failure("no-current-scan-target")
+        val state = fusionObserver.latest ?: return failure("no-confirmed-search-state")
+        return FusionTvOandaRowProbe(this).openVerifiedRow(target.baseSymbol,state)
+    }
+
     /** Explicitly calibrated bitmap-local ROIs; no guessed phone coordinates. */
     internal fun readFusionDiagnostic(header: FusionScreenRect, legend: FusionScreenRect,
                                      periods: FusionIndicatorPeriods, callback: (Boolean) -> Unit) {
