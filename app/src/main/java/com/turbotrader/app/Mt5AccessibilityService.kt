@@ -134,6 +134,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     private val uiHandler = Handler(Looper.getMainLooper())
 
     private var closeStage = CloseStage.IDLE
+    private var closeEpoch = -1L
     private var closeStartedAt = 0L
     private var closeRetries = 0
     private var closeReason = ""
@@ -1143,7 +1144,12 @@ class Mt5AccessibilityService : AccessibilityService() {
             openSignalStreak = 0
         }
 
-        if (closeStage != CloseStage.IDLE && System.currentTimeMillis() - closeStartedAt > 10_000L) {
+        if (closeStage != CloseStage.IDLE && !runEpoch.allows(closeEpoch)) {
+            resetClose()
+            return
+        }
+        if (closeStage != CloseStage.IDLE && closeStage != CloseStage.VERIFY_CLOSED &&
+            android.os.SystemClock.elapsedRealtime() - closeStartedAt > 10_000L) {
             lastStatusMsg = "SL/TP: yopish tasdiqlanmadi! MT5 pozitsiyalarini tekshiring"
             resetClose()
             return
@@ -1830,8 +1836,10 @@ class Mt5AccessibilityService : AccessibilityService() {
 
     private fun startClose(reason: String, pnl: Double, stage: CloseStage) {
         if (!isTurboRunning) return
+        runEpoch.invalidate()
+        closeEpoch = runEpoch.snapshot() ?: return
         closeStage = stage
-        closeStartedAt = System.currentTimeMillis()
+        closeStartedAt = android.os.SystemClock.elapsedRealtime()
         closeRetries = 0
         closeReason = reason
         closePnl = pnl
@@ -1850,11 +1858,14 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
         val label = if (closeReason == "TP") "TP (${fmtUsd(closePnl)})" else "SL (${fmtUsd(closePnl)})"
 
+        if (closeStage == CloseStage.VERIFY_CLOSED) {
+            lastStatusMsg = if (android.os.SystemClock.elapsedRealtime()-closeStartedAt >= 10_000L)
+                "Yopilish tasdiqlanmadi! MT5 Trade ni qo‘lda tekshiring. Yangi savdo kutilmoqda."
+            else "SL/TP: MT5 yopish natijasi kutilmoqda"
+            if (screen != Mt5Screen.TRADE) return
+        }
+
         if (screen == Mt5Screen.BULK_MENU) {
-            if (closeStage == CloseStage.VERIFY_CLOSED) {
-                lastStatusMsg = "SL/TP: MT5 yopish natijasi kutilmoqda"
-                return
-            }
             if (closeStage != CloseStage.WAIT_BULK_MENU) {
                 lastStatusMsg = "SL/TP: menyu holati tasdiqlanmagan; qo'lda tekshiring"
                 return
@@ -1863,7 +1874,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             if (clicked) {
                 lastStatusMsg = "$label -> 'Закрыть все позиции' bosildi"
                 closeStage = CloseStage.VERIFY_CLOSED
-                closeStartedAt = System.currentTimeMillis()
+                closeStartedAt = android.os.SystemClock.elapsedRealtime()
             } else resetClose()
             return
         }
@@ -1920,7 +1931,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 if (tappedDots) {
                     lastStatusMsg = "$label -> Позиции (...) bosildi, menyu kutilmoqda..."
                     closeStage = CloseStage.WAIT_BULK_MENU
-                    closeStartedAt = System.currentTimeMillis()
+                    closeStartedAt = android.os.SystemClock.elapsedRealtime()
                 } else resetClose()
             }
 
@@ -1942,19 +1953,18 @@ class Mt5AccessibilityService : AccessibilityService() {
                     val explicitEmpty = (nodes.map { it.upper } + boxes.map { it.upper }).any {
                         it.trim() in setOf("NO OPEN POSITIONS","NO POSITIONS","НЕТ ОТКРЫТЫХ ПОЗИЦИЙ","НЕТ ПОЗИЦИЙ")
                     }
-                    if (remaining.isEmpty() && !posRowRegex.containsMatchIn(full) && explicitEmpty) {
+                    if (FusionCloseEvidence.confirmedFlat(screen == Mt5Screen.TRADE, explicitEmpty,
+                        remaining.isNotEmpty() || posRowRegex.containsMatchIn(full),
+                        readVerifiedTradePnl(bmp,scale,nodes,boxes,remaining,h))) {
                         positionsLockedInMemory = false; positionLockUntilMs = 0L; activeOrderCount = 3
                         lastSwitchTime = 0L; manualHoldUntilMs = 0L
                         val isWin = closeReason == "TP"
                         if (isWin) tpClosedCount++ else slClosedCount++
                         // Trigger PnL is not executed/realized PnL; history must verify it.
                         beep(isWin)
-                        lastStatusMsg = "YOPILDI ($closeReason): ${fmtUsd(closePnl)}"
+                        lastStatusMsg = "MT5 ochiq pozitsiya ko‘rsatmayapti ($closeReason)"
                         closeStage = CloseStage.TO_CHART
-                        closeStartedAt = System.currentTimeMillis()
-                    } else if (++closeRetries >= 3) {
-                        lastStatusMsg = "SL/TP: yopilish tasdiqlanmadi! Qo'lda tekshiring"
-                        resetClose()
+                        closeStartedAt = android.os.SystemClock.elapsedRealtime()
                     }
                 } else resetClose()
             }
@@ -2057,7 +2067,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         val active=rootInActiveWindow ?: return false
         if (active.packageName?.toString() != "net.metaquotes.metatrader5" ||
             active.windowId != root.windowId || node.windowId != root.windowId) return false
-        return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        return runEpoch.allows(closeEpoch) && autoCloseEnabled && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     private fun clickCloseAllByOcr(boxes: List<OcrBox>, w: Int, h: Int): Boolean {
@@ -2065,7 +2075,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         val bounds = FusionCloseEvidence.closeAllBounds(boxes.map {
             FusionLocatedText(it.text,FusionScreenRect(it.rect.left,it.rect.top,it.rect.right,it.rect.bottom))
         },w,h) ?: return false
-        return tap((bounds.left+bounds.right)/2f,(bounds.top+bounds.bottom)/2f)
+        return runEpoch.allows(closeEpoch) && autoCloseEnabled && tap((bounds.left+bounds.right)/2f,(bounds.top+bounds.bottom)/2f)
     }
 
     private fun scanPositions(bmp: Bitmap, scale: Float, nodes: List<NodeInfo>, boxes: List<OcrBox>, w: Int, h: Int): List<PosRow> {

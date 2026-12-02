@@ -80,11 +80,11 @@ class MainActivity : AppCompatActivity() {
         val slVals = doubleArrayOf(1.00, 2.00, 3.00, 5.00, 10.00)
         card.addView(gap())
         card.addView(ownerChoice(listOf(
-            "SL: -$1.00 / bitim (3 ta = -$3.00)",
-            "SL: -$2.00 / bitim (3 ta = -$6.00 - Tavsiya)",
-            "SL: -$3.00 / bitim (3 ta = -$9.00)",
-            "SL: -$5.00 / bitim (3 ta = -$15.00)",
-            "SL: -$10.00 / bitim (3 ta = -$30.00)"
+            "SL: -$1.00 / bitim (jami zarar ko‘pi bilan 6 USD)",
+            "SL: -$2.00 / bitim (jami zarar ko‘pi bilan 6 USD)",
+            "SL: -$3.00 / bitim (jami zarar ko‘pi bilan 6 USD)",
+            "SL: -$5.00 / bitim (jami zarar ko‘pi bilan 6 USD)",
+            "SL: -$10.00 / bitim (jami zarar ko‘pi bilan 6 USD)"
         ), slVals.toList(), { Mt5AccessibilityService.stopLossUsd }) {
             Mt5AccessibilityService.stopLossUsd = it
         })

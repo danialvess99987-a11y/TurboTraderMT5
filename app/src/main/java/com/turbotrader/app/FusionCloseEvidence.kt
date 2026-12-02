@@ -23,7 +23,11 @@ internal object FusionCloseEvidence {
     /** User-configured group limit is fixed for the session. Observed row
      * count cannot alter it, even when positions are manually opened or missed. */
     fun lossLimit(perPosition: Double,observedCount: Int,configuredCount: Int): Double =
-        perPosition * configuredCount.coerceAtLeast(1)
+        if (!perPosition.isFinite() || perPosition <= 0.0) 6.0
+        else minOf(6.0, perPosition * configuredCount.coerceAtLeast(1))
+
+    fun confirmedFlat(trade: Boolean, explicitEmpty: Boolean, rows: Boolean, total: Double?) =
+        trade && explicitEmpty && !rows && (total == null || total == 0.0)
     private fun label(s: String)=s.trim().lowercase(Locale.ROOT).replace(Regex("""\s+""")," ")
     fun isTradeTitle(s: String)=label(s) in setOf("trade","торговля")
     fun isPositionsTitle(s: String)=label(s) in setOf("positions","позиции")
