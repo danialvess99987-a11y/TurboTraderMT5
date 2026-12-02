@@ -60,6 +60,8 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var lastStatusMsg = "APEX v19.0 QUANT — ▶ START bosing"
         @Volatile var lastScanAliveMs = 0L
         @Volatile var fusionUiStatus = "Fusion X8: ekran tekshiruvi kutilmoqda"
+        @Volatile var fusionProbeStatus = ""
+            private set
         @Volatile var fusionDrainStatus = ""
             private set
 
@@ -207,6 +209,107 @@ class Mt5AccessibilityService : AccessibilityService() {
     private var fusionDiagnosticGeneration = 0L
     private var fusionDiagnosticRecognizer: TextRecognizer? = null
     private var inspectionRunner: FusionInspectionDiagnosticRunner? = null
+    private var fusionProbeCancel: (() -> Unit)? = null
+
+    /** Explicit user-triggered observation only; never sends a gesture or order.
+     * Reports strict OCR text candidates, not calibrated chart/candle evidence. */
+    internal fun probeFusionChartText(): Boolean {
+        if (Looper.myLooper() != Looper.getMainLooper()) return false
+        if (isTurboRunning || fusionDiagnosticBusy || fusionCycle != null ||
+            inspectionRunner != null || fusionProbeCancel != null) {
+            fusionProbeStatus = "OCR sinovi: savdo to'xtatilgan va xizmat bo'sh bo'lishi kerak"
+            return false
+        }
+        fusionObserver.refreshForeground()
+        val prior = fusionObserver.latest
+        val symbol = prior?.reading?.symbol
+        if (prior == null || !prior.confirmed || prior.reading.app != FusionApp.TRADING_VIEW ||
+            prior.reading.screen != FusionScreen.CHART || symbol == null) {
+            fusionProbeStatus = "OCR sinovi: TradingView OANDA grafigini oching, qayta bosing"
+            return false
+        }
+        if (!captureLease.beginDiagnosticMode()) {
+            fusionProbeStatus = "OCR sinovi: ekran resursi band, qayta bosing"
+            return false
+        }
+        val token = captureLease.begin(android.os.SystemClock.elapsedRealtime(),
+            FusionCaptureLease.Owner.DIAGNOSTIC)
+        if (token == null) { captureLease.endDiagnosticMode(); return false }
+        fusionDiagnosticBusy = true
+        fusionProbeStatus = "OCR sinovi: oyna o'qilmoqda..."
+        val reader = try { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+            catch (_: RuntimeException) {
+                captureLease.finish(token); captureLease.endDiagnosticMode()
+                fusionDiagnosticBusy = false
+                fusionProbeStatus = "OCR sinovi: recognizer yaratilmadi"
+                return false
+            }
+        val completion = FusionDiagnosticCompletion(token.startedAtMs,5000L)
+        fun allowed() = captureLease.isCurrent(token) && !isTurboRunning &&
+            completion.isAccepting(android.os.SystemClock.elapsedRealtime())
+        val watchdog = Runnable {
+            if (captureLease.isCurrent(token) && completion.timeout()) {
+                fusionProbeStatus = "OCR sinovi: timeout"
+                fusionDrainStatus = "OCR resursi bo'shashi kutilmoqda"
+            }
+        }
+        fusionProbeCancel = {
+            if (completion.timeout()) fusionProbeStatus = "OCR sinovi: bekor qilindi"
+        }
+        uiHandler.postDelayed(watchdog,5000L)
+        fun finish(message: String) {
+            val accepted = allowed()
+            val notify = completion.drained()
+            uiHandler.removeCallbacks(watchdog)
+            try { reader.close() } catch (_: RuntimeException) {}
+            fusionProbeCancel = null
+            if (captureLease.finish(token)) {
+                captureLease.endDiagnosticMode()
+                fusionDiagnosticBusy = false
+                fusionDrainStatus = ""
+                if (notify) fusionProbeStatus = if (accepted) message else "OCR sinovi: eskirgan yoki bekor qilingan"
+            }
+        }
+        fusionCapture.capture("com.tradingview.tradingviewapp") { result ->
+            if (result !is FusionWindowCapture.Result.Image) {
+                finish("OCR sinovi: " + (result as FusionWindowCapture.Result.Failure).cause.name)
+                return@capture
+            }
+            val bitmap = result.bitmap
+            if (!allowed()) { bitmap.recycle(); finish("OCR sinovi: bekor qilindi"); return@capture }
+            try {
+                reader.process(InputImage.fromBitmap(bitmap,0)).addOnCompleteListener(mainExecutor) { task ->
+                    var report = "OCR sinovi: tasdiqlanmadi"
+                    try {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        val root = rootInActiveWindow
+                        if (allowed() && task.isSuccessful &&
+                            root != null && root.packageName?.toString() == result.packageName &&
+                            root.windowId == result.windowId &&
+                            fusionCapture.frameRegistry.matchesCapture(FusionCapturedFrame(result.frameId,
+                                result.packageName,result.windowId,result.capturedAtMs),now) &&
+                            now-result.capturedAtMs in 0L..1500L) {
+                            val lines = task.result.textBlocks.flatMap { it.lines }.map { it.text }
+                            val candidate = FusionChartTextProbe.read(symbol,lines)
+                            report = if (candidate == null) "OCR sinovi: OANDA sarlavhasi/timeframe tasdiqlanmadi"
+                            else if (FusionSameFrameUiEvidence.confirm(prior,
+                                    FusionEvidence(result.packageName,lines),
+                                    FusionScanTarget(symbol,candidate.header.timeframe),result.frameId,
+                                    result.capturedAtMs,now,setOf(symbol)) == null)
+                                "OCR sinovi: grafik kadri tasdiqlanmadi"
+                            else candidate.summary()
+                        }
+                    } catch (_: RuntimeException) {
+                        report = "OCR sinovi: o'qish xatosi"
+                    } finally {
+                        bitmap.recycle()
+                        finish(report)
+                    }
+                }
+            } catch (_: RuntimeException) { bitmap.recycle(); finish("OCR sinovi: ML Kit xatosi") }
+        }
+        return true
+    }
 
     /** Explicit read-only service entry. Requires a calibrated visual measurement
      * provider; does not start live trading or guess inspection mode. */
@@ -517,6 +620,7 @@ class Mt5AccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         stopFusionInspectionDiagnostic()
+        fusionProbeCancel?.invoke()
         captureLease.invalidate()
         fusionDrainStatus = ""
         stopFusionDiagnosticCycle()

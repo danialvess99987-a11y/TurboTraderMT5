@@ -173,7 +173,13 @@ class FloatingOverlayService : Service() {
         }
 
         row.addView(startBtn); row.addView(space(8)); row.addView(modeBtn); row.addView(space(8)); row.addView(tpBtn)
-        listOf(priceTv, tpSlTv, indTv, radarTv, msgTv, row).forEach { body.addView(it) }
+        val probeBtn = miniBtn("TV OCR TEST", "#1E293B", Color.WHITE) {
+            val service = Mt5AccessibilityService.instance
+            if (service == null) {
+                Toast.makeText(this,"Accessibility xizmatini yoqing",Toast.LENGTH_SHORT).show()
+            } else service.probeFusionChartText()
+        }
+        listOf(priceTv, tpSlTv, indTv, radarTv, msgTv, row, probeBtn).forEach { body.addView(it) }
         rootView.addView(header); rootView.addView(body)
         wm.addView(rootView, params)
         rootView.post { updateBounds() }
@@ -238,7 +244,9 @@ class FloatingOverlayService : Service() {
                 val drain = Mt5AccessibilityService.fusionDrainStatus
                 msgTv.text = Mt5AccessibilityService.lastStatusMsg + "\n👁 " +
                     Mt5AccessibilityService.fusionUiStatus +
-                    (if (drain.isNotEmpty()) "\n⚠ " + drain else "")
+                    (if (drain.isNotEmpty()) "\n⚠ " + drain else "") +
+                    (if (Mt5AccessibilityService.fusionProbeStatus.isNotEmpty())
+                        "\n" + Mt5AccessibilityService.fusionProbeStatus else "")
 
                 startBtn.text = if (run) "■ STOP" else "▶ START"
                 startBtn.setTextColor(if (run) Color.WHITE else Color.BLACK)

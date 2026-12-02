@@ -37,6 +37,16 @@ internal object FusionOhlcInspectionParser {
             frame.sourceProof.observedAtMs != frame.capturedAtMs ||
             labels.isEmpty() || labels.size > 16) return null
 
+        val values = decodeLabels(labels) ?: return null
+        return FusionInspectedOhlc(frame.symbol,frame.timeframe,frame.frameId,
+            frame.windowId,frame.capturedAtMs,values.open,values.high,values.low,values.close)
+    }
+
+    /** Numeric text only, NOT evidence of an inspected or live candle. */
+    internal data class Values(val open: BigDecimal,val high: BigDecimal,
+                               val low: BigDecimal,val close: BigDecimal)
+    fun decodeLabels(labels: List<String>): Values? {
+        if (labels.isEmpty() || labels.size > 16) return null
         val values = mutableMapOf<Char,BigDecimal>()
         for (raw in labels) {
             val line = raw.trim().uppercase(Locale.US)
@@ -57,7 +67,6 @@ internal object FusionOhlcInspectionParser {
         val c = values['C'] ?: return null
         if (values.size != 4 || h < l || o < l || o > h || c < l || c > h)
             return null
-        return FusionInspectedOhlc(frame.symbol,frame.timeframe,frame.frameId,
-            frame.windowId,frame.capturedAtMs,o,h,l,c)
+        return Values(o,h,l,c)
     }
 }
