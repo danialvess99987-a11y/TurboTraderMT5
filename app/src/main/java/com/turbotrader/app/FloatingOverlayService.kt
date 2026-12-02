@@ -191,7 +191,21 @@ class FloatingOverlayService : Service() {
                 Toast.makeText(this,"Accessibility xizmatini yoqing",Toast.LENGTH_SHORT).show()
             } else service.toggleFusionSourceAudit(openCharts = true)
         }
-        listOf(priceTv, tpSlTv, indTv, radarTv, msgTv, row, probeBtn, auditBtn, chartAuditBtn).forEach { body.addView(it) }
+        val reportBtn = miniBtn("X8 COPY REPORT", "#1E293B", Color.WHITE) {
+            val report=Mt5AccessibilityService.fusionAuditReport
+            if (report.isBlank()) {
+                Toast.makeText(this,"Avval X8 sinovini ishga tushiring",Toast.LENGTH_SHORT).show()
+            } else {
+                try {
+                    val clipboard=getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Fusion X8 audit",report))
+                    Toast.makeText(this,"X8 hisobot nusxalandi",Toast.LENGTH_SHORT).show()
+                } catch (_: RuntimeException) {
+                    Toast.makeText(this,"Hisobot nusxalanmadi",Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        listOf(priceTv, tpSlTv, indTv, radarTv, msgTv, row, probeBtn, auditBtn, chartAuditBtn,reportBtn).forEach { body.addView(it) }
         rootView.addView(header); rootView.addView(body)
         wm.addView(rootView, params)
         rootView.post { updateBounds() }
