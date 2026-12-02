@@ -80,7 +80,7 @@ internal object FusionMarketRanking {
     ): List<FusionAssetAssessment> {
         val userSymbols = configuredSymbols.map { it.uppercase(Locale.US) }.distinct()
         val allowedMt5 = availableMt5Symbols // MT5 symbol names are case sensitive.
-        val mapped = brokerSymbolMap.mapKeys { it.key.uppercase(Locale.US) }
+        val mapped = FusionBrokerMapping.unambiguous(brokerSymbolMap)
         val observed = readings.groupBy { it.baseSymbol.uppercase(Locale.US) }
         return userSymbols.map { symbol ->
             val versions = observed[symbol].orEmpty()
