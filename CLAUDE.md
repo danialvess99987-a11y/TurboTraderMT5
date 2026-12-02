@@ -1,5 +1,15 @@
 # Claude Code — TurboTrader Fusion X8 / Android
 
+## NEW MANDATORY REQUIREMENT — OANDA SOURCE ONLY (2026-12-02)
+
+Owner uploaded TradingView Android symbol-search screenshot: XAUUSD appears at ICE, Vantage, FOREXCOM, OANDA, Capital.com, FXCM, IC, and crypto perpetual pairs. **The scan must select ONLY the OANDA row for every configured TradingView asset.** Example: `OANDA:XAUUSD`; `ICE:XAUUSD`, `FOREXCOM:XAUUSD`, `VANTAGE:XAUUSD`, bare `XAUUSD` are not valid confirmed TV chart sources. Require exact provider+symbol within the same result row and a fresh provider-confirmed CHART view. Never infer a row from hard-coded screen coordinates or select an alternative data vendor when OANDA lacks a symbol. Log source unavailable and allow other available instruments to be scanned. **MT5 execution instrument may be Exness or another broker; only TradingView analysis source is OANDA.** Do not assume OANDA has every one of the eight original assets (availability must be verified individually).
+
+## NEW MANDATORY REQUIREMENT — CHART AUTO-FIT TV AND MT5
+
+Robot must adapt the visible chart area for its own screenshot-based analysis on every necessary chart open/timeframe switch, not rely on fixed candle x/y positions. Measure chart plotting bounds, last candle, candle count/spacing, vertical price margins, occlusion and scale-label visibility. Prefer TradingView Auto price scale / reset price scale, MT5 Android chart scaling, and verified bounded pan/pinch zoom ONLY when a fresh chart and source/timeframe have been confirmed. Do not alter trading/account/risk settings. The pure `FusionChartFitPlanner` and `FusionChartFitSession` do not authorize blind gestures; implement actual on-device screenshot measurement and UI control adapter with verify-after-adjustment tests. Preserve user chart layout/settings when feasible. Never infer true OANDA source from the displayed base ticker alone.
+
+Reiterate on EVERY Claude task: NO hidden daily trade quotas, no demo/real account locks, no stealth lot/trade-count limits, no unauthorized cooldowns; correctness checks for unknown UI, stale data, broker rules and duplicate orders are still required.
+
 This repository is a user-owned Android 15 trading assistant. ChatGPT is the chief architect/reviewer; Claude Code is the independent implementation and verification agent. **Never claim a feature, build, or test passed without evidence.** Work on a feature branch and submit reviewable PRs; do not overwrite the working version.
 
 ## Non-negotiable product requirements
