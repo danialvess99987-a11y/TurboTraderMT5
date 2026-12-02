@@ -18,13 +18,18 @@ class FloatingOverlayService : Service() {
 
     companion object {
         @Volatile var overlayBounds = Rect()
-        @Volatile var isXRayHidden = false
+        private val overlayCommands = FusionOverlayCommands()
+        val isXRayHidden: Boolean get() = overlayCommands.hidden()
         @Volatile private var activeInstance: FloatingOverlayService? = null
         private val mainHandler = Handler(Looper.getMainLooper())
 
         fun setXRayMode(hidden: Boolean) {
-            isXRayHidden = hidden
-            mainHandler.post { activeInstance?.applyXRay(hidden) }
+            val request = overlayCommands.request(hidden)
+            mainHandler.post {
+                overlayCommands.applyIfCurrent(request) { value ->
+                    activeInstance?.applyXRay(value)
+                }
+            }
         }
     }
 
@@ -54,6 +59,7 @@ class FloatingOverlayService : Service() {
         MarketIntelEngine.start()
         startNotif()
         buildUi()
+        overlayCommands.applyLatest { applyXRay(it) }
         startLoop()
     }
 
@@ -278,8 +284,10 @@ class FloatingOverlayService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
-        if (activeInstance === this) activeInstance = null
-        isXRayHidden = false
+        if (activeInstance === this) {
+            activeInstance = null
+            overlayCommands.reset()
+        }
         uiJob?.cancel()
         overlayBounds = Rect()
         try { wm.removeView(rootView) } catch (_: Exception) {}
