@@ -77,8 +77,7 @@ class Mt5AccessibilityService : AccessibilityService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var scannerJob: Job? = null
-    private val isCapturing = AtomicBoolean(false)
-    @Volatile private var captureStartedAt = 0L
+    private val captureLease = FusionCaptureLease()
     @Volatile private var consecutiveCaptureFailures = 0
     @Volatile private var currentScreen = Mt5Screen.OTHER_APP
     @Volatile private var needXRayNextScan = false
@@ -139,9 +138,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     }
 
     fun onNetworkRestored() {
-        if (isCapturing.get() && System.currentTimeMillis() - captureStartedAt > 1_500L) {
-            isCapturing.set(false)
-        }
+        captureLease.expire(android.os.SystemClock.elapsedRealtime(),1_500L)
         openSignalStreak = 0
         closeConfirmStreak = 0
         if (isTurboRunning) {
@@ -154,8 +151,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         scannerJob = serviceScope.launch {
             while (isActive) {
                 val now = System.currentTimeMillis()
-                if (isCapturing.get() && now - captureStartedAt > 3_500L) {
-                    isCapturing.set(false)
+                if (captureLease.expire(android.os.SystemClock.elapsedRealtime(),3_500L)) {
                     if (closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE) {
                         FloatingOverlayService.setXRayMode(false)
                     }
@@ -168,7 +164,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 try {
                     captureScreen()
                 } catch (_: Exception) {
-                    isCapturing.set(false)
+                    // A failed loop iteration does not release another capture.
                 }
 
                 val busy = isTurboRunning && (closeStage != CloseStage.IDLE || switchStage != SwitchStage.IDLE)
@@ -401,6 +397,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        captureLease.invalidate()
         stopFusionDiagnosticCycle()
         fusionDiagnosticRecognizer?.close()
         fusionDiagnosticRecognizer = null
@@ -413,8 +410,8 @@ class Mt5AccessibilityService : AccessibilityService() {
     }
 
     private fun captureScreen() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isCapturing.compareAndSet(false, true)) return
-        captureStartedAt = System.currentTimeMillis()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val lease = captureLease.begin(android.os.SystemClock.elapsedRealtime()) ?: return
 
         if (!isTurboRunning) {
             if (closeStage != CloseStage.IDLE) resetClose()
@@ -431,6 +428,10 @@ class Mt5AccessibilityService : AccessibilityService() {
             takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
                 override fun onSuccess(res: ScreenshotResult) {
                     val hb = res.hardwareBuffer
+                    if (!captureLease.isCurrent(lease)) {
+                        try { hb.close() } catch (_: Exception) {}
+                        return
+                    }
                     var softBmp: Bitmap? = null
                     try {
                         Bitmap.wrapHardwareBuffer(hb, res.colorSpace)?.let { hw ->
@@ -440,15 +441,17 @@ class Mt5AccessibilityService : AccessibilityService() {
                     } catch (_: Exception) {
                     } finally {
                         try { hb.close() } catch (_: Exception) {}
-                        if (useXRay && closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE && System.currentTimeMillis() >= xrayHoldUntilMs) {
+                        if (captureLease.isCurrent(lease) && useXRay && closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE && System.currentTimeMillis() >= xrayHoldUntilMs) {
                             FloatingOverlayService.setXRayMode(false)
                         }
                     }
 
-                    val raw = softBmp ?: run { isCapturing.set(false); return }
+                    val raw = softBmp ?: run { captureLease.finish(lease); return }
+                    if (!captureLease.isCurrent(lease)) { raw.recycle(); return }
                     serviceScope.launch {
                         var bmp: Bitmap? = null
                         try {
+                            if (!captureLease.isCurrent(lease)) { raw.recycle(); return@launch }
                             val ow = raw.width
                             val oh = raw.height
                             val scale = if (ow > 720) 720f / ow else 1f
@@ -460,32 +463,31 @@ class Mt5AccessibilityService : AccessibilityService() {
                             recognizer.process(InputImage.fromBitmap(finalBmp, 0))
                                 .addOnSuccessListener { visionText ->
                                     try {
-                                        consecutiveCaptureFailures = 0
-                                        lastScanAliveMs = System.currentTimeMillis()
-                                        analyzeVision(visionText, finalBmp, ow, oh, scale, useXRay)
+                                        captureLease.publishIfCurrent(lease) {
+                                            consecutiveCaptureFailures = 0
+                                            lastScanAliveMs = System.currentTimeMillis()
+                                            analyzeVision(visionText, finalBmp, ow, oh, scale, useXRay)
+                                        }
                                     } catch (_: Exception) {}
                                 }
                                 .addOnCompleteListener {
                                     try { finalBmp.recycle() } catch (_: Exception) {}
-                                    isCapturing.set(false)
-                                }
-                                .addOnCanceledListener {
-                                    try { finalBmp.recycle() } catch (_: Exception) {}
-                                    isCapturing.set(false)
+                                    captureLease.finish(lease)
                                 }
                         } catch (_: Exception) {
                             try { bmp?.recycle() } catch (_: Exception) {}
                             try { if (!raw.isRecycled) raw.recycle() } catch (_: Exception) {}
-                            isCapturing.set(false)
+                            captureLease.finish(lease)
                         }
                     }
                 }
 
                 override fun onFailure(code: Int) {
+                    if (!captureLease.isCurrent(lease)) return
                     if (useXRay && System.currentTimeMillis() >= xrayHoldUntilMs) {
                         FloatingOverlayService.setXRayMode(false)
                     }
-                    isCapturing.set(false)
+                    captureLease.finish(lease)
                     if (code == ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS) {
                         lastStatusMsg = "Maxsus imkoniyatlardan ilovani qayta yoqing!"
                     }
@@ -493,7 +495,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             })
         } catch (_: Exception) {
             if (useXRay) FloatingOverlayService.setXRayMode(false)
-            isCapturing.set(false)
+            captureLease.finish(lease)
         }
     }
 
