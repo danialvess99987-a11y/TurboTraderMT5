@@ -32,7 +32,9 @@ internal class FusionWindowCapture(private val service: AccessibilityService) {
             val capturedAtMs: Long,
             /** Generated only on a successful real target-window capture. */
             val frameId: Long,
-            val packageName: String
+            val packageName: String,
+            /** Window layer evidence, to be compared against measured chart ROI. */
+            val windowLayers: FusionWindowLayerSnapshot? = null
         ) : Result()
 
         data class Failure(
@@ -57,6 +59,7 @@ internal class FusionWindowCapture(private val service: AccessibilityService) {
     private val mainHandler = Handler(Looper.getMainLooper())
     /** Registered exclusively from successful Android target-window captures. */
     val frameRegistry = FusionWindowFrameRegistry()
+    private val layerProbe = FusionWindowLayerProbe(service)
 
     /** Captures one explicitly identified target package; no generic screen scrape. */
     fun capture(
@@ -166,7 +169,8 @@ internal class FusionWindowCapture(private val service: AccessibilityService) {
                                 windowId = window.id,
                                 capturedAtMs = captureTime,
                                 frameId = id,
-                                packageName = expectedPackage
+                                packageName = expectedPackage,
+                                windowLayers = layerProbe.snapshot(window.id)
                             ))
                         }
                     }
