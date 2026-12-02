@@ -19,6 +19,13 @@ internal class FusionCaptureLease {
         return true
     }
 
+    /** Final mutation and release are indivisible with respect to a new generation. */
+    @Synchronized fun finishWith(token: Token, action: () -> Unit): Boolean {
+        if (active != token) return false
+        try { action() } finally { active = null }
+        return true
+    }
+
     @Synchronized fun expire(nowMs: Long, timeoutMs: Long): Boolean {
         val token = active ?: return false
         if (timeoutMs <= 0 || nowMs < token.startedAtMs ||
