@@ -21,7 +21,8 @@ class FusionCloseEvidenceTest {
     @Test fun configuredBatchCeilingAndExactAction() {
         assertEquals(6.0,FusionCloseEvidence.lossLimit(2.0,20,3),0.0)
         assertEquals(6.0,FusionCloseEvidence.lossLimit(2.0,3,3),0.0)
-        assertEquals(2.0,FusionCloseEvidence.lossLimit(2.0,1,3),0.0)
+        assertEquals(6.0,FusionCloseEvidence.lossLimit(2.0,1,3),0.0)
+        assertEquals(6.0,FusionCloseEvidence.lossLimit(2.0,0,3),0.0)
         assertTrue(FusionCloseEvidence.exactCloseAll("Закрыть все позиции"))
         assertFalse(FusionCloseEvidence.exactCloseAll("Close all profitable positions"))
     }
