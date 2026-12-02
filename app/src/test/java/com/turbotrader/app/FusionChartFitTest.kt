@@ -1,0 +1,137 @@
+package com.turbotrader.app
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class FusionChartFitTest {
+    private val t = 10_000L
+    private fun v(
+        app: FusionApp = FusionApp.TRADING_VIEW,
+        symbol: String = "XAUUSD",
+        plot: FusionScreenRect = FusionScreenRect(0, 0, 600, 400),
+        count: Int = 70,
+        firstX: Int? = 15,
+        lastX: Int? = 550,
+        topY: Int? = 60,
+        bottomY: Int? = 340,
+        auto: Boolean? = null,
+        measuredAt: Long = t,
+        proof: FusionTvChartSourceProof? =
+            FusionTvChartSourceProof("OANDA:XAUUSD", t, true)
+    ) = FusionChartViewport(
+        app, symbol, "M5", plot, count, firstX, lastX,
+        topY, bottomY, true, true, auto, proof, measuredAt
+    )
+
+    @Test fun readableOandaGoldChartRequiresNoAdjustment() {
+        val r = FusionChartFitPlanner.assess(v(), t + 200)
+        assertEquals(FusionChartFitStatus.READY, r.status)
+        assertEquals(FusionChartFitAction.NONE, r.action)
+        assertTrue(r.qualityScore >= 90)
+    }
+
+    @Test fun tradingViewAutoScaleIsPreferredWhenItIsOff() {
+        val r = FusionChartFitPlanner.assess(v(auto=false), t + 200)
+        assertEquals(FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE, r.action)
+    }
+
+    @Test fun clippedPriceRangeRequiresResetInsteadOfGuessingPriceValues() {
+        val r = FusionChartFitPlanner.assess(v(topY=3), t + 200)
+        assertEquals(FusionChartFitAction.RESET_TRADINGVIEW_PRICE_SCALE, r.action)
+    }
+
+    @Test fun mt5UsesDifferentScaleAdjustmentAndDoesNotNeedOandaProof() {
+        val r = FusionChartFitPlanner.assess(v(app=FusionApp.META_TRADER_5,
+            topY=3, proof=null), t + 200)
+        assertEquals(FusionChartFitAction.RESTORE_MT5_PRICE_SCALE, r.action)
+    }
+
+    @Test fun excessiveCrowdedCandlesPromptsHorizontalZoomIn() {
+        val r = FusionChartFitPlanner.assess(v(count=150), t + 200)
+        assertEquals(FusionChartFitAction.ZOOM_IN_HORIZONTAL, r.action)
+    }
+
+    @Test fun tooFewCandlesPromptsHorizontalZoomOut() {
+        val r = FusionChartFitPlanner.assess(v(count=18), t + 200)
+        assertEquals(FusionChartFitAction.ZOOM_OUT_HORIZONTAL, r.action)
+    }
+
+    @Test fun displacedLastCandlePromptsPanToLatest() {
+        val r = FusionChartFitPlanner.assess(v(lastX=280), t + 200)
+        assertEquals(FusionChartFitAction.PAN_TO_LATEST_CANDLE, r.action)
+    }
+
+    @Test fun missingCandlesMustNotTriggerBlindPinchGesture() {
+        val r = FusionChartFitPlanner.assess(v(firstX=null, lastX=null), t + 200)
+        assertEquals(FusionChartFitStatus.WAIT_FOR_EVIDENCE, r.status)
+        assertEquals(FusionChartFitAction.NONE, r.action)
+    }
+
+    @Test fun missingScaleLabelsCannotBeAssumedUsable() {
+        val input = v().copy(priceScaleLabelsVisible=false)
+        assertEquals(FusionChartFitStatus.WAIT_FOR_EVIDENCE,
+            FusionChartFitPlanner.assess(input, t + 200).status)
+    }
+
+    @Test fun otherBrokerChartIsNeverCalibratedAsOanda() {
+        val wrong = v(proof=FusionTvChartSourceProof("ICE:XAUUSD", t, true))
+        val r = FusionChartFitPlanner.assess(wrong, t + 100)
+        assertEquals(FusionChartFitStatus.WAIT_FOR_EVIDENCE, r.status)
+        assertEquals("oanda-chart-source-unverified", r.reason)
+    }
+
+    @Test fun staleOrUnconfirmedChartIsNotAdjusted() {
+        val old = v(measuredAt=t-2_000)
+        assertEquals(FusionChartFitStatus.WAIT_FOR_EVIDENCE,
+            FusionChartFitPlanner.assess(old, t+100).status)
+        val unknown = v().copy(chartAndSymbolConfirmed=false)
+        assertEquals(FusionChartFitStatus.WAIT_FOR_EVIDENCE,
+            FusionChartFitPlanner.assess(unknown, t+100).status)
+    }
+
+    @Test fun adaptationWorksAcrossNarrowAndWideDisplayBounds() {
+        val narrow = v(plot=FusionScreenRect(10, 40, 330, 520),
+            count=37, firstX=16, lastX=315, topY=100, bottomY=455)
+        val wide = v(plot=FusionScreenRect(10, 40, 1010, 520),
+            count=90, firstX=20, lastX=930, topY=100, bottomY=455)
+        assertEquals(FusionChartFitStatus.READY,
+            FusionChartFitPlanner.assess(narrow, t+100).status)
+        assertEquals(FusionChartFitStatus.READY,
+            FusionChartFitPlanner.assess(wide, t+100).status)
+    }
+
+    @Test fun adjustmentRequiresNewScreenshotAfterTap() {
+        val session = FusionChartFitSession()
+        val before = v(topY=2)
+        val plan = session.next(before, t+100)
+        assertEquals(FusionChartFitStatus.ADJUST, plan.status)
+        assertTrue(session.markAdjustmentDispatched(plan.action, t+200))
+        assertFalse(session.markAdjustmentDispatched(plan.action, t+250))
+        assertEquals(FusionChartFitStatus.WAIT_FOR_EVIDENCE,
+            session.next(before, t+300).status)
+        val after = v(measuredAt=t+400, proof=FusionTvChartSourceProof(
+            "OANDA:XAUUSD", t+400, true))
+        assertEquals(FusionChartFitStatus.READY,
+            session.next(after, t+500).status)
+    }
+
+    @Test fun failureToImproveChartStopsRepeatedGestures() {
+        val session = FusionChartFitSession()
+        val before = v(topY=3)
+        val plan = session.next(before, t+100)
+        assertTrue(session.markAdjustmentDispatched(plan.action, t+200))
+        val notBetter = v(topY=3, measuredAt=t+400,
+            proof=FusionTvChartSourceProof("OANDA:XAUUSD", t+400, true))
+        val r = session.next(notBetter, t+500)
+        assertEquals(FusionChartFitStatus.UNAVAILABLE, r.status)
+        assertEquals("adjustment-not-improving-need-device-review", r.reason)
+    }
+
+    @Test fun neverTouchesTradeOrAccountSettings() {
+        val values = FusionChartFitAction.values().map { it.name }
+        assertTrue(values.none { name ->
+            listOf("TRADE", "LOT", "ACCOUNT", "DEMO", "REAL", "ORDER", "BUY", "SELL")
+                .any { name.contains(it) }
+        })
+    }
+}
