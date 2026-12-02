@@ -326,8 +326,8 @@ class Mt5AccessibilityService : AccessibilityService() {
                     stopFusionDiagnosticCycle()
                     return
                 }
-                val now = android.os.SystemClock.elapsedRealtime()
                 fusionObserver.refreshForeground()
+                val now = android.os.SystemClock.elapsedRealtime()
                 cycle.sync(fusionDiagnostic?.current(),now)
                 val state = fusionObserver.latest
                 when (cycle.phase) {
