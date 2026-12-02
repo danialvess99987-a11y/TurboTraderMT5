@@ -7,6 +7,17 @@ internal class FusionTimeframeAudit(symbols: List<String>) {
         .filter { it.isNotBlank() }.distinct()
     private val intervals=listOf("M15","M5","M1")
     private val records=linkedMapOf<FusionScanTarget,Pair<Boolean,String>>()
+    private val observations=linkedMapOf<FusionScanTarget,FusionAuditChartObservation>()
+    fun recordObservation(target: FusionScanTarget, observation: FusionAuditChartObservation,
+                          now: Long): Boolean {
+        if (observation.target != target || observation.frameId <= 0 ||
+            observation.capturedAtMs < 0 || now < observation.capturedAtMs ||
+            now-observation.capturedAtMs > 1500L ||
+            observations.values.any { it.frameId == observation.frameId }) return false
+        if (!record(target,true,"OCR mos")) return false
+        observations[target]=observation.copy(indicators=observation.indicators.toList())
+        return true
+    }
     fun next(symbol: String): FusionScanTarget? =
         if (symbol !in assets) null else intervals.map { FusionScanTarget(symbol,it) }
             .firstOrNull { it !in records }
@@ -26,13 +37,20 @@ internal class FusionTimeframeAudit(symbols: List<String>) {
     fun summary(): String {
         val total=assets.size*intervals.size
         val matched=records.values.count { it.first }
-        return "MTF ${records.size}/$total; OCR mos: $matched\n"+
+        val indicatorFrames=observations.values.count { it.indicators.isNotEmpty() }
+        val latest=observations.values.lastOrNull { it.indicators.isNotEmpty() }
+        val detail=latest?.let { value ->
+            "\nMatn (tasdiqlanmagan ROI): "+value.target.baseSymbol+" "+value.target.timeframe+" "+
+                value.indicators.take(8).joinToString(" ") { "${it.name}(${it.period})=${it.value}" }
+        }.orEmpty()
+        return "MTF ${records.size}/$total; OCR mos: $matched; indikator matni: $indicatorFrames\n"+
             assets.joinToString(" | ") { symbol ->
                 symbol+": "+intervals.joinToString("/") { tf ->
                     val r=records[FusionScanTarget(symbol,tf)]
                     tf+when(r?.first) { true -> ":+"
-                        false -> ":?" ; null -> ":-" }
+                        false -> ":?" ; null -> ":-" } +
+                        (observations[FusionScanTarget(symbol,tf)]?.let { "(${it.indicators.size})" } ?: "")
                 }
-            }
+            } + detail
     }
 }
