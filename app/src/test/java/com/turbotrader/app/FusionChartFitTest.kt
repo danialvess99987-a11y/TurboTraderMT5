@@ -5,6 +5,8 @@ import org.junit.Test
 
 class FusionChartFitTest {
     private val t = 10_000L
+    private fun chartProof(symbol:String="XAUUSD",at:Long=t,frame:Long=41L) =
+        FusionTvChartSourceProof.fromObservedChartLabels("OANDA",symbol,frame,7,at,true)!!
     private fun v(
         app: FusionApp = FusionApp.TRADING_VIEW,
         symbol: String = "XAUUSD",
@@ -17,11 +19,12 @@ class FusionChartFitTest {
         auto: Boolean? = null,
         measuredAt: Long = t,
         proof: FusionTvChartSourceProof? =
-            FusionTvChartSourceProof("OANDA:XAUUSD", t, true)
+            chartProof()
     ) = FusionChartViewport(
         app, symbol, "M5", plot, count, firstX, lastX,
         topY, bottomY, true, true, auto, proof, measuredAt,
-        realtimeEdgeVisible = true
+        realtimeEdgeVisible = true,
+        frameId = 41L
     )
 
     @Test fun readableOandaGoldChartRequiresNoAdjustment() {
@@ -75,7 +78,7 @@ class FusionChartFitTest {
     }
 
     @Test fun otherBrokerChartIsNeverCalibratedAsOanda() {
-        val wrong = v(proof=FusionTvChartSourceProof("ICE:XAUUSD", t, true))
+        val wrong = v(proof=chartProof(symbol="EURUSD"))
         val r = FusionChartFitPlanner.assess(wrong, t + 100)
         assertEquals(FusionChartFitStatus.WAIT_FOR_EVIDENCE, r.status)
         assertEquals("oanda-chart-source-unverified", r.reason)
@@ -110,8 +113,7 @@ class FusionChartFitTest {
         assertFalse(session.markAdjustmentDispatched(plan.action, t+250))
         assertEquals(FusionChartFitStatus.WAIT_FOR_EVIDENCE,
             session.next(before, t+300).status)
-        val after = v(measuredAt=t+400, proof=FusionTvChartSourceProof(
-            "OANDA:XAUUSD", t+400, true))
+        val after = v(measuredAt=t+400, proof=chartProof(at=t+400,frame=42L)).copy(frameId=42L)
         assertEquals(FusionChartFitStatus.READY,
             session.next(after, t+500).status)
     }
@@ -122,7 +124,7 @@ class FusionChartFitTest {
         val plan = session.next(before, t+100)
         assertTrue(session.markAdjustmentDispatched(plan.action, t+200))
         val notBetter = v(topY=3, measuredAt=t+400,
-            proof=FusionTvChartSourceProof("OANDA:XAUUSD", t+400, true))
+            proof=chartProof(at=t+400,frame=42L)).copy(frameId=42L)
         val r = session.next(notBetter, t+500)
         assertEquals(FusionChartFitStatus.UNAVAILABLE, r.status)
         assertEquals("adjustment-not-improving-need-device-review", r.reason)
@@ -158,7 +160,7 @@ class FusionChartFitTest {
         assertEquals(FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE,first.action)
         assertTrue(session.markAdjustmentDispatched(first.action,t+200))
         val after = initial.copy(measuredAtMs=t+450,visibleCandleCount=50,
-            tradingViewSourceProof=FusionTvChartSourceProof("OANDA:XAUUSD",t+450,true))
+            tradingViewSourceProof=chartProof(at=t+450,frame=42L), frameId=42L)
         val again = session.next(after,t+500)
         assertEquals(FusionChartFitStatus.UNAVAILABLE,again.status)
         assertEquals("auto-scale-toggle-requires-independent-state-verification",again.reason)
@@ -170,7 +172,7 @@ class FusionChartFitTest {
         val first = session.next(init,t+100)
         assertTrue(session.markAdjustmentDispatched(first.action,t+200))
         val different = v(measuredAt=t+450).copy(timeframe="M15",
-            tradingViewSourceProof=FusionTvChartSourceProof("OANDA:XAUUSD",t+450,true))
+            tradingViewSourceProof=chartProof(at=t+450,frame=42L), frameId=42L)
         val result = session.next(different,t+500)
         assertEquals(FusionChartFitStatus.UNAVAILABLE,result.status)
         assertEquals("chart-identity-changed-after-adjustment",result.reason)
