@@ -266,14 +266,14 @@ class Mt5AccessibilityService : AccessibilityService() {
 
     /** Navigate only the current diagnostic target in TradingView.
      * The later chart capture must independently confirm source and timeframe. */
-    internal fun openFusionDiagnosticOandaRow(): FusionTvSourceSelection {
+    internal fun openFusionDiagnosticOandaRow(allowScroll: Boolean = false): FusionTvSourceSelection {
         fun failure(reason: String) = FusionTvSourceSelection(
             FusionTvSourceStatus.PROBE_FAILED,null,reason)
         if (Looper.myLooper() != Looper.getMainLooper() ||
             isTurboRunning || fusionDiagnosticBusy) return failure("diagnostic-navigation-not-ready")
         val target = fusionDiagnostic?.current() ?: return failure("no-current-scan-target")
         val state = fusionObserver.latest ?: return failure("no-confirmed-search-state")
-        return FusionTvOandaRowProbe(this).openVerifiedRow(target.baseSymbol,state)
+        return FusionTvOandaRowProbe(this).openVerifiedRow(target.baseSymbol,state,allowScroll)
     }
 
     /** Select the current scan target's interval. The next OCR capture,
@@ -384,8 +384,11 @@ class Mt5AccessibilityService : AccessibilityService() {
                     }
                     FusionDiagnosticCycle.Phase.OPEN_ROW -> {
                         if (cycle.freshAfterAction(state,now)) {
-                            val r = openFusionDiagnosticOandaRow()
-                            cycle.observeSource(r.status, android.os.SystemClock.elapsedRealtime())
+                            val r = openFusionDiagnosticOandaRow(cycle.mayScroll())
+                            val probeAt = android.os.SystemClock.elapsedRealtime()
+                            cycle.observeSource(r.status, probeAt)
+                            if (r.reason == "oanda-scroll-dispatched" || r.reason == "oanda-scroll-rejected")
+                                cycle.scrollAttempted(r.reason == "oanda-scroll-dispatched",probeAt)
                             when (r.status) {
                                 FusionTvSourceStatus.MATCH -> cycle.rowSent(android.os.SystemClock.elapsedRealtime())
                                 FusionTvSourceStatus.AMBIGUOUS_ROWS, FusionTvSourceStatus.NOT_ACTIONABLE -> cycle.fail(r.reason)
