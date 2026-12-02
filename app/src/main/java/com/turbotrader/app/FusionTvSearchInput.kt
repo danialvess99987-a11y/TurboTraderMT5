@@ -13,6 +13,9 @@ internal object FusionTvSearchInputPolicy {
         "поиск символа", "поиск символов", "aktiv qidirish", "symbol")
     fun validTicker(ticker: String): Boolean =
         Regex("[A-Z0-9._!]{1,32}").matches(ticker)
+    fun exactQuery(expected: String, observed: String?): Boolean =
+        validTicker(expected) && observed?.trim()?.uppercase(Locale.US) == expected
+
     fun matches(labels: List<String>, editable: Boolean, password: Boolean,
                 visible: Boolean, enabled: Boolean): Boolean {
         if (!editable || password || !visible || !enabled) return false

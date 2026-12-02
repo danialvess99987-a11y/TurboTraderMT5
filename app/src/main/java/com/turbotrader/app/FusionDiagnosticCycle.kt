@@ -15,6 +15,7 @@ internal class FusionDiagnosticCycle(private val timeoutMs: Long = 12_000L) {
     private var lastSourceAt = -1L
     private var scrollAttempts = 0
     private var scrollRejected = false
+    val scrollEvidence = FusionSearchScrollEvidence()
 
     fun sync(current: FusionScanTarget?, now: Long) {
         if (phase == Phase.FAILED || phase == Phase.COMPLETE || phase == Phase.SOURCE_UNVERIFIED) return
@@ -40,6 +41,7 @@ internal class FusionDiagnosticCycle(private val timeoutMs: Long = 12_000L) {
         phase=next; phaseSince=now
         lastSourceStatus=null; lastSourceAt=-1L
         scrollAttempts=0; scrollRejected=false
+        scrollEvidence.reset()
     }
 
     fun mayScroll(): Boolean = phase == Phase.OPEN_ROW &&

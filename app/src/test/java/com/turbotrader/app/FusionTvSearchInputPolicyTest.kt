@@ -29,4 +29,11 @@ class FusionTvSearchInputPolicyTest {
         assertFalse(FusionTvSearchInputPolicy.validTicker("XAUUSD EURUSD"))
         assertFalse(FusionTvSearchInputPolicy.validTicker(""))
     }
+    @Test fun exactQueryNeverAcceptsAnotherTickerOrProvider() {
+        assertTrue(FusionTvSearchInputPolicy.exactQuery("XAUUSD"," xauusd "))
+        assertFalse(FusionTvSearchInputPolicy.exactQuery("XAUUSD","EURUSD"))
+        assertFalse(FusionTvSearchInputPolicy.exactQuery("XAUUSD","OANDA:XAUUSD"))
+        assertFalse(FusionTvSearchInputPolicy.exactQuery("XAUUSD",null))
+        assertFalse(FusionTvSearchInputPolicy.exactQuery("",""))
+    }
 }
