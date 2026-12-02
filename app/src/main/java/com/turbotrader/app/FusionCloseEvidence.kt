@@ -1,0 +1,55 @@
+package com.turbotrader.app
+
+import java.util.Locale
+
+/** Pure PnL evidence and exact bulk-close action labels. */
+internal object FusionCloseEvidence {
+    private val signed=Regex("""^[+-]\d{1,8}[.,]\d{2}$""")
+    private val usd=Regex("""^([+-]?\d{1,8}[.,]\d{2})\s+USD$""")
+    private fun normalize(s: String)=s.trim().replace('−','-').replace('–','-')
+        .replace('—','-').replace(Regex("""^([+-])\s+"""),"$1")
+    fun signedBadge(text: String): Double? {
+        val s=normalize(text)
+        if (!signed.matches(s)) return null
+        return s.replace(',','.').toDoubleOrNull()?.takeIf { it.isFinite() }
+    }
+    fun usdTotal(text: String,color: String): Double? {
+        val v=usd.matchEntire(normalize(text).uppercase(Locale.US))?.groupValues?.get(1)
+            ?: return null
+        val number=v.replace(',','.').toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+        if (v.startsWith("-") || v.startsWith("+")) return number
+        return when(color) { "RED" -> -number; "BLUE" -> number; else -> null }
+    }
+    /** User-configured group limit is fixed for the session. Observed row
+     * count cannot alter it, even when positions are manually opened or missed. */
+    fun lossLimit(perPosition: Double,observedCount: Int,configuredCount: Int): Double =
+        perPosition * configuredCount.coerceAtLeast(1)
+    private fun label(s: String)=s.trim().lowercase(Locale.ROOT).replace(Regex("""\s+""")," ")
+    fun isTradeTitle(s: String)=label(s) in setOf("trade","торговля")
+    fun isPositionsTitle(s: String)=label(s) in setOf("positions","позиции")
+    fun isBulkTitle(s: String)=label(s) in setOf("bulk operations","групповые операции")
+    fun isLossOnly(s: String)=label(s) in setOf("close losing positions","закрыть убыточные позиции")
+
+    /** Screenshot-derived text/geometry fixtures: no fixed device coordinates.
+     * Requires exact title, unique full-close row below it and no overlap with
+     * a distinct losing-only row. This returns evidence, not a gesture. */
+    fun closeAllBounds(lines: List<FusionLocatedText>,width: Int,height: Int): FusionScreenRect? {
+        if (width<=0 || height<=0 || lines.size>200) return null
+        fun valid(b: FusionScreenRect?)=b!=null && b.valid &&
+            b.left>=0 && b.top>=0 && b.right<=width && b.bottom<=height
+        val title=lines.filter { isBulkTitle(it.text) }.singleOrNull()?.bounds ?: return null
+        val button=lines.filter { exactCloseAll(it.text) }.singleOrNull()?.bounds ?: return null
+        if (!valid(title) || !valid(button) || title.top<height*0.55 ||
+            button.top<title.bottom || button.bottom>height*0.96) return null
+        val losses=lines.filter { isLossOnly(it.text) }
+        if (losses.size>1) return null
+        if (losses.isNotEmpty()) {
+            val loss=losses.single().bounds ?: return null
+            if (!valid(loss) || loss.top<button.bottom) return null
+        }
+        return button
+    }
+    fun exactCloseAll(text: String): Boolean =
+        text.trim().lowercase(Locale.ROOT).replace(Regex("""\s+""")," ") in
+            setOf("close all positions","закрыть все позиции")
+}
