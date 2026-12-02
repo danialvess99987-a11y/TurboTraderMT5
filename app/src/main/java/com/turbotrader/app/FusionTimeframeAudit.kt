@@ -45,7 +45,10 @@ internal class FusionTimeframeAudit(symbols: List<String>) {
             val v=it.pixels ?: return@let ""
             "\nPiksel nomzodlari (sham tasdiqlanmagan): "+it.target.baseSymbol+" "+
                 it.target.timeframe+" soni="+v.count+"; "+v.extent.coords()+
-                " grid="+v.width+"x"+v.height
+                " grid="+v.width+"x"+v.height +
+                (v.geometry?.let { g -> "\nGeometriya nomzodi (kalibrlanmagan): "+
+                    "oraliq="+g.spacingPx+"px; obyekt hududi="+g.componentExtent.coords()+
+                    "; shkala yozuvlari="+g.axisCount } ?: "")
         }.orEmpty()
         val lastLayout=observations.values.lastOrNull { it.layout != null }
         val layoutDetail=lastLayout?.let { observation ->
