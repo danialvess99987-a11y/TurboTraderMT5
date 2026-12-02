@@ -189,12 +189,75 @@ class Mt5AccessibilityService : AccessibilityService() {
                 (if (state.confirmed) " [ANIQLANDI]" else " [TEKSHIRILMOQDA]")
         }
     }
+    // Explicit read-only diagnostic entry point. No automatic activation,
+    // no legacy order execution or owner settings are changed.
+    private val fusionCapture by lazy { FusionWindowCapture(this) }
+    private var fusionDiagnostic: FusionVerifiedScanPipeline? = null
+    private var fusionDiagnosticSymbols: Set<String> = emptySet()
+    private var fusionDiagnosticBusy = false
+    private var fusionDiagnosticGeneration = 0L
+    private var fusionDiagnosticRecognizer: TextRecognizer? = null
+
+    internal fun beginFusionDiagnostic(symbols: List<String>,
+                                       brokerMapping: Map<String,String>): Boolean {
+        if (Looper.myLooper() != Looper.getMainLooper() ||
+            isTurboRunning || fusionDiagnosticBusy || symbols.none { it.isNotBlank() }) return false
+        fusionDiagnosticGeneration++
+        fusionCapture.frameRegistry.invalidateAll()
+        fusionDiagnosticSymbols = symbols.map { it.trim().uppercase(Locale.US) }.filter { it.isNotBlank() }.toSet()
+        fusionDiagnostic = FusionVerifiedScanPipeline(symbols,fusionCapture.frameRegistry,brokerMapping)
+        return true
+    }
+
+    internal fun endFusionDiagnostic() {
+        if (Looper.myLooper() != Looper.getMainLooper()) return
+        fusionDiagnosticGeneration++
+        fusionDiagnostic?.pause()
+        fusionDiagnostic = null
+        fusionCapture.frameRegistry.invalidateAll()
+    }
+
+    internal fun fusionDiagnosticProgress(): FusionScanProgress? = fusionDiagnostic?.progress()
+
+    /** Explicitly calibrated bitmap-local ROIs; no guessed phone coordinates. */
+    internal fun readFusionDiagnostic(header: FusionScreenRect, legend: FusionScreenRect,
+                                     periods: FusionIndicatorPeriods, callback: (Boolean) -> Unit) {
+        if (Looper.myLooper() != Looper.getMainLooper() || isTurboRunning ||
+            fusionDiagnosticBusy) { callback(false); return }
+        val pipeline = fusionDiagnostic ?: run { callback(false); return }
+        val prior = fusionObserver.latest ?: run { callback(false); return }
+        val generation = fusionDiagnosticGeneration
+        val symbols = fusionDiagnosticSymbols
+        fusionDiagnosticBusy = true
+        fun finish(ok: Boolean) {
+            fusionDiagnosticBusy = false
+            callback(ok && generation == fusionDiagnosticGeneration && !isTurboRunning)
+        }
+        fusionCapture.capture("com.tradingview.tradingviewapp") { result ->
+            if (result !is FusionWindowCapture.Result.Image) { finish(false); return@capture }
+            try {
+                if (generation != fusionDiagnosticGeneration || isTurboRunning) {
+                    finish(false)
+                } else {
+                    val reader = fusionDiagnosticRecognizer ?: TextRecognition.getClient(
+                        TextRecognizerOptions.DEFAULT_OPTIONS).also { fusionDiagnosticRecognizer = it }
+                    FusionChartOcrCoordinator(reader,mainExecutor,pipeline).read(
+                        result,header,legend,prior,periods,symbols,::finish)
+                }
+            } catch (_: RuntimeException) { finish(false) }
+            finally { result.bitmap.recycle() }
+        }
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         fusionObserver.onEvent(event)
     }
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        endFusionDiagnostic()
+        fusionDiagnosticRecognizer?.close()
+        fusionDiagnosticRecognizer = null
         fusionObserver.dispose()
         super.onDestroy()
         scannerJob?.cancel()
