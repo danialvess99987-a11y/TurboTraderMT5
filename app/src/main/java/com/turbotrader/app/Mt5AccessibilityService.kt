@@ -1729,8 +1729,8 @@ class Mt5AccessibilityService : AccessibilityService() {
     private fun canDispatchOrder(epoch: Long,windowId: Int): Boolean {
         if (!runEpoch.allows(epoch) || currentScreen!=Mt5Screen.CHART ||
             closeStage!=CloseStage.IDLE || switchStage!=SwitchStage.IDLE) return false
-        val root=rootInActiveWindow ?: return false
-        return root.packageName?.toString()=="net.metaquotes.metatrader5" &&
+        val root=try { rootInActiveWindow } catch (_: RuntimeException) { null }
+        return root!=null && root.packageName?.toString()=="net.metaquotes.metatrader5" &&
             root.windowId==windowId
     }
 
@@ -2255,8 +2255,9 @@ class Mt5AccessibilityService : AccessibilityService() {
             if (releaseAt > xrayHoldUntilMs) xrayHoldUntilMs = releaseAt
             FloatingOverlayService.setXRayMode(true)
             uiHandler.postDelayed({
-                val active=rootInActiveWindow
-                if (runEpoch.allows(epoch) && active?.packageName?.toString()=="net.metaquotes.metatrader5" &&
+                val active=try { rootInActiveWindow } catch (_: RuntimeException) { null }
+                if (runEpoch.allows(epoch) && active!=null &&
+                    active.packageName?.toString()=="net.metaquotes.metatrader5" &&
                     active.windowId==expectedWindow) dispatchGesture(g,null,null)
             }, 45L)
             if (!busyFlow) {
