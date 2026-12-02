@@ -140,8 +140,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        ordersPerSignal = 3
-        activeOrderCount = 3
+        // Service reconnection must not overwrite owner runtime settings.
         MarketIntelEngine.bindNetworkMonitor(applicationContext)
         MarketIntelEngine.start()
         lastStatusMsg = "APEX v19.0 QUANT — ▶ START bosing"

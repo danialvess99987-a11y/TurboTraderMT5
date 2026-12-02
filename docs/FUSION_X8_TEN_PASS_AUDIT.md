@@ -30,3 +30,10 @@ Ten repeated JVM runs are necessary but not sufficient. A single failed run bloc
 
 ## Full source review ledger
 Inventory exact pinned candidate using git ls-files in CI artifact. Audit every tracked Kotlin/Java, XML, Gradle, workflow, manifest, config, test, dependency and docs file. For each record path, SHA, reviewed lines, findings, requirement links, severity, repair/test evidence, reviewer, unresolved items. No claims of complete coverage until ledger reconciles all tracked files. Start with P0 trade path, configuration, capture and source provenance; then navigation, chart/indicators, ranking, execution and lifecycle. Separate independent review and physical demo evidence required.
+
+
+## Audit ledger — runtime settings P0 follow-up
+- MainActivity.kt: entire file reviewed; initialization previously registered Spinner callbacks at fixed defaults (TP, SL, mode, confidence, max lot, cooldown). Replaced with explicit-choice dialog displaying current runtime value, no mutation on construction or dismissal. Removed forced ordersPerSignal write from panel launch.
+- Mt5AccessibilityService.kt: reviewed service connection and order burst/settings call sites; removed forced config write on reconnect. Legacy execution still hardcodes three orders; actual count and result reconciliation remain unresolved and must be addressed together. No new trading behavior authorized.
+- FloatingOverlayService.kt: reviewed START/STOP, mode/TP toggles and overlay; explicit mode/TP toggles retained. Runtime preferences still not persisted across process death; this follow-up only prevents view/reconnect resets. Persistence and synchronization require separate audited work.
+- FusionOwnerChoice.kt: pure mapping; unknown current value shown without replacing it, invalid selection cannot mutate configuration. New JVM tests; Android dialog/recreation tests and independent review pending.
