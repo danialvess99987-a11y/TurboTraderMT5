@@ -85,7 +85,10 @@ internal class FusionScanSession(
         if (isPaused || target != current() || sourceLabel.isBlank()) return false
         // OANDA is an explicit product requirement, not an implicit fallback.
         // The full chart ticker (OANDA:SYMBOL) must be freshly verified.
-        if (!sourceProof.matches(target.baseSymbol, observedAtMs)) return false
+        // Both indicator and UI must be from the SAME observation frame as the
+        // OANDA chart-header proof. A stale screenshot cannot be relabeled.
+        if (!sourceProof.matches(target.baseSymbol, confirmedUi.frameId, observedAtMs) ||
+            reading.frameId == null || reading.frameId != confirmedUi.frameId) return false
         if (!confirmedUi.confirmed || confirmedUi.reading.app != FusionApp.TRADING_VIEW ||
             confirmedUi.reading.screen != FusionScreen.CHART ||
             confirmedUi.reading.symbol != target.baseSymbol) return false
@@ -99,7 +102,7 @@ internal class FusionScanSession(
         records[target] = FusionScanRecord(
             target = target, outcome = FusionScanOutcome.COLLECTED,
             frame = reading,
-            source = FusionTvOandaPolicy.requiredChartTicker(target.baseSymbol),
+            source = sourceProof.chartFullTicker,
             explanation = "verified-oanda-chart-and-timeframe:" + sourceLabel
         )
         nextIndex++
