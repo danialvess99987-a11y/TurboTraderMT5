@@ -22,6 +22,8 @@ internal data class FusionChartViewport(
     val lowestVisiblePriceY: Int?,
     val priceScaleLabelsVisible: Boolean,
     val chartAndSymbolConfirmed: Boolean,
+    /** If the actual chart exposes the Auto scale state, reflect it here. */
+    val autoScaleEnabled: Boolean? = null,
     /** TradingView must prove OANDA:SYMBOL, not an unrelated provider's chart. */
     val tradingViewSourceProof: FusionTvChartSourceProof? = null,
     /** Last physical screenshot read, using elapsedRealtime for UI freshness. */
@@ -120,6 +122,13 @@ internal object FusionChartFitPlanner {
         if (!candleAreaKnown || !horizontalDataValid || v.visibleCandleCount == 0 ||
             !v.priceScaleLabelsVisible)
             return no(FusionChartFitStatus.WAIT_FOR_EVIDENCE, "candles-or-price-scale-not-visible")
+
+        if (v.app == FusionApp.TRADING_VIEW && v.autoScaleEnabled == false) {
+            return adjust(
+                FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE,
+                "tradingview-price-scale-auto-is-off"
+            )
+        }
 
         if (!candleZoneComfortable) {
             val action = if (v.app == FusionApp.TRADING_VIEW)
