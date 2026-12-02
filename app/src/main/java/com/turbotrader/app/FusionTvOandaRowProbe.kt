@@ -65,16 +65,16 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
             val rows = ArrayList<FusionTvSearchRow>()
             for (candidate in candidates) {
                 var parent = candidate.parent
-                repeat(MAX_ANCESTORS) {
-                    val row = parent ?: return@repeat
+                for (level in 0 until MAX_ANCESTORS) {
+                    val row = parent ?: break
                     val rect = Rect()
                     row.getBoundsInScreen(rect)
                     // Stop before climbing into the whole list. The UI row is
                     // expected to be a small region on the phone screen.
-                    if (rect.height() > rootBounds.height() / 5) return@repeat
+                    if (rect.height() > rootBounds.height() / 5) break
                     if (rect.height() <= 0 || rect.width() <= 0) {
                         parent = row.parent
-                        return@repeat
+                        continue
                     }
                     val rowLabels = collectRowLabels(row)
                     if (rowLabels == null) return missing("oanda-row-incomplete")
@@ -98,7 +98,7 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
                         ))
                         // The nearest shared row is sufficient. No need to
                         // inspect the larger list container.
-                        return@repeat
+                        break
                     }
                     parent = row.parent
                 }
