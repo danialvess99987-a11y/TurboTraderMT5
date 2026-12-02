@@ -229,7 +229,7 @@ class FloatingOverlayService : Service() {
                 tpSlTv.setTextColor(Color.parseColor(if (run && Mt5AccessibilityService.autoCloseEnabled) "#4ADE80" else "#94A3B8"))
 
                 radarTv.text = TurboEngine.getBestRecommendation()
-                msgTv.text = Mt5AccessibilityService.lastStatusMsg
+                msgTv.text = Mt5AccessibilityService.lastStatusMsg + "\n👁 " + Mt5AccessibilityService.fusionUiStatus
 
                 startBtn.text = if (run) "■ STOP" else "▶ START"
                 startBtn.setTextColor(if (run) Color.WHITE else Color.BLACK)
