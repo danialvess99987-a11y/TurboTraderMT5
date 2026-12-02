@@ -24,7 +24,10 @@ class FusionChartFitTest {
         app, symbol, "M5", plot, count, firstX, lastX,
         topY, bottomY, true, true, auto, proof, measuredAt,
         realtimeEdgeVisible = true,
-        frameId = 41L
+        frameId = 41L,
+        clippedTop = false,
+        clippedBottom = false,
+        occluded = false
     )
 
     @Test fun readableOandaGoldChartRequiresNoAdjustment() {
@@ -176,5 +179,27 @@ class FusionChartFitTest {
         val result = session.next(different,t+500)
         assertEquals(FusionChartFitStatus.UNAVAILABLE,result.status)
         assertEquals("chart-identity-changed-after-adjustment",result.reason)
+    }
+
+    @Test fun unknownOcclusionCannotReturnReadyEvenForLegibleChart() {
+        val model = v().copy(occluded = null)
+        val decision = FusionChartFitPlanner.assess(model,t+100)
+        assertEquals(FusionChartFitStatus.WAIT_FOR_EVIDENCE,decision.status)
+        assertEquals("chart-occlusion-unverified",decision.reason)
+    }
+
+    @Test fun overlayOnChartBlocksAllChartAdjustments() {
+        val overlay = v(auto=false).copy(occluded = true)
+        val decision = FusionChartFitPlanner.assess(overlay,t+100)
+        assertEquals(FusionChartFitAction.NONE,decision.action)
+        assertEquals(FusionChartFitStatus.WAIT_FOR_EVIDENCE,decision.status)
+    }
+
+    @Test fun unmeasuredClippingIsNeverAssumedAbsent() {
+        val chart = v().copy(clippedTop = null)
+        assertEquals("chart-clipping-unverified",
+            FusionChartFitPlanner.assess(chart,t+100).reason)
+        assertEquals(FusionChartFitStatus.WAIT_FOR_EVIDENCE,
+            FusionChartFitPlanner.assess(v().copy(clippedBottom=null),t+100).status)
     }
 }
