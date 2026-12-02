@@ -265,6 +265,18 @@ class Mt5AccessibilityService : AccessibilityService() {
         return FusionTvOandaRowProbe(this).openVerifiedRow(target.baseSymbol,state)
     }
 
+    /** Select the current scan target's interval. The next OCR capture,
+     * not the click result, proves the actual interval. */
+    internal fun selectFusionDiagnosticTimeframe(): FusionTvTimeframeSelector.Result {
+        if (Looper.myLooper() != Looper.getMainLooper() ||
+            isTurboRunning || fusionDiagnosticBusy ||
+            fusionDiagnosticNavigation.activeGoal != null)
+            return FusionTvTimeframeSelector.Result.NOT_READY
+        val target = fusionDiagnostic?.current() ?: return FusionTvTimeframeSelector.Result.NOT_READY
+        val state = fusionObserver.latest ?: return FusionTvTimeframeSelector.Result.NOT_READY
+        return FusionTvTimeframeSelector(this).select(target,state)
+    }
+
     /** Explicitly calibrated bitmap-local ROIs; no guessed phone coordinates. */
     internal fun readFusionDiagnostic(header: FusionScreenRect, legend: FusionScreenRect,
                                      periods: FusionIndicatorPeriods, callback: (Boolean) -> Unit) {
