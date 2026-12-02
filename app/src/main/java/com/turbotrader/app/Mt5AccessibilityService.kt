@@ -1726,9 +1726,9 @@ class Mt5AccessibilityService : AccessibilityService() {
         bmp: Bitmap, scale: Float, nodes: List<NodeInfo>, boxes: List<OcrBox>, positions: List<PosRow>, h: Int
     ): Double? {
         // A visible subset of positions is not an account-wide total.
-        val headers = boxes.filter { it.rect.top < (h * 0.14).toInt() }.map {
+        val headers = boxes.filter { it.rect.top < (h * 0.14).toInt() && it.upper.contains("USD") }.map {
             FusionCloseEvidence.usdTotal(it.text,detectRectTextColor(bmp,it.rect,scale).name)
-        } + nodes.filter { it.rect.top < (h * 0.14).toInt() }.map {
+        } + nodes.filter { it.rect.top < (h * 0.14).toInt() && it.upper.contains("USD") }.map {
             FusionCloseEvidence.usdTotal(it.text,detectRectTextColor(bmp,it.rect,scale).name)
         }
         return headers.filterNotNull().distinct().singleOrNull()
@@ -1778,10 +1778,19 @@ class Mt5AccessibilityService : AccessibilityService() {
     private fun runStrictBulkClose(
         bmp: Bitmap, scale: Float, nodes: List<NodeInfo>, boxes: List<OcrBox>, full: String, w: Int, h: Int, screen: Mt5Screen
     ) {
-        if (!isTurboRunning) { resetClose(); return }
+        if (!isTurboRunning || !autoCloseEnabled) { resetClose(); return }
+        val foreground = rootInActiveWindow?.packageName?.toString()
+        if (foreground != "net.metaquotes.metatrader5") {
+            lastStatusMsg = "SL/TP: MT5 faol oynasi tasdiqlanmadi"
+            return
+        }
         val label = if (closeReason == "TP") "TP (${fmtUsd(closePnl)})" else "SL (${fmtUsd(closePnl)})"
 
         if (screen == Mt5Screen.BULK_MENU) {
+            if (closeStage == CloseStage.VERIFY_CLOSED) {
+                lastStatusMsg = "SL/TP: MT5 yopish natijasi kutilmoqda"
+                return
+            }
             if (closeStage != CloseStage.WAIT_BULK_MENU) {
                 lastStatusMsg = "SL/TP: menyu holati tasdiqlanmagan; qo'lda tekshiring"
                 return
@@ -1815,7 +1824,8 @@ class Mt5AccessibilityService : AccessibilityService() {
 
                 val positions = scanPositions(bmp, scale, nodes, boxes, w, h)
                 if (positions.isEmpty() && !posRowRegex.containsMatchIn(full)) {
-                    positionsLockedInMemory = false; positionLockUntilMs = 0L; resetClose(); return
+                    lastStatusMsg = "SL/TP: pozitsiya qatorlari o'qilmadi; qo'lda tekshiring"
+                    return
                 }
 
                 val realCount = if (positions.isNotEmpty()) positions.size else activeOrderCount.coerceAtLeast(1)
@@ -1865,19 +1875,23 @@ class Mt5AccessibilityService : AccessibilityService() {
                 if (screen == Mt5Screen.TRADE) {
                     updateKnownBalanceFromTradeScreen(nodes, boxes, w, h)
                     val remaining = scanPositions(bmp, scale, nodes, boxes, w, h)
-                    if (remaining.isEmpty() && !posRowRegex.containsMatchIn(full)) {
+                    val explicitEmpty = (nodes.map { it.upper } + boxes.map { it.upper }).any {
+                        it.trim() in setOf("NO OPEN POSITIONS","NO POSITIONS","НЕТ ОТКРЫТЫХ ПОЗИЦИЙ","НЕТ ПОЗИЦИЙ")
+                    }
+                    if (remaining.isEmpty() && !posRowRegex.containsMatchIn(full) && explicitEmpty) {
                         positionsLockedInMemory = false; positionLockUntilMs = 0L; activeOrderCount = 3
                         lastSwitchTime = 0L; manualHoldUntilMs = 0L
                         val isWin = closeReason == "TP"
                         if (isWin) tpClosedCount++ else slClosedCount++
-                        sessionNetPnlUsd += closePnl
-                        // O'rganuvchi xotiraga natijani yozish
-                        TurboEngine.recordTradeOutcome(lastObservedChartSym, isWin, closePnl)
+                        // Trigger PnL is not executed/realized PnL; history must verify it.
                         beep(isWin)
                         lastStatusMsg = "YOPILDI ($closeReason): ${fmtUsd(closePnl)}"
                         closeStage = CloseStage.TO_CHART
                         closeStartedAt = System.currentTimeMillis()
-                    } else if (++closeRetries >= 3) resetClose()
+                    } else if (++closeRetries >= 3) {
+                        lastStatusMsg = "SL/TP: yopilish tasdiqlanmadi! Qo'lda tekshiring"
+                        resetClose()
+                    }
                 } else resetClose()
             }
 
@@ -1958,37 +1972,37 @@ class Mt5AccessibilityService : AccessibilityService() {
     }
 
     private fun clickCloseAllNode(): Boolean {
-        if (!isTurboRunning) return false
-        val root = findActiveAppRoot() ?: return false
+        if (!isTurboRunning || !autoCloseEnabled) return false
+        val root = rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != "net.metaquotes.metatrader5") return false
         val queue = ArrayDeque<AccessibilityNodeInfo>()
+        val candidates = mutableListOf<AccessibilityNodeInfo>()
         queue.add(root)
+        var seen=0
         while (queue.isNotEmpty()) {
-            val node = queue.removeFirst()
+            if (++seen>280) return false
+            val node=queue.removeFirst()
             if (!node.isVisibleToUser) continue
-            val txt = node.text?.toString() ?: ""
-            if (FusionCloseEvidence.exactCloseAll(txt)) {
-                if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-                var p = node.parent
-                while (p != null) {
-                    if (p.isClickable && p.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-                    p = p.parent
-                }
-                val r = Rect()
-                node.getBoundsInScreen(r)
-                if (!r.isEmpty) return tap(r.centerX().toFloat(), r.centerY().toFloat())
-            }
-            for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
+            if (FusionCloseEvidence.exactCloseAll(node.text?.toString().orEmpty()) &&
+                node.isEnabled && node.isClickable) candidates.add(node)
+            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
         }
-        return false
+        val node=candidates.singleOrNull() ?: return false
+        if (!node.refresh() || !node.isVisibleToUser || !node.isEnabled || !node.isClickable ||
+            !FusionCloseEvidence.exactCloseAll(node.text?.toString().orEmpty())) return false
+        val active=rootInActiveWindow ?: return false
+        if (active.packageName?.toString() != "net.metaquotes.metatrader5" ||
+            active.windowId != root.windowId || node.windowId != root.windowId) return false
+        return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     private fun clickCloseAllByOcr(boxes: List<OcrBox>, w: Int, h: Int): Boolean {
         if (!isTurboRunning) return false
-        val btn = boxes.firstOrNull {
+        val btn = boxes.filter {
             it.rect.top in (h * 0.75).toInt()..(h * 0.88).toInt() &&
                 it.rect.centerX() < w * 0.70 &&
                 FusionCloseEvidence.exactCloseAll(it.text)
-        } ?: return false
+        }.singleOrNull() ?: return false
         return tap(btn.rect.centerX().toFloat(), btn.rect.centerY().toFloat())
     }
 
