@@ -33,6 +33,7 @@ internal class FusionOandaSourceAuditRunner(
     private var scrollCount=0
     private var stopped=false
     private var chartPending=false
+    private var readSequence=0L
     private var released=false
     private var lastReason=""
     private val tick=object: Runnable {
@@ -191,8 +192,9 @@ internal class FusionOandaSourceAuditRunner(
                 val target=frames.next(symbol) ?: run { cancel("timeframe missing"); return }
                 val read=chartProbe ?: run { cancel("chart probe missing"); return }
                 phase=Phase.READ_CHART; since=now; chartPending=true
+                val readId=++readSequence
                 read(target,state) { ok ->
-                    if (chartPending) {
+                    if (chartPending && readSequence == readId) {
                         chartPending=false
                         if (!stopped) {
                             val received=SystemClock.elapsedRealtime()
