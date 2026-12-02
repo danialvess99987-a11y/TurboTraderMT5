@@ -107,6 +107,7 @@ internal class FusionWindowCapture(private val service: AccessibilityService) {
             }
             mainHandler.postDelayed(watchdog, TIMEOUT_MS)
 
+            try {
             service.takeScreenshotOfWindow(
                 window.id,
                 service.mainExecutor,
@@ -154,6 +155,19 @@ internal class FusionWindowCapture(private val service: AccessibilityService) {
                     }
                 }
             )
+            } catch (_: SecurityException) {
+                if (completed.compareAndSet(false, true)) {
+                    mainHandler.removeCallbacks(watchdog)
+                    inFlight.set(false)
+                    callback(Result.Failure(Cause.SCREENSHOT_FAILED))
+                }
+            } catch (_: RuntimeException) {
+                if (completed.compareAndSet(false, true)) {
+                    mainHandler.removeCallbacks(watchdog)
+                    inFlight.set(false)
+                    callback(Result.Failure(Cause.SCREENSHOT_FAILED))
+                }
+            }
         } catch (_: SecurityException) {
             inFlight.set(false)
             callback(Result.Failure(Cause.SCREENSHOT_FAILED))
