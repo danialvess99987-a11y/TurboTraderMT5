@@ -32,7 +32,9 @@ internal data class FusionChartViewport(
     val clippedTop: Boolean? = null,
     val clippedBottom: Boolean? = null,
     /** True only with observed current/realtime chart edge (not last visible historical candle). */
-    val realtimeEdgeVisible: Boolean? = null
+    val realtimeEdgeVisible: Boolean? = null,
+    /** Must equal the TV source proof's observation frame. */
+    val frameId: Long? = null
 )
 
 internal enum class FusionChartFitStatus {
@@ -76,7 +78,7 @@ internal object FusionChartFitPlanner {
         if (nowMs < v.measuredAtMs || nowMs - v.measuredAtMs > 1_500L)
             return no(FusionChartFitStatus.WAIT_FOR_EVIDENCE, "stale-chart-measurement")
         if (v.app == FusionApp.TRADING_VIEW &&
-            v.tradingViewSourceProof?.matches(v.baseSymbol, v.measuredAtMs) != true)
+            v.tradingViewSourceProof?.matches(v.baseSymbol, v.frameId, v.measuredAtMs) != true)
             return no(FusionChartFitStatus.WAIT_FOR_EVIDENCE, "oanda-chart-source-unverified")
         if (!v.plot.valid || v.plot.width < 120 || v.plot.height < 100 ||
             v.visibleCandleCount < 0)
