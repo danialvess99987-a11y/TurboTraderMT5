@@ -51,4 +51,17 @@ class FusionDiagnosticCompletionTest {
             assertFalse(completion.isAccepting())
         }
     }
+    @Test fun deadlineRejectsEvidenceEvenBeforeWatchdogRuns() {
+        val completion = FusionDiagnosticCompletion(100L, 5000L)
+        assertTrue(completion.isAccepting(5099L))
+        assertFalse(completion.isAccepting(5100L))
+        assertFalse(completion.isAccepting(7000L))
+        assertTrue(completion.drained())
+        assertFalse(completion.timeout())
+    }
+
+    @Test fun invalidClockOrDurationDoesNotAcceptEvidence() {
+        assertFalse(FusionDiagnosticCompletion(100L, 5000L).isAccepting(99L))
+        assertFalse(FusionDiagnosticCompletion(100L, 0L).isAccepting(100L))
+    }
 }
