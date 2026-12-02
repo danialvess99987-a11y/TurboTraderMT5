@@ -178,4 +178,25 @@ class FusionMarketRankingTest {
             listOf("XAUUSD")).single()
         assertEquals(FusionDataStatus.TV_SOURCE_UNVERIFIED,result.status)
     }
+
+    @Test fun caseVariantMappingNeverDependsOnInsertionOrder() {
+        val mappings = mapOf("XAUUSD" to "GOLD", "xauusd" to "XAUUSDm")
+        for (m in listOf(mappings, mappings.entries.reversed().associate { it.toPair() })) {
+            val result = rank(listOf(reading("XAUUSD")), listOf("XAUUSD"),
+                mapping=m).single()
+            assertEquals(FusionDataStatus.SYMBOL_NOT_CONFIGURED, result.status)
+            assertEquals(FusionTradeSide.NONE, result.side)
+        }
+    }
+
+    @Test fun sharedBrokerSymbolIsRejectedWithoutAffectingUnrelatedAsset() {
+        val samples = listOf(reading("XAUUSD"), reading("EURUSD").copy(mt5Symbol="XAUUSDm"),
+            reading("GBPUSD"))
+        val ranked = rank(samples, listOf("XAUUSD","EURUSD","GBPUSD"),
+            mapping=mapOf("XAUUSD" to "XAUUSDm", "EURUSD" to "XAUUSDm",
+                "GBPUSD" to "GBPUSDm")).associateBy { it.baseSymbol }
+        assertEquals(FusionDataStatus.SYMBOL_NOT_CONFIGURED, ranked["XAUUSD"]!!.status)
+        assertEquals(FusionDataStatus.SYMBOL_NOT_CONFIGURED, ranked["EURUSD"]!!.status)
+        assertEquals(FusionDataStatus.READY, ranked["GBPUSD"]!!.status)
+    }
 }
