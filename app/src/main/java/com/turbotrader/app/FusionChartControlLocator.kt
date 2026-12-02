@@ -49,17 +49,29 @@ internal object FusionChartControlLocator {
         }
         if (c.app != expected.first || c.zone != expected.second ||
             !c.visible || !c.enabled || !c.clickable) return false
-        val blockedTokens = setOf(
-            "buy", "sell", "order", "volume", "lot", "trade", "trading",
-            "position", "deposit", "купить", "продать", "ордер", "лот",
-            "объем", "объём", "торговля", "savdo"
-        )
-        if (c.contextLabels.any { label ->
-                Regex("[\\p{L}\\p{N}]+").findAll(normalize(label))
-                    .any { it.value in blockedTokens }
+        // A price-scale context must be POSITIVELY verified. A caller passing
+        // only the word "Auto" cannot cause an Accessibility tap.
+        if (c.contextLabels.isEmpty()) return false
+        val safeContext = c.contextLabels.map(::normalize)
+        if (safeContext.none { label ->
+                listOf("price scale", "price axis", "scale", "шкала",
+                    "масштаб", "цены", "цена", "narx shkalasi").any(label::contains)
             }) return false
-        if (action == FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE &&
-            (!c.checkable || c.checked != false)) return false
+        val forbidden = listOf(
+            "buy", "sell", "order", "trad", "lot", "position", "deposit",
+            "leverage", "margin", "account", "close", "volume", "autotrading",
+            "algotrading", "купить", "продать", "ордер", "торгов", "лот",
+            "объем", "объём", "счёт", "schet", "savdo"
+        )
+        val allLabels = safeContext + listOfNotNull(c.text, c.contentDescription).map(::normalize)
+        if (allLabels.any { value -> forbidden.any(value::contains) }) return false
+
+        // Both TV and MT5 Auto scale are toggles. A proven OFF state is
+        // required; never click a control that might already be ON.
+        if (action == FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE ||
+            action == FusionChartFitAction.RESTORE_MT5_PRICE_SCALE) {
+            if (!c.checkable || c.checked != false) return false
+        }
         val aliases = when (action) {
             FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE ->
                 setOf("auto", "auto scale", "autoscale", "авто", "автомасштаб")
@@ -70,7 +82,11 @@ internal object FusionChartControlLocator {
                     "автомасштаб", "автомасштабирование")
             else -> emptySet()
         }
-        return normalize(c.text) in aliases || normalize(c.contentDescription) in aliases
+        // A conflicting contentDescription (e.g. "AutoTrading") is never
+        // overridden by harmless text "Auto".
+        val labels = listOfNotNull(c.text, c.contentDescription)
+            .map(::normalize).filter(String::isNotBlank)
+        return labels.isNotEmpty() && labels.all { it in aliases }
     }
 
     fun select(

@@ -104,7 +104,7 @@ class FusionMarketRankingTest {
 
     @Test fun noQuoteForConfiguredAssetIsExplicitMissingData() {
         val a = rank(emptyList(), listOf("XAUUSD"))
-        assertEquals(FusionDataStatus.MISSING_TIMEFRAME, a.single().status)
+        assertEquals(FusionDataStatus.NO_MARKET_READING, a.single().status)
         assertFalse(a.single().hasUsableEvidence)
     }
 
@@ -128,5 +128,14 @@ class FusionMarketRankingTest {
             listOf("XAUUSD"), setOf("XAUUSDm"), now, opts
         )
         assertEquals(FusionDataStatus.READY, result.single().status)
+    }
+
+    @Test fun duplicateReadingsFromDifferentSourcesAreNotSilentlyUsed() {
+        val normal=reading("XAUUSD")
+        val conflicting=reading("XAUUSD",quotedAt=now-1000,ask=101.9)
+            .copy(sourceLabel="other-provider")
+        val ranked=rank(listOf(normal,conflicting),listOf("XAUUSD"))
+        assertEquals(FusionDataStatus.AMBIGUOUS_READINGS,ranked.single().status)
+        assertEquals(FusionTradeSide.NONE,ranked.single().side)
     }
 }

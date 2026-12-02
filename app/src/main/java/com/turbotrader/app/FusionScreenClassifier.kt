@@ -158,6 +158,8 @@ internal object FusionScreenClassifier {
 
 /** Same screen, same symbol, and enough dwell are required for confirmation. */
 internal class FusionUiTracker(
+    /** User-approved configured symbols, not a hard-coded licensing whitelist. */
+    private val knownSymbols: Set<String> = FusionScreenClassifier.DEFAULT_SYMBOLS,
     private val minConfirmations: Int = 2,
     private val minDwellMs: Long = 250L,
     private val maxConfirmationGapMs: Long = 2_000L
@@ -180,7 +182,7 @@ internal class FusionUiTracker(
     }
 
     fun observe(evidence: FusionEvidence, atMs: Long): FusionState {
-        val current = FusionScreenClassifier.classify(evidence)
+        val current = FusionScreenClassifier.classify(evidence, knownSymbols)
         val last = previous
         val same = last != null && current.app == last.app &&
             current.screen == last.screen && current.symbol == last.symbol &&

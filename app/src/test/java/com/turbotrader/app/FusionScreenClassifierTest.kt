@@ -149,4 +149,17 @@ class FusionScreenClassifierTest {
         tracker.observe(incomplete, 1_000)
         assertFalse(tracker.observe(incomplete, 1_500).confirmed)
     }
+
+    @Test fun userConfiguredCustomAssetIsRecognizedWithoutHiddenWhitelist() {
+        val tracker=FusionUiTracker(knownSymbols=setOf("CUSTOMUSD","XAUUSD"))
+        val evidence=FusionEvidence(
+            "com.tradingview.tradingviewapp",
+            listOf("CUSTOMUSD","M5","Chart")
+        )
+        val first=tracker.observe(evidence,1000L)
+        assertEquals(FusionScreen.CHART,first.reading.screen)
+        assertEquals("CUSTOMUSD",first.reading.symbol)
+        assertFalse(first.confirmed)
+        assertTrue(tracker.observe(evidence,1400L).confirmed)
+    }
 }

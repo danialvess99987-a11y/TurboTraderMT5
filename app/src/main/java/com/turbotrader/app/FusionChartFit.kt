@@ -1,7 +1,5 @@
 package com.turbotrader.app
 
-import kotlin.math.abs
-
 /**
  * Measures how legible a TV or MT5 candlestick chart is for a screen agent.
  * This is a PURE decision engine, NOT an Android gesture executor. Measurements
@@ -34,7 +32,9 @@ internal data class FusionChartViewport(
     /** True only with observed current/realtime chart edge (not last visible historical candle). */
     val realtimeEdgeVisible: Boolean? = null,
     /** Must equal the TV source proof's observation frame. */
-    val frameId: Long? = null
+    val frameId: Long? = null,
+    /** Actual screenshot analyzer: null means overlay/occlusion not assessed. */
+    val occluded: Boolean? = null
 )
 
 internal enum class FusionChartFitStatus {
@@ -83,6 +83,14 @@ internal object FusionChartFitPlanner {
         if (!v.plot.valid || v.plot.width < 120 || v.plot.height < 100 ||
             v.visibleCandleCount < 0)
             return no(FusionChartFitStatus.WAIT_FOR_EVIDENCE, "invalid-or-small-plot")
+
+        // Unknown overlay/IME/advertisement visibility is NOT proof of a clear
+        // chart. No chart adjustment or READY while a visual obstruction exists.
+        if (v.occluded != false)
+            return no(FusionChartFitStatus.WAIT_FOR_EVIDENCE, "chart-occlusion-unverified")
+        // Do not infer "no clipping" from omitted analyzer fields.
+        if (v.clippedTop == null || v.clippedBottom == null)
+            return no(FusionChartFitStatus.WAIT_FOR_EVIDENCE, "chart-clipping-unverified")
 
         // Deliberately use proportions and dynamically scale horizontal candle
         // density, rather than fixed smartphone coordinates or screen size.
