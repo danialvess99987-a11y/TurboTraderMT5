@@ -284,7 +284,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                         val now = android.os.SystemClock.elapsedRealtime()
                         val root = rootInActiveWindow
                         if (allowed() && task.isSuccessful &&
-                            root?.packageName?.toString() == result.packageName &&
+                            root != null && root.packageName?.toString() == result.packageName &&
                             root.windowId == result.windowId &&
                             fusionCapture.frameRegistry.matchesCapture(FusionCapturedFrame(result.frameId,
                                 result.packageName,result.windowId,result.capturedAtMs),now) &&
