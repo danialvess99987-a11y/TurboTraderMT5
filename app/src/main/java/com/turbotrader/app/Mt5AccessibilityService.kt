@@ -266,7 +266,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 sourceAudit = null
             },
             chartProbe = chartProbe?.let { reader ->
-                { symbol, prior, done -> reader.read(symbol,prior,done) }
+                { target, prior, done -> reader.read(target,prior,done) }
             })
         sourceAudit = runner
         runner.start()
