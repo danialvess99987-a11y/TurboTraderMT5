@@ -63,10 +63,12 @@ internal class FusionOandaChartTextReader(
                                     val started=SystemClock.elapsedRealtime()
                                     if (started-result.capturedAtMs !in 0L..1500L) null
                                     else {
-                                        val boxes=task.result.textBlocks.flatMap { it.lines }.mapNotNull { line ->
-                                            line.boundingBox?.let { FusionScreenRect(it.left,it.top,it.right,it.bottom) }
+                                        val located=task.result.textBlocks.flatMap { it.lines }.map { line ->
+                                            FusionLocatedText(line.text,line.boundingBox?.let {
+                                                FusionScreenRect(it.left,it.top,it.right,it.bottom)
+                                            })
                                         }
-                                        FusionCandleBitmapProbe.read(bitmap,boxes)
+                                        FusionCandleBitmapProbe.read(bitmap,located.mapNotNull { it.bounds },located)
                                     }
                                 } catch (_: RuntimeException) { null }
                                 finally { bitmap.recycle() }
