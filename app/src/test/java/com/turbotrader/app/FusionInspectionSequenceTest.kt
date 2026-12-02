@@ -76,4 +76,19 @@ class FusionInspectionSequenceTest {
         assertFalse(h.seq.start(f,103){false})
         assertNull(h.seq.result)
     }
+    @Test fun cancellationAfterReadDoesNotPublishOrReleasePendingExit() {
+        val h=Harness()
+        val first=frame(1,100,false)
+        assertTrue(h.seq.start(first,101,h.send(first,101)))
+        h.seq.gestureFinished(h.command!!,true,102)
+        val inspected=frame(2,103,true)
+        h.seq.observe(inspected,labels,104,h.send(inspected,104))
+        assertEquals(FusionInspectionSequence.Phase.CLOSING,h.seq.phase)
+        h.seq.fail("service-stopped")
+        assertNull(h.seq.result)
+        assertTrue(h.seq.physicalPending)
+        assertFalse(h.seq.reset())
+        h.seq.gestureFinished(h.command!!,true,105)
+        assertTrue(h.seq.reset())
+    }
 }
