@@ -60,6 +60,8 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var lastStatusMsg = "APEX v19.0 QUANT — ▶ START bosing"
         @Volatile var lastScanAliveMs = 0L
         @Volatile var fusionUiStatus = "Fusion X8: ekran tekshiruvi kutilmoqda"
+        @Volatile var fusionAuditReport = ""
+            private set
         @Volatile var fusionAuditStatus = ""
             private set
         @Volatile var fusionProbeStatus = ""
@@ -267,7 +269,8 @@ class Mt5AccessibilityService : AccessibilityService() {
             },
             chartProbe = chartProbe?.let { reader ->
                 { target, prior, done -> reader.read(target,prior,done) }
-            })
+            },
+            reportDetails = { fusionAuditReport = it })
         sourceAudit = runner
         runner.start()
         return true
