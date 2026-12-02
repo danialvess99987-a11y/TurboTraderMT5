@@ -25,7 +25,9 @@ internal data class FusionIndicatorSnapshot(
     val emaSlow: Double,
     val rsi: Double,
     val adx: Double,
-    val atr: Double
+    val atr: Double,
+    /** Same source frame ID as the chart proof, when sourced from a screenshot. */
+    val frameId: Long? = null
 )
 
 internal data class FusionMarketReading(
