@@ -206,6 +206,55 @@ class Mt5AccessibilityService : AccessibilityService() {
     private var fusionDiagnosticBusy = false
     private var fusionDiagnosticGeneration = 0L
     private var fusionDiagnosticRecognizer: TextRecognizer? = null
+    private var inspectionRunner: FusionInspectionDiagnosticRunner? = null
+
+    /** Explicit read-only service entry. Requires a calibrated visual measurement
+     * provider; does not start live trading or guess inspection mode. */
+    internal fun startFusionInspectionDiagnostic(
+        target: FusionScanTarget, header: FusionScreenRect, ohlc: FusionScreenRect,
+        measure: (Bitmap) -> FusionInspectionVisualMeasurement?,
+        ownOverlayClear: () -> Boolean?,
+        callback: (FusionInspectedOhlc?, String) -> Unit
+    ): Boolean {
+        if (Looper.myLooper() != Looper.getMainLooper() || isTurboRunning ||
+            fusionDiagnosticBusy || fusionCycle != null || inspectionRunner != null ||
+            !header.valid || !ohlc.valid) return false
+        if (!captureLease.beginDiagnosticMode()) return false
+        val token = captureLease.begin(android.os.SystemClock.elapsedRealtime(),
+            FusionCaptureLease.Owner.DIAGNOSTIC)
+        if (token == null) { captureLease.endDiagnosticMode(); return false }
+        fusionDiagnosticBusy = true
+        fusionCapture.frameRegistry.invalidateAll()
+        val reader = try { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+            catch (_: RuntimeException) {
+                captureLease.finish(token); captureLease.endDiagnosticMode()
+                fusionDiagnosticBusy = false
+                return false
+            }
+        val runner = FusionInspectionDiagnosticRunner(this,fusionCapture,reader,target,
+            header,ohlc,measure,ownOverlayClear,
+            previousUi = { fusionObserver.refreshForeground(); fusionObserver.latest },
+            authorized = { captureLease.isCurrent(token) && !isTurboRunning },
+            status = { fusionDrainStatus = it },
+            onResult = callback,
+            onDrained = {
+                reader.close()
+                if (captureLease.finish(token)) {
+                    captureLease.endDiagnosticMode()
+                    fusionDiagnosticBusy = false
+                    fusionDrainStatus = ""
+                }
+                inspectionRunner = null
+            })
+        inspectionRunner = runner
+        runner.start()
+        return true
+    }
+
+    internal fun stopFusionInspectionDiagnostic() {
+        if (Looper.myLooper() == Looper.getMainLooper())
+            inspectionRunner?.cancel("inspection-cancelled")
+    }
 
     internal fun beginFusionDiagnostic(symbols: List<String>,
                                        brokerMapping: Map<String,String>): Boolean {
@@ -467,6 +516,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        stopFusionInspectionDiagnostic()
         captureLease.invalidate()
         fusionDrainStatus = ""
         stopFusionDiagnosticCycle()
