@@ -110,4 +110,33 @@ class FusionScanSessionTest {
         )
         assertFalse(s.record(t, indicator("M15"), wrong, "M15", now, "MT5", proof()))
     }
+
+    @Test fun nonOandaSourceProofIsRejectedEvenForSameSymbol() {
+        val s = FusionScanSession(listOf("XAUUSD"))
+        val t = s.current()!!
+        for (provider in listOf("ICE", "FOREXCOM", "VANTAGE", "FXCM")) {
+            val proof = FusionTvChartSourceProof(provider + ":XAUUSD", now, true)
+            assertFalse(s.record(t, indicator("M15"), ui("XAUUSD"),
+                "M15", now, "TradingView", proof))
+        }
+        assertEquals(0, s.progress().collected)
+    }
+
+    @Test fun missingOandaProofMustNotQuietlyFallBack() {
+        val s = FusionScanSession(listOf("XAUUSD"))
+        val t = s.current()!!
+        val noSource = FusionTvChartSourceProof("XAUUSD", now, true)
+        assertFalse(s.record(t, indicator("M15"), ui("XAUUSD"),
+            "M15", now, "TradingView", noSource))
+        assertTrue(s.markUnavailable(t, "OANDA XAUUSD not found"))
+        assertEquals(FusionScanOutcome.UNAVAILABLE, s.reports().first().outcome)
+    }
+
+    @Test fun acceptedScanReportContainsExactOandaSourceIdentity() {
+        val s = FusionScanSession(listOf("XAUUSD"))
+        val t = s.current()!!
+        assertTrue(s.record(t, indicator("M15"), ui("XAUUSD"),
+            "M15", now, "TradingView", proof()))
+        assertEquals("OANDA:XAUUSD", s.reports().single().source)
+    }
 }
