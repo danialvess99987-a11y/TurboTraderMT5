@@ -51,8 +51,44 @@ internal class FusionOandaChartTextReader(
                             else null
                         }
                     } catch (_: RuntimeException) { null }
-                    finally { bitmap.recycle() }
-                    done(observation)
+                    if (observation == null) {
+                        bitmap.recycle()
+                        done(null)
+                    } else {
+                        // Native bitmap remains owned until the bounded pixel task
+                        // physically finishes; no pixel loop on Accessibility main.
+                        try {
+                            java.util.concurrent.ForkJoinPool.commonPool().execute {
+                                val pixelResult = try {
+                                    val started=SystemClock.elapsedRealtime()
+                                    if (started-result.capturedAtMs !in 0L..1500L) null
+                                    else {
+                                        val boxes=task.result.textBlocks.flatMap { it.lines }.mapNotNull { line ->
+                                            line.boundingBox?.let { FusionScreenRect(it.left,it.top,it.right,it.bottom) }
+                                        }
+                                        FusionCandleBitmapProbe.read(bitmap,boxes)
+                                    }
+                                } catch (_: RuntimeException) { null }
+                                finally { bitmap.recycle() }
+                                service.mainExecutor.execute {
+                                    val now=SystemClock.elapsedRealtime()
+                                    val fresh=try {
+                                        val root=service.rootInActiveWindow
+                                        authorized() && root != null &&
+                                            root.packageName?.toString() == result.packageName &&
+                                            root.windowId == result.windowId &&
+                                            now-result.capturedAtMs in 0L..1500L &&
+                                            capture.frameRegistry.matchesCapture(FusionCapturedFrame(
+                                                result.frameId,result.packageName,result.windowId,result.capturedAtMs),now)
+                                    } catch (_: RuntimeException) { false }
+                                    done(if (fresh) observation.copy(pixels=pixelResult) else null)
+                                }
+                            }
+                        } catch (_: RuntimeException) {
+                            bitmap.recycle()
+                            done(null)
+                        }
+                    }
                 }
             } catch (_: RuntimeException) { bitmap.recycle(); done(null) }
         }

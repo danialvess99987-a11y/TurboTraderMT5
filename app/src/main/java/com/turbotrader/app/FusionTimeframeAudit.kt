@@ -40,6 +40,13 @@ internal class FusionTimeframeAudit(symbols: List<String>) {
         val matched=records.values.count { it.first }
         val indicatorFrames=observations.values.count { it.indicators.isNotEmpty() }
         val locatedFrames=observations.values.count { it.layout != null }
+        val pixelFrames=observations.values.count { it.pixels != null }
+        val pixelDetail=observations.values.lastOrNull { it.pixels != null }?.let {
+            val v=it.pixels ?: return@let ""
+            "\nPiksel nomzodlari (sham tasdiqlanmagan): "+it.target.baseSymbol+" "+
+                it.target.timeframe+" soni="+v.count+"; "+v.extent.coords()+
+                " grid="+v.width+"x"+v.height
+        }.orEmpty()
         val lastLayout=observations.values.lastOrNull { it.layout != null }
         val layoutDetail=lastLayout?.let { observation ->
             val l=observation.layout ?: return@let ""
@@ -53,7 +60,7 @@ internal class FusionTimeframeAudit(symbols: List<String>) {
             "\nMatn (tasdiqlanmagan ROI): "+value.target.baseSymbol+" "+value.target.timeframe+" "+
                 value.indicators.take(8).joinToString(" ") { "${it.name}(${it.period})=${it.value}" }
         }.orEmpty()
-        return "MTF ${records.size}/$total; OCR mos: $matched; indikator matni: $indicatorFrames; joylashuv: $locatedFrames\n"+
+        return "MTF ${records.size}/$total; OCR mos: $matched; indikator matni: $indicatorFrames; joylashuv: $locatedFrames; piksel: $pixelFrames\n"+
             assets.joinToString(" | ") { symbol ->
                 symbol+": "+intervals.joinToString("/") { tf ->
                     val r=records[FusionScanTarget(symbol,tf)]
@@ -61,6 +68,6 @@ internal class FusionTimeframeAudit(symbols: List<String>) {
                         false -> ":?" ; null -> ":-" } +
                         (observations[FusionScanTarget(symbol,tf)]?.let { "(${it.indicators.size})" } ?: "")
                 }
-            } + detail + layoutDetail
+            } + detail + layoutDetail + pixelDetail
     }
 }
