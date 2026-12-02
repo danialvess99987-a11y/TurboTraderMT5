@@ -385,10 +385,11 @@ class Mt5AccessibilityService : AccessibilityService() {
                     FusionDiagnosticCycle.Phase.OPEN_ROW -> {
                         if (cycle.freshAfterAction(state,now)) {
                             val r = openFusionDiagnosticOandaRow()
+                            cycle.observeSource(r.status, android.os.SystemClock.elapsedRealtime())
                             when (r.status) {
                                 FusionTvSourceStatus.MATCH -> cycle.rowSent(android.os.SystemClock.elapsedRealtime())
-                                FusionTvSourceStatus.AMBIGUOUS_ROWS, FusionTvSourceStatus.NOT_ACTIONABLE,
-                                FusionTvSourceStatus.OANDA_MISSING -> cycle.fail(r.reason)
+                                FusionTvSourceStatus.AMBIGUOUS_ROWS, FusionTvSourceStatus.NOT_ACTIONABLE -> cycle.fail(r.reason)
+                                FusionTvSourceStatus.OANDA_MISSING -> Unit
                                 else -> if (r.reason == "oanda-row-click-rejected") cycle.fail(r.reason)
                             }
                         }
@@ -410,8 +411,29 @@ class Mt5AccessibilityService : AccessibilityService() {
                     }
                     else -> Unit
                 }
+                var unavailableNotice = ""
+                if (cycle.phase == FusionDiagnosticCycle.Phase.SOURCE_UNVERIFIED) {
+                    val pipeline = fusionDiagnostic
+                    val target = pipeline?.current()
+                    // A visible-search timeout is not proof that OANDA lacks
+                    // the instrument. Do not advance on a stale/changed UI.
+                    val freshSearch = state != null && state.confirmed &&
+                        state.reading.app == FusionApp.TRADING_VIEW &&
+                        state.reading.screen == FusionScreen.SYMBOL_SEARCH &&
+                        cycle.freshAfterAction(state,android.os.SystemClock.elapsedRealtime())
+                    if (pipeline != null && target != null && freshSearch &&
+                        pipeline.unavailableAsset(target,cycle.reason) > 0) {
+                        unavailableNotice = target.baseSymbol + ": " + cycle.reason
+                        fusionDiagnosticNavigation.cancel()
+                        if (!cycle.continueAfterUnavailable(pipeline.current(),
+                                android.os.SystemClock.elapsedRealtime())) {
+                            cycle.fail("unavailable-advance-inconsistent")
+                        }
+                    } else cycle.fail("source-unverified-without-fresh-search")
+                }
                 val p = fusionDiagnosticProgress()
-                fusionUiStatus = "Fusion X8: ${cycle.phase.name} ${p?.collected ?: 0}/${p?.total ?: 0} ${cycle.reason}"
+                fusionUiStatus = "Fusion X8: ${cycle.phase.name} ${p?.collected ?: 0}/${p?.total ?: 0} " +
+                    "unavailable=${p?.unavailable ?: 0} ${cycle.reason} ${unavailableNotice}"
                 if (cycle.phase == FusionDiagnosticCycle.Phase.COMPLETE ||
                     cycle.phase == FusionDiagnosticCycle.Phase.FAILED) {
                     fusionCycleTick = null
