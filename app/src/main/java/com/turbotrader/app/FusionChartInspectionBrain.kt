@@ -112,6 +112,13 @@ internal class FusionChartInspectionBrain {
         return status
     }
 
+    /** A late cancellation must not invalidate another command. */
+    fun dispatchRejected(cmd: FusionChartInspectionCommand): Boolean {
+        if (status != Status.WAITING || proposal != cmd) return false
+        fail()
+        return true
+    }
+
     fun fail(): Status { status=Status.FAILED; return status }
     fun reset() { proposal=null; original=null; sentAt=-1L; status=Status.IDLE }
 }

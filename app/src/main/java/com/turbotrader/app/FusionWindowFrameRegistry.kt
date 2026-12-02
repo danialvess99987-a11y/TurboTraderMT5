@@ -44,6 +44,11 @@ internal class FusionWindowFrameRegistry(
     }
 
     @Synchronized
+    fun matchesCapture(frame: FusionCapturedFrame, nowMs: Long): Boolean =
+        frames[frame.frameId] == frame && nowMs >= frame.capturedAtMs &&
+            nowMs-frame.capturedAtMs <= maxAgeMs
+
+    @Synchronized
     fun checkTvScan(
         baseSymbol: String,
         proof: FusionTvChartSourceProof?,
