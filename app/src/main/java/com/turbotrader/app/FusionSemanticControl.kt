@@ -45,7 +45,7 @@ internal object FusionSemanticControl {
             "quotes", "котировки", "kotirovkalar"
         ),
         FusionNavigationAction.OPEN_POSITIONS_TAB to setOf(
-            "trade", "trading", "торговля", "savdo"
+            "positions", "open positions", "позиции", "pozitsiyalar"
         ),
         FusionNavigationAction.NAVIGATE_UP to setOf(
             "navigate up", "back", "назад", "orqaga"
