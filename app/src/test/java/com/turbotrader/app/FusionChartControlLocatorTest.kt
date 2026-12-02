@@ -9,7 +9,7 @@ class FusionChartControlLocatorTest {
         app: FusionApp = FusionApp.TRADING_VIEW,
         zone: FusionChartControlZone = FusionChartControlZone.PRICE_SCALE
     ) = FusionChartControlCandidate(
-        text,null,app,zone,true,true,true,checkable=true,checked=false
+        text,null,app,zone,true,true,true,checkable=true,checked=false,contextLabels=listOf("Price scale settings")
     )
 
     @Test fun autoOnPriceScaleIsValidInTradingViewOnly() {
@@ -80,5 +80,38 @@ class FusionChartControlLocatorTest {
                 FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE,
                 listOf(deceptive)
             ).status)
+    }
+
+    @Test fun mt5AutoScaleAlreadyEnabledCannotBeClickedOff() {
+        val action = FusionChartFitAction.RESTORE_MT5_PRICE_SCALE
+        val on = c("Auto scale",FusionApp.META_TRADER_5,
+            FusionChartControlZone.CHART_CONTEXT_MENU).copy(checked=true)
+        assertEquals(FusionChartControlStatus.MISSING,
+            FusionChartControlLocator.select(action,listOf(on)).status)
+        assertEquals(FusionChartControlStatus.FOUND,
+            FusionChartControlLocator.select(action,listOf(on.copy(checked=false))).status)
+    }
+
+    @Test fun confusingContentDescriptionCannotAuthorizeAuto() {
+        val target = c("Auto").copy(contentDescription="AutoTrading")
+        assertEquals(FusionChartControlStatus.MISSING,
+            FusionChartControlLocator.select(
+                FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE,listOf(target)).status)
+    }
+
+    @Test fun emptyOrUnverifiedScaleContextIsRejected() {
+        val a=FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE
+        val node=c("Auto")
+        assertEquals(FusionChartControlStatus.MISSING,
+            FusionChartControlLocator.select(a,listOf(node.copy(contextLabels=emptyList()))).status)
+        assertEquals(FusionChartControlStatus.MISSING,
+            FusionChartControlLocator.select(a,listOf(node.copy(contextLabels=listOf("Tools")))).status)
+    }
+
+    @Test fun brokerAccountControlInsidePriceContextIsNeverClickable() {
+        val node=c("Auto").copy(contextLabels=listOf("Price scale","Close order"))
+        assertEquals(FusionChartControlStatus.MISSING,
+            FusionChartControlLocator.select(
+                FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE,listOf(node)).status)
     }
 }
