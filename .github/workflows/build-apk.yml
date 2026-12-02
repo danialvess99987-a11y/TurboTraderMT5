@@ -4,7 +4,7 @@ on:
   push:
     branches: [ "main" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "feature/fusion-x8-accessibility-brain" ]
   workflow_dispatch:
 
 jobs:
