@@ -3,7 +3,7 @@ package com.turbotrader.app
 /** Read-only scan orchestration; no order actions. One target advances only
  * after the pipeline has accepted verified same-frame evidence. */
 internal class FusionDiagnosticCycle(private val timeoutMs: Long = 12_000L) {
-    enum class Phase { SEARCH, ENTER, OPEN_ROW, WAIT_CHART, INTERVAL, WAIT_INTERVAL, CAPTURE, WAIT_CAPTURE, COMPLETE, FAILED }
+    enum class Phase { SEARCH, ENTER, OPEN_ROW, WAIT_CHART, INTERVAL, WAIT_INTERVAL, CAPTURE, WAIT_CAPTURE, SOURCE_UNVERIFIED, COMPLETE, FAILED }
     private var target: FusionScanTarget? = null
     var phase = Phase.SEARCH
         private set
@@ -11,9 +11,11 @@ internal class FusionDiagnosticCycle(private val timeoutMs: Long = 12_000L) {
         private set
     private var phaseSince = -1L
     private var actionAt = -1L
+    private var lastSourceStatus: FusionTvSourceStatus? = null
+    private var lastSourceAt = -1L
 
     fun sync(current: FusionScanTarget?, now: Long) {
-        if (phase == Phase.FAILED || phase == Phase.COMPLETE) return
+        if (phase == Phase.FAILED || phase == Phase.COMPLETE || phase == Phase.SOURCE_UNVERIFIED) return
         if (current == null) { phase = Phase.COMPLETE; return }
         if (current != target) {
             val sameAsset = target?.baseSymbol == current.baseSymbol && phase == Phase.WAIT_CAPTURE
@@ -21,10 +23,41 @@ internal class FusionDiagnosticCycle(private val timeoutMs: Long = 12_000L) {
             move(if (sameAsset) Phase.INTERVAL else Phase.SEARCH,now)
         }
         if (phaseSince < 0) phaseSince = now
-        if (now < phaseSince || now-phaseSince > timeoutMs) fail("timeout-${phase.name.lowercase()}")
+        if (now < phaseSince) {
+            fail("clock-regressed")
+        } else if (now-phaseSince > timeoutMs) {
+            if (phase == Phase.OPEN_ROW && lastSourceStatus == FusionTvSourceStatus.NOT_IN_VISIBLE_RESULTS &&
+                lastSourceAt >= phaseSince && now >= lastSourceAt && now-lastSourceAt <= 1500L) {
+                phase = Phase.SOURCE_UNVERIFIED
+                reason = "oanda-unverified-within-visible-search-budget"
+            } else fail("timeout-${phase.name.lowercase()}")
+        }
     }
 
-    private fun move(next: Phase, now: Long) { phase=next; phaseSince=now }
+    private fun move(next: Phase, now: Long) {
+        phase=next; phaseSince=now
+        lastSourceStatus=null; lastSourceAt=-1L
+    }
+
+    fun observeSource(status: FusionTvSourceStatus, now: Long) {
+        if (phase != Phase.OPEN_ROW) return
+        lastSourceStatus = status
+        lastSourceAt = now
+        if (status == FusionTvSourceStatus.OANDA_MISSING) {
+            phase = Phase.SOURCE_UNVERIFIED
+            reason = "oanda-not-found-list-exhausted"
+        }
+    }
+
+    /** Only after the session has recorded unavailable frames. */
+    fun continueAfterUnavailable(next: FusionScanTarget?, now: Long): Boolean {
+        if (phase != Phase.SOURCE_UNVERIFIED || next?.baseSymbol == target?.baseSymbol) return false
+        target = null
+        actionAt = -1L
+        move(Phase.SEARCH,now)
+        sync(next,now)
+        return true
+    }
     fun fail(why: String) { phase=Phase.FAILED; reason=why }
     fun searchArrived(now: Long) { if (phase==Phase.SEARCH) move(Phase.ENTER,now) }
     fun querySet(now: Long) {
