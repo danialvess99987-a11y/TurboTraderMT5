@@ -8,7 +8,9 @@ class FusionChartControlLocatorTest {
         text: String,
         app: FusionApp = FusionApp.TRADING_VIEW,
         zone: FusionChartControlZone = FusionChartControlZone.PRICE_SCALE
-    ) = FusionChartControlCandidate(text,null,app,zone,true,true,true)
+    ) = FusionChartControlCandidate(
+        text,null,app,zone,true,true,true,checkable=true,checked=false
+    )
 
     @Test fun autoOnPriceScaleIsValidInTradingViewOnly() {
         val result = FusionChartControlLocator.select(
@@ -55,5 +57,28 @@ class FusionChartControlLocatorTest {
             assertEquals(FusionChartControlStatus.MISSING,
                 FusionChartControlLocator.select(action, buttons).status)
         }
+    }
+
+    @Test fun alreadyEnabledOrUnknownAutoToggleIsNeverPressed() {
+        val off = c("Auto")
+        val on = off.copy(checked=true)
+        val unknown = off.copy(checked=null)
+        val noCheck = off.copy(checkable=false)
+        for (item in listOf(on,unknown,noCheck)) {
+            assertEquals(FusionChartControlStatus.MISSING,
+                FusionChartControlLocator.select(
+                    FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE,
+                    listOf(item)
+                ).status)
+        }
+    }
+
+    @Test fun autotradingContextDisqualifiesEvenAnOffToggle() {
+        val deceptive = c("Auto").copy(contextLabels=listOf("One Click Trading"))
+        assertEquals(FusionChartControlStatus.MISSING,
+            FusionChartControlLocator.select(
+                FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE,
+                listOf(deceptive)
+            ).status)
     }
 }
