@@ -62,6 +62,21 @@ internal object FusionSemanticControl {
         FusionNavigationAction.NAVIGATE_UP to setOf("nav back", "navigate up")
     )
 
+    /** Match labels before querying potentially expensive Accessibility parents. */
+    fun labelMatches(
+        action: FusionNavigationAction,
+        text: String?,
+        description: String?,
+        resourceId: String?
+    ): Boolean = matches(action, FusionControlCandidate(
+        text = text,
+        contentDescription = description,
+        viewId = resourceId,
+        clickable = true,
+        enabled = true,
+        visible = true
+    ))
+
     fun matches(action: FusionNavigationAction, candidate: FusionControlCandidate): Boolean {
         if (!candidate.clickable || !candidate.enabled || !candidate.visible) return false
         val labels = aliases.getValue(action).map(::normalized).toSet()
