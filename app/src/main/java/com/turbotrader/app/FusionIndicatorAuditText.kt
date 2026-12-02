@@ -8,7 +8,8 @@ internal data class FusionIndicatorAuditRow(val name: String,val period: Int,val
 internal data class FusionAuditChartObservation(
     val target: FusionScanTarget,val frameId: Long,val capturedAtMs: Long,
     val indicators: List<FusionIndicatorAuditRow>,
-    val layout: FusionAuditLayout? = null
+    val layout: FusionAuditLayout? = null,
+    val pixels: FusionCandlePixelReport? = null
 )
 
 internal object FusionIndicatorAuditText {
