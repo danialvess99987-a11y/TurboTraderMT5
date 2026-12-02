@@ -52,6 +52,7 @@ internal class FusionWindowCapture(private val service: AccessibilityService) {
         NO_MATCHING_WINDOW,
         SCREENSHOT_FAILED,
         EMPTY_BITMAP,
+        WINDOW_CHANGED,
         TIMEOUT
     }
 
@@ -60,6 +61,20 @@ internal class FusionWindowCapture(private val service: AccessibilityService) {
     /** Registered exclusively from successful Android target-window captures. */
     val frameRegistry = FusionWindowFrameRegistry()
     private val layerProbe = FusionWindowLayerProbe(service)
+
+    private fun foregroundIdentity(expectedPackage: String): FusionCaptureIdentity? {
+        if (service.rootInActiveWindow?.packageName?.toString() != expectedPackage) return null
+        val window = service.windows.filter {
+            it.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                (it.isActive || it.isFocused) &&
+                it.root?.packageName?.toString() == expectedPackage
+        }.singleOrNull() ?: return null
+        val bounds = Rect()
+        window.getBoundsInScreen(bounds)
+        if (bounds.isEmpty) return null
+        return FusionCaptureIdentity(expectedPackage, window.id,
+            FusionScreenRect(bounds.left, bounds.top, bounds.right, bounds.bottom))
+    }
 
     /** Captures one explicitly identified target package; no generic screen scrape. */
     fun capture(
@@ -90,23 +105,15 @@ internal class FusionWindowCapture(private val service: AccessibilityService) {
                 callback(Result.Failure(Cause.NOT_FOREGROUND))
                 return
             }
-            val window = service.windows.firstOrNull {
-                it.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
-                    (it.isActive || it.isFocused) &&
-                    it.root?.packageName?.toString() == expectedPackage
-            }
-            if (window == null) {
+            val identity = foregroundIdentity(expectedPackage)
+            if (identity == null) {
                 inFlight.set(false)
                 callback(Result.Failure(Cause.NO_MATCHING_WINDOW))
                 return
             }
-            val rect = Rect()
-            window.getBoundsInScreen(rect)
-            if (rect.isEmpty) {
-                inFlight.set(false)
-                callback(Result.Failure(Cause.NO_MATCHING_WINDOW))
-                return
-            }
+            val rect = Rect(identity.bounds.left, identity.bounds.top,
+                identity.bounds.right, identity.bounds.bottom)
+            val requestedAtMs = SystemClock.elapsedRealtime()
             val completed = AtomicBoolean(false)
             val watchdog = Runnable {
                 if (completed.compareAndSet(false, true)) {
@@ -118,7 +125,7 @@ internal class FusionWindowCapture(private val service: AccessibilityService) {
 
             try {
             service.takeScreenshotOfWindow(
-                window.id,
+                identity.windowId,
                 service.mainExecutor,
                 object : AccessibilityService.TakeScreenshotCallback {
                     override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
@@ -151,12 +158,23 @@ internal class FusionWindowCapture(private val service: AccessibilityService) {
                             callback(Result.Failure(Cause.EMPTY_BITMAP))
                         } else {
                             // Caller owns bitmap and must recycle it after analysis.
-                            val captureTime = SystemClock.elapsedRealtime()
+                            val receivedAtMs = SystemClock.elapsedRealtime()
+                            val current = try { foregroundIdentity(expectedPackage) }
+                                catch (_: RuntimeException) { null }
+                            if (!FusionCaptureIdentityPolicy.matches(identity, current,
+                                    requestedAtMs, receivedAtMs, TIMEOUT_MS)) {
+                                image.recycle()
+                                callback(Result.Failure(Cause.WINDOW_CHANGED))
+                                return
+                            }
+                            // Do not rejuvenate a delayed screenshot by stamping it
+                            // with callback time. Request time is conservative.
+                            val captureTime = requestedAtMs
                             val id = CAPTURE_FRAME_SEQUENCE.incrementAndGet()
                             if (!frameRegistry.register(FusionCapturedFrame(
                                 frameId = id,
                                 packageName = expectedPackage,
-                                windowId = window.id,
+                                windowId = identity.windowId,
                                 capturedAtMs = captureTime
                             ))) {
                                 image.recycle()
@@ -166,11 +184,11 @@ internal class FusionWindowCapture(private val service: AccessibilityService) {
                             callback(Result.Image(
                                 bitmap = image,
                                 windowBoundsOnScreen = Rect(rect),
-                                windowId = window.id,
+                                windowId = identity.windowId,
                                 capturedAtMs = captureTime,
                                 frameId = id,
                                 packageName = expectedPackage,
-                                windowLayers = layerProbe.snapshot(window.id)
+                                windowLayers = layerProbe.snapshot(identity.windowId)
                             ))
                         }
                     }
