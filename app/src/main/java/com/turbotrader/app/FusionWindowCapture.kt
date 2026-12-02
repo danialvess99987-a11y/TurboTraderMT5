@@ -1,0 +1,171 @@
+package com.turbotrader.app
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityWindowInfo
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Android 14+ window-only visual capture. The specified TradingView or MT5
+ * application window is captured underneath floating Accessibility overlays,
+ * avoiding the old hide/show overlay flicker.
+ *
+ * Deliberately separate from legacy display-based OCR. A window screenshot
+ * has its own coordinate origin and MUST NOT be treated as a full-screen
+ * screenshot until its bounds are transformed and device-tested.
+ *
+ * No order, login, or account-type logic. No snapshots are stored or sent.
+ */
+internal class FusionWindowCapture(private val service: AccessibilityService) {
+
+    internal sealed class Result {
+        data class Image(
+            val bitmap: Bitmap,
+            val windowBoundsOnScreen: Rect,
+            val windowId: Int,
+            val capturedAtMs: Long
+        ) : Result()
+
+        data class Failure(
+            val cause: Cause,
+            val androidErrorCode: Int? = null
+        ) : Result()
+    }
+
+    internal enum class Cause {
+        WRONG_THREAD,
+        API_UNSUPPORTED,
+        BUSY,
+        INVALID_PACKAGE,
+        NOT_FOREGROUND,
+        NO_MATCHING_WINDOW,
+        SCREENSHOT_FAILED,
+        EMPTY_BITMAP,
+        TIMEOUT
+    }
+
+    private val inFlight = AtomicBoolean(false)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** Captures one explicitly identified target package; no generic screen scrape. */
+    fun capture(
+        expectedPackage: String,
+        callback: (Result) -> Unit
+    ) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            callback(Result.Failure(Cause.WRONG_THREAD))
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            callback(Result.Failure(Cause.API_UNSUPPORTED))
+            return
+        }
+        if (expectedPackage != TRADING_VIEW && expectedPackage != META_TRADER_5) {
+            callback(Result.Failure(Cause.INVALID_PACKAGE))
+            return
+        }
+        if (!inFlight.compareAndSet(false, true)) {
+            callback(Result.Failure(Cause.BUSY))
+            return
+        }
+        try {
+            // A system permission/confirmation dialog blocks the target app;
+            // never image the app behind it and mistake it for active controls.
+            if (service.rootInActiveWindow?.packageName?.toString() != expectedPackage) {
+                inFlight.set(false)
+                callback(Result.Failure(Cause.NOT_FOREGROUND))
+                return
+            }
+            val window = service.windows.firstOrNull {
+                it.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                    (it.isActive || it.isFocused) &&
+                    it.root?.packageName?.toString() == expectedPackage
+            }
+            if (window == null) {
+                inFlight.set(false)
+                callback(Result.Failure(Cause.NO_MATCHING_WINDOW))
+                return
+            }
+            val rect = Rect()
+            window.getBoundsInScreen(rect)
+            if (rect.isEmpty) {
+                inFlight.set(false)
+                callback(Result.Failure(Cause.NO_MATCHING_WINDOW))
+                return
+            }
+            val completed = AtomicBoolean(false)
+            val watchdog = Runnable {
+                if (completed.compareAndSet(false, true)) {
+                    inFlight.set(false)
+                    callback(Result.Failure(Cause.TIMEOUT))
+                }
+            }
+            mainHandler.postDelayed(watchdog, TIMEOUT_MS)
+
+            service.takeScreenshotOfWindow(
+                window.id,
+                service.mainExecutor,
+                object : AccessibilityService.TakeScreenshotCallback {
+                    override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                        val buffer = result.hardwareBuffer
+                        var bitmap: Bitmap? = null
+                        try {
+                            if (completed.get()) return
+                            val wrapped = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
+                            bitmap = try {
+                                wrapped?.copy(Bitmap.Config.ARGB_8888, false)
+                            } finally {
+                                wrapped?.recycle()
+                            }
+                        } catch (_: RuntimeException) {
+                            bitmap = null
+                        } finally {
+                            // This buffer MUST be closed, even after timeout.
+                            try { buffer.close() } catch (_: RuntimeException) {}
+                        }
+                        if (!completed.compareAndSet(false, true)) {
+                            bitmap?.recycle()
+                            return
+                        }
+                        mainHandler.removeCallbacks(watchdog)
+                        inFlight.set(false)
+                        val image = bitmap
+                        if (image == null || image.isRecycled ||
+                            image.width <= 0 || image.height <= 0) {
+                            image?.recycle()
+                            callback(Result.Failure(Cause.EMPTY_BITMAP))
+                        } else {
+                            // Caller owns bitmap and must recycle it after analysis.
+                            callback(Result.Image(image, Rect(rect), window.id,
+                                SystemClock.uptimeMillis()))
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        if (!completed.compareAndSet(false, true)) return
+                        mainHandler.removeCallbacks(watchdog)
+                        inFlight.set(false)
+                        callback(Result.Failure(Cause.SCREENSHOT_FAILED, errorCode))
+                    }
+                }
+            )
+        } catch (_: SecurityException) {
+            inFlight.set(false)
+            callback(Result.Failure(Cause.SCREENSHOT_FAILED))
+        } catch (_: RuntimeException) {
+            inFlight.set(false)
+            callback(Result.Failure(Cause.SCREENSHOT_FAILED))
+        }
+    }
+
+    companion object {
+        private const val TRADING_VIEW = "com.tradingview.tradingviewapp"
+        private const val META_TRADER_5 = "net.metaquotes.metatrader5"
+        private const val TIMEOUT_MS = 3_000L
+    }
+}
