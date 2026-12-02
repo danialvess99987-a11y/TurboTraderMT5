@@ -435,8 +435,8 @@ class Mt5AccessibilityService : AccessibilityService() {
                     var softBmp: Bitmap? = null
                     try {
                         Bitmap.wrapHardwareBuffer(hb, res.colorSpace)?.let { hw ->
-                            softBmp = hw.copy(Bitmap.Config.ARGB_8888, false)
-                            hw.recycle()
+                            try { softBmp = hw.copy(Bitmap.Config.ARGB_8888, false) }
+                            finally { hw.recycle() }
                         }
                     } catch (_: Exception) {
                     } finally {
@@ -448,10 +448,15 @@ class Mt5AccessibilityService : AccessibilityService() {
 
                     val raw = softBmp ?: run { captureLease.finish(lease); return }
                     if (!captureLease.isCurrent(lease)) { raw.recycle(); return }
-                    serviceScope.launch {
+                    // A cancelled scope may never enter the launched body.
+                    val handoff = FusionResourceHandoff {
+                        try { raw.recycle() } finally { captureLease.finish(lease) }
+                    }
+                    val processingJob = serviceScope.launch {
+                        if (!handoff.claim()) return@launch
                         var bmp: Bitmap? = null
                         try {
-                            if (!captureLease.isCurrent(lease)) { raw.recycle(); return@launch }
+                            if (!captureLease.isCurrent(lease)) { raw.recycle(); captureLease.finish(lease); return@launch }
                             val ow = raw.width
                             val oh = raw.height
                             val scale = if (ow > 720) 720f / ow else 1f
@@ -480,6 +485,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                             captureLease.finish(lease)
                         }
                     }
+                    processingJob.invokeOnCompletion { handoff.disposeIfUnclaimed() }
                 }
 
                 override fun onFailure(code: Int) {
