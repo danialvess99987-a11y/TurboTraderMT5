@@ -32,15 +32,19 @@ internal object FusionTvOandaPolicy {
 
     fun selectUniqueRow(
         base: String,
-        candidates: List<FusionTvSearchRow>
+        candidates: List<FusionTvSearchRow>,
+        resultListExhausted: Boolean = false
     ): FusionTvSourceSelection {
         val matches = candidates.filter {
             it.rowKey.isNotBlank() && verifiedSearchRow(base, it.providerLabel, it.tickerLabel)
         }
         return when {
             matches.isEmpty() -> FusionTvSourceSelection(
-                FusionTvSourceStatus.OANDA_MISSING, null,
-                "oanda-row-not-found-no-provider-fallback"
+                if (resultListExhausted) FusionTvSourceStatus.OANDA_MISSING
+                else FusionTvSourceStatus.NOT_IN_VISIBLE_RESULTS,
+                null,
+                if (resultListExhausted) "oanda-not-found-list-exhausted"
+                else "oanda-not-yet-in-visible-results"
             )
             matches.size != 1 -> FusionTvSourceSelection(
                 FusionTvSourceStatus.AMBIGUOUS_ROWS, null,
@@ -50,7 +54,8 @@ internal object FusionTvOandaPolicy {
                 FusionTvSourceStatus.AMBIGUOUS_ROWS, null,
                 "row-contains-multiple-sources"
             )
-            !matches.single().isVisible || !matches.single().isEnabled ->
+            !matches.single().isVisible || !matches.single().isEnabled ||
+                !matches.single().isRowClickable ->
                 FusionTvSourceSelection(
                     FusionTvSourceStatus.NOT_ACTIONABLE, null,
                     "oanda-row-not-visible-or-disabled"
@@ -70,11 +75,14 @@ internal data class FusionTvSearchRow(
     val tickerLabel: String,
     val isVisible: Boolean,
     val isEnabled: Boolean,
-    val hasCompetingProviderInSameRow: Boolean = false
+    val hasCompetingProviderInSameRow: Boolean = false,
+    /** Strict: row itself must be clickable; its + child is NOT a chart opener. */
+    val isRowClickable: Boolean = false
 )
 
 internal enum class FusionTvSourceStatus {
-    MATCH, OANDA_MISSING, AMBIGUOUS_ROWS, NOT_ACTIONABLE
+    MATCH, OANDA_MISSING, NOT_IN_VISIBLE_RESULTS, PROBE_FAILED,
+    AMBIGUOUS_ROWS, NOT_ACTIONABLE
 }
 
 internal data class FusionTvSourceSelection(
