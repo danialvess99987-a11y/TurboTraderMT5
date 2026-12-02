@@ -29,7 +29,8 @@ internal class FusionChartInspectionGestureAdapter(
                  capture: FusionWindowCapture.Result.Image,
                  frame: FusionChartInspectionFrame,
                  stillAuthorized: () -> Boolean,
-                 ownOverlayKnownClear: () -> Boolean?): Boolean {
+                 ownOverlayKnownClear: () -> Boolean?,
+                 onPhysicalResult: (Boolean) -> Unit = {}): Boolean {
         if (Looper.myLooper() != Looper.getMainLooper() ||
             Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
             !stillAuthorized()) return false
@@ -76,8 +77,12 @@ internal class FusionChartInspectionGestureAdapter(
             reserved = true
             val sent = service.dispatchGesture(gesture,
                 object : AccessibilityService.GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        onPhysicalResult(true)
+                    }
                     override fun onCancelled(gestureDescription: GestureDescription?) {
                         brain.dispatchRejected(command)
+                        onPhysicalResult(false)
                     }
                 },handler)
             if (!sent) brain.dispatchRejected(command)
