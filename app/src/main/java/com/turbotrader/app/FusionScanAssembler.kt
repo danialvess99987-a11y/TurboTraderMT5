@@ -28,9 +28,7 @@ internal object FusionScanAssembler {
     ): List<FusionMarketReading> {
         require(nowMs >= 0L)
         require(maxQuoteAgeMs > 0L && maxFrameAgeMs > 0L)
-        val mapping = configuredMt5Mapping.entries.associate {
-            it.key.uppercase(Locale.US) to it.value
-        }
+        val mapping = FusionBrokerMapping.unambiguous(configuredMt5Mapping)
         return session.configuredAssets().mapNotNull { base ->
             val exactBrokerSymbol = mapping[base] ?: return@mapNotNull null
             if (mapping.values.count { it == exactBrokerSymbol } != 1) return@mapNotNull null
