@@ -185,7 +185,13 @@ class FloatingOverlayService : Service() {
                 Toast.makeText(this,"Accessibility xizmatini yoqing",Toast.LENGTH_SHORT).show()
             } else service.toggleFusionSourceAudit()
         }
-        listOf(priceTv, tpSlTv, indTv, radarTv, msgTv, row, probeBtn, auditBtn).forEach { body.addView(it) }
+        val chartAuditBtn = miniBtn("OANDA X8 CHART TEST", "#1E293B", Color.WHITE) {
+            val service = Mt5AccessibilityService.instance
+            if (service == null) {
+                Toast.makeText(this,"Accessibility xizmatini yoqing",Toast.LENGTH_SHORT).show()
+            } else service.toggleFusionSourceAudit(openCharts = true)
+        }
+        listOf(priceTv, tpSlTv, indTv, radarTv, msgTv, row, probeBtn, auditBtn, chartAuditBtn).forEach { body.addView(it) }
         rootView.addView(header); rootView.addView(body)
         wm.addView(rootView, params)
         rootView.post { updateBounds() }
