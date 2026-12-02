@@ -26,6 +26,9 @@ internal object FusionCloseEvidence {
         if (!perPosition.isFinite() || perPosition <= 0.0) 6.0
         else minOf(6.0, perPosition * configuredCount.coerceAtLeast(1))
 
+    fun freshFrame(start: Long, now: Long) =
+        start >= 0L && now >= start && now - start <= 2000L
+
     fun batchSize(count: Int) = count.takeIf { it == 1 || it == 3 || it == 5 }
     fun consistentTotal(values: List<Double>) = values.distinct().singleOrNull()
     fun nonzeroUsd(text: String) = usdTotal(text,"BLUE")?.let { it != 0.0 } == true
