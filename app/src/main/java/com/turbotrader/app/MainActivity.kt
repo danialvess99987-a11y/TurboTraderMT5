@@ -42,7 +42,7 @@ class MainActivity : AppCompatActivity() {
             background = bg("#131B2E", 24f)
         }
 
-        card.addView(label("💰 AVTO-YOPISH (3x BITIM) VA AVTO-ALMASHUV", 11.5f, "#00E676", true).apply { setPadding(0, 0, 0, 8) })
+        card.addView(label("💰 AVTO-YOPISH VA AVTO-ALMASHUV", 11.5f, "#00E676", true).apply { setPadding(0, 0, 0, 8) })
 
         card.addView(Switch(this).apply {
             text = "Avto-Yopish (TP / SL) rejimi"; textSize = 13.5f; setTextColor(Color.WHITE)
@@ -68,23 +68,27 @@ class MainActivity : AppCompatActivity() {
         val tpVals = doubleArrayOf(0.30, 0.50, 1.00, 2.00, 5.00)
         card.addView(gap())
         card.addView(ownerChoice(listOf(
-            "TP: +$0.30 / bitim (3 ta = +$0.90)",
-            "TP: +$0.50 / bitim (3 ta = +$1.50 - Tavsiya)",
-            "TP: +$1.00 / bitim (3 ta = +$3.00)",
-            "TP: +$2.00 / bitim (3 ta = +$6.00)",
-            "TP: +$5.00 / bitim (3 ta = +$15.00)"
+            "TP: +$0.30 / bitim",
+            "TP: +$0.50 / bitim",
+            "TP: +$1.00 / bitim",
+            "TP: +$2.00 / bitim",
+            "TP: +$5.00 / bitim"
         ), tpVals.toList(), { Mt5AccessibilityService.takeProfitUsd }) {
             Mt5AccessibilityService.takeProfitUsd = it
         })
 
+        card.addView(ownerChoice(listOf("1× bitim", "3× bitim", "5× bitim"),
+            listOf(1,3,5), { Mt5AccessibilityService.ordersPerSignal }) {
+            Mt5AccessibilityService.ordersPerSignal = it
+        })
         val slVals = doubleArrayOf(1.00, 2.00, 3.00, 5.00, 10.00)
         card.addView(gap())
         card.addView(ownerChoice(listOf(
-            "SL: -$1.00 / bitim (jami zarar ko‘pi bilan 6 USD)",
-            "SL: -$2.00 / bitim (jami zarar ko‘pi bilan 6 USD)",
-            "SL: -$3.00 / bitim (jami zarar ko‘pi bilan 6 USD)",
-            "SL: -$5.00 / bitim (jami zarar ko‘pi bilan 6 USD)",
-            "SL: -$10.00 / bitim (jami zarar ko‘pi bilan 6 USD)"
+            "SL: -$1.00 / bitim (avto-yopish chegarasi 6 USD gacha)",
+            "SL: -$2.00 / bitim (avto-yopish chegarasi 6 USD gacha)",
+            "SL: -$3.00 / bitim (avto-yopish chegarasi 6 USD gacha)",
+            "SL: -$5.00 / bitim (avto-yopish chegarasi 6 USD gacha)",
+            "SL: -$10.00 / bitim (avto-yopish chegarasi 6 USD gacha)"
         ), slVals.toList(), { Mt5AccessibilityService.stopLossUsd }) {
             Mt5AccessibilityService.stopLossUsd = it
         })
