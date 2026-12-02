@@ -173,4 +173,32 @@ class FusionScanSessionTest {
             "M15", now, "TV", proof("EURUSD",43L)))
         assertEquals(3,s.progress().collected)
     }
+    @Test fun unverifiedAssetSkipsOnlyItsOwnRemainingFrames() {
+        val s = FusionScanSession(listOf("ETHBTC","XAUUSD"))
+        val first = s.current()!!
+        assertEquals(3,s.markCurrentAssetUnavailable(first,"oanda-unverified"))
+        assertEquals(FusionScanTarget("XAUUSD","M15"),s.current())
+        assertEquals(3,s.progress().unavailable)
+        assertEquals(0,s.progress().collected)
+        assertTrue(s.reports().all { it.frame == null && it.source.isEmpty() })
+        assertEquals(0,s.markCurrentAssetUnavailable(first,"stale-request"))
+    }
+
+    @Test fun unavailableAssetPreservesPreviouslyCollectedFrame() {
+        val s = FusionScanSession(listOf("XAUUSD","EURUSD"))
+        assertTrue(s.record(s.current()!!,indicator("M15"),ui("XAUUSD"),"M15",now,"TV",proof()))
+        assertEquals(2,s.markCurrentAssetUnavailable(s.current()!!,"unverified"))
+        assertEquals(1,s.framesFor("XAUUSD").size)
+        assertEquals(FusionScanTarget("EURUSD","M15"),s.current())
+    }
+
+    @Test fun pausedOrBlankReasonCannotSkipAsset() {
+        val s = FusionScanSession(listOf("XAUUSD","EURUSD"))
+        val first = s.current()!!
+        assertEquals(0,s.markCurrentAssetUnavailable(first," "))
+        s.pause()
+        assertEquals(0,s.markCurrentAssetUnavailable(first,"unverified"))
+        s.resume()
+        assertEquals(first,s.current())
+    }
 }

@@ -70,4 +70,40 @@ class FusionDiagnosticCycleTest {
         c.sync(null,100L)
         assertEquals(FusionDiagnosticCycle.Phase.COMPLETE,c.phase)
     }
+    @Test fun boundedVisibleSearchRecordsUnverifiedNotMissingAndContinues() {
+        val c = FusionDiagnosticCycle(1000L)
+        c.sync(target,100L)
+        c.searchArrived(110L)
+        c.querySet(120L)
+        c.observeSource(FusionTvSourceStatus.NOT_IN_VISIBLE_RESULTS,1100L)
+        c.sync(target,1121L)
+        assertEquals(FusionDiagnosticCycle.Phase.SOURCE_UNVERIFIED,c.phase)
+        assertEquals("oanda-unverified-within-visible-search-budget",c.reason)
+        assertFalse(c.continueAfterUnavailable(FusionScanTarget("XAUUSD","M5"),1122L))
+        assertTrue(c.continueAfterUnavailable(FusionScanTarget("EURUSD","M15"),1123L))
+        assertEquals(FusionDiagnosticCycle.Phase.SEARCH,c.phase)
+    }
+
+    @Test fun staleProbeOrFailedProbeDoesNotAuthorizeAssetContinuation() {
+        for (status in listOf(FusionTvSourceStatus.NOT_IN_VISIBLE_RESULTS,FusionTvSourceStatus.PROBE_FAILED)) {
+            val c = FusionDiagnosticCycle(2000L)
+            c.sync(target,100L)
+            c.searchArrived(110L)
+            c.querySet(120L)
+            c.observeSource(status,130L)
+            c.sync(target,2121L)
+            assertEquals(FusionDiagnosticCycle.Phase.FAILED,c.phase)
+        }
+    }
+
+    @Test fun exhaustedListCanCompleteLastUnavailableAsset() {
+        val c = FusionDiagnosticCycle()
+        c.sync(target,100L)
+        c.searchArrived(110L)
+        c.querySet(120L)
+        c.observeSource(FusionTvSourceStatus.OANDA_MISSING,130L)
+        assertEquals(FusionDiagnosticCycle.Phase.SOURCE_UNVERIFIED,c.phase)
+        assertTrue(c.continueAfterUnavailable(null,140L))
+        assertEquals(FusionDiagnosticCycle.Phase.COMPLETE,c.phase)
+    }
 }
