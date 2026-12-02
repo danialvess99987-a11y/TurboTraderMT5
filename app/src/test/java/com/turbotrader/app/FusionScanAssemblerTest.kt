@@ -26,7 +26,7 @@ class FusionScanAssemblerTest {
 
     @Test fun completeThreeTimeframeScanCombinesWithExactBrokerQuote() {
         val combined = FusionScanAssembler.combine(
-            fullSession(), listOf(quote()), mapOf("XAUUSD" to "XAUUSDm")
+            fullSession(), listOf(quote()), mapOf("XAUUSD" to "XAUUSDm"), now
         )
         assertEquals(1, combined.size)
         assertEquals("XAUUSDm", combined.single().mt5Symbol)
@@ -36,14 +36,14 @@ class FusionScanAssemblerTest {
 
     @Test fun noBrokerQuoteMeansNoInventedMarketPrice() {
         assertTrue(FusionScanAssembler.combine(
-            fullSession(), emptyList(), mapOf("XAUUSD" to "XAUUSDm")
+            fullSession(), emptyList(), mapOf("XAUUSD" to "XAUUSDm"), now
         ).isEmpty())
     }
 
     @Test fun duplicateConflictingQuoteRecordsAreNotSilentlyMerged() {
         assertTrue(FusionScanAssembler.combine(
             fullSession(), listOf(quote(), quote().copy(ask=100.4)),
-            mapOf("XAUUSD" to "XAUUSDm")
+            mapOf("XAUUSD" to "XAUUSDm"), now
         ).isEmpty())
     }
 
@@ -52,14 +52,58 @@ class FusionScanAssemblerTest {
         val first = session.current()!!
         session.markUnavailable(first, "indicator not present")
         assertTrue(FusionScanAssembler.combine(
-            session, listOf(quote()), mapOf("XAUUSD" to "XAUUSDm")
+            session, listOf(quote()), mapOf("XAUUSD" to "XAUUSDm"), now
         ).isEmpty())
     }
 
     @Test fun wrongBrokerSuffixIsNotAccepted() {
         assertTrue(FusionScanAssembler.combine(
             fullSession(), listOf(quote("GOLD")),
-            mapOf("XAUUSD" to "XAUUSDm")
+            mapOf("XAUUSD" to "XAUUSDm"), now
+        ).isEmpty())
+    }
+
+    @Test fun staleMt5QuoteIsNotUsedAsCurrentPrice() {
+        val stale=quote().copy(asOfMs=now-60_000L)
+        assertTrue(FusionScanAssembler.combine(
+            fullSession(),listOf(stale),mapOf("XAUUSD" to "XAUUSDm"),now
+        ).isEmpty())
+    }
+
+    @Test fun invalidBrokerQuotePricesAndCostsAreDiscarded() {
+        val broken=listOf(
+            quote().copy(bid=Double.NaN),
+            quote().copy(ask=99.0),
+            quote().copy(bid=0.0),
+            quote().copy(commissionPriceEquivalent=-1.0),
+            quote().copy(slippagePriceEstimate=Double.POSITIVE_INFINITY)
+        )
+        for(q in broken){
+            assertTrue(FusionScanAssembler.combine(
+                fullSession(),listOf(q),mapOf("XAUUSD" to "XAUUSDm"),now
+            ).isEmpty())
+        }
+    }
+
+    @Test fun zeroSpreadIsNotAnArtificialBrokerAccountGate() {
+        val ok = quote().copy(ask=100.0,bid=100.0)
+        assertEquals(1,FusionScanAssembler.combine(
+            fullSession(),listOf(ok),mapOf("XAUUSD" to "XAUUSDm"),now
+        ).size)
+    }
+
+    @Test fun oldTvIndicatorFramesCannotBeReusedAfterTimePasses() {
+        val result=FusionScanAssembler.combine(
+            fullSession(),listOf(quote()),mapOf("XAUUSD" to "XAUUSDm"),
+            now+30_000L,maxQuoteAgeMs=60_000L,maxFrameAgeMs=20_000L
+        )
+        assertTrue(result.isEmpty())
+    }
+
+    @Test fun duplicateUserMappingsToSameMt5SymbolAreRejected() {
+        assertTrue(FusionScanAssembler.combine(
+            fullSession(),listOf(quote()),
+            mapOf("XAUUSD" to "XAUUSDm", "EURUSD" to "XAUUSDm"),now
         ).isEmpty())
     }
 }
