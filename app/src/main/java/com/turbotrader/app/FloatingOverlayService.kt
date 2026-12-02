@@ -185,7 +185,7 @@ class FloatingOverlayService : Service() {
                 Toast.makeText(this,"Accessibility xizmatini yoqing",Toast.LENGTH_SHORT).show()
             } else service.toggleFusionSourceAudit()
         }
-        val chartAuditBtn = miniBtn("OANDA X8 CHART TEST", "#1E293B", Color.WHITE) {
+        val chartAuditBtn = miniBtn("OANDA X8 MTF TEST", "#1E293B", Color.WHITE) {
             val service = Mt5AccessibilityService.instance
             if (service == null) {
                 Toast.makeText(this,"Accessibility xizmatini yoqing",Toast.LENGTH_SHORT).show()
