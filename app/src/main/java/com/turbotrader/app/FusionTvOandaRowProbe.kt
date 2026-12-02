@@ -25,7 +25,10 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
         requestedBase: String,
         searchState: FusionState
     ): FusionTvSourceSelection {
-        if (!searchState.confirmed ||
+        val nowMs = SystemClock.elapsedRealtime()
+        if (!searchState.confirmed || searchState.observedAtMs < 0L ||
+            nowMs < searchState.observedAtMs ||
+            nowMs - searchState.observedAtMs > 1_500L ||
             searchState.reading.app != FusionApp.TRADING_VIEW ||
             searchState.reading.screen != FusionScreen.SYMBOL_SEARCH ||
             searchState.reading.confidence < 80) {
@@ -44,6 +47,7 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
 
         val expected = FusionTvOandaPolicy.normalizedBase(requestedBase)
         val candidates = ArrayList<AccessibilityNodeInfo>()
+        val screenLabels = ArrayList<String>()
         val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
         queue.add(root to 0)
         val started = SystemClock.elapsedRealtimeNanos()
@@ -59,6 +63,7 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
                     val labels = listOfNotNull(
                         node.text?.toString(), node.contentDescription?.toString()
                     ).map { it.trim().uppercase(Locale.US) }
+                    screenLabels.addAll(labels.map { it.take(110) })
                     if (labels.any { it == expected || it == "OANDA:" + expected }) {
                         candidates.add(node)
                     }
@@ -74,6 +79,17 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
                 }
             }
 
+            // Revalidate the ACTUAL current Accessibility tree rather than
+            // trusting a previously observed SYMBOL_SEARCH screen state.
+            val currentScreen = FusionScreenClassifier.classify(
+                FusionEvidence(TV_PACKAGE, screenLabels),
+                knownSymbols = setOf(expected)
+            )
+            if (currentScreen.screen != FusionScreen.SYMBOL_SEARCH ||
+                currentScreen.confidence < 80) {
+                return failed("search-ui-changed-after-observation")
+            }
+
             val rows = ArrayList<FusionTvSearchRow>()
             for (candidate in candidates) {
                 var parent = candidate.parent
@@ -83,7 +99,7 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
                     row.getBoundsInScreen(rect)
                     // Stop before climbing into the whole list. The UI row is
                     // expected to be a small region on the phone screen.
-                    if (rect.height() > rootBounds.height() / 5) break
+                    if (rect.height() > maxOf(70, rootBounds.height() / 9)) break
                     if (rect.height() <= 0 || rect.width() <= 0) {
                         parent = row.parent
                         continue
@@ -95,7 +111,12 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
                     val sameProvider = "OANDA" in present ||
                         ("OANDA:" + expected) in present
                     if (sameBase && sameProvider) {
-                        val competitors = present.any {
+                        // Larger container or multiple copies of the same
+                        // ticker may span two broker rows: fail closed.
+                        val repeatedTicker = rowLabels.count {
+                            it == expected || it == "OANDA:" + expected
+                        } > 1
+                        val competitors = repeatedTicker || present.any {
                             it in KNOWN_OTHER_PROVIDERS
                         }
                         val key = rect.left.toString() + ":" + rect.top + ":" +
@@ -175,7 +196,9 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
 
         private val KNOWN_OTHER_PROVIDERS = setOf(
             "ICE", "FOREXCOM", "VANTAGE", "FXCM", "OKX", "BYBIT",
-            "CAPITAL.COM", "IC", "PEPPERSTONE", "OANDA-DEMO"
+            "CAPITAL.COM", "CAPITALCOM", "IC", "PEPPERSTONE",
+            "SAXO", "TVC", "FX_IDC", "EIGHTCAP", "FXOPEN", "BLACKBULL",
+            "OANDA-DEMO"
         )
     }
 }

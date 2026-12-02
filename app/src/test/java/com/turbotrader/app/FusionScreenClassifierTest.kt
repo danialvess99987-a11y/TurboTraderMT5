@@ -108,10 +108,12 @@ class FusionScreenClassifierTest {
         assertEquals(FusionScreen.HISTORY, r.screen)
     }
 
-    @Test fun everyConfiguredSymbolIsRecognizedIncludingBrokerSuffix() {
+    @Test fun everyConfiguredSymbolIsRecognizedWithAppSpecificNaming() {
         for (base in FusionScreenClassifier.DEFAULT_SYMBOLS) {
+            // TradingView/OANDA requires EXACT ticker; only MT5 broker names
+            // may contain suffixes such as XAUUSDm.
             val tvResult = FusionScreenClassifier.classify(
-                FusionEvidence(tv, listOf(base + "m", "5m", "Candles"))
+                FusionEvidence(tv, listOf(base, "5m", "Candles"))
             )
             val mt5Result = FusionScreenClassifier.classify(
                 FusionEvidence(mt5, listOf(base + "m", "M5", "Chart"))
