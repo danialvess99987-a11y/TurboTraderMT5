@@ -18,7 +18,8 @@ internal class FusionChartOcrCoordinator(
 ) {
     fun read(capture: FusionWindowCapture.Result.Image,
              header: FusionScreenRect, legend: FusionScreenRect,
-             ui: FusionState, periods: FusionIndicatorPeriods,
+             previousUi: FusionState, periods: FusionIndicatorPeriods,
+             knownSymbols: Set<String>,
              callback: (Boolean) -> Unit) {
         val target = pipeline.current()
         val bitmap = capture.bitmap
@@ -29,17 +30,18 @@ internal class FusionChartOcrCoordinator(
             header.top < legend.bottom && header.bottom > legend.top
         if (target == null || capture.packageName != "com.tradingview.tradingviewapp" ||
             bitmap.isRecycled || !inside(header) || !inside(legend) || overlap ||
-            ui.frameId != capture.frameId || ui.observedAtMs != capture.capturedAtMs ||
-            !ui.confirmed || ui.reading.app != FusionApp.TRADING_VIEW ||
-            ui.reading.screen != FusionScreen.CHART || ui.reading.symbol != target.baseSymbol ||
+            !previousUi.confirmed || previousUi.reading.app != FusionApp.TRADING_VIEW ||
+            previousUi.reading.screen != FusionScreen.CHART || previousUi.reading.symbol != target.baseSymbol ||
             now < capture.capturedAtMs || now-capture.capturedAtMs > 1500L) {
             callback(false)
             return
         }
-        val left = minOf(header.left,legend.left)
-        val top = minOf(header.top,legend.top)
-        val right = maxOf(header.right,legend.right)
-        val bottom = maxOf(header.bottom,legend.bottom)
+        // Classify the actual full window, not just the two calibrated regions:
+        // a search screen or dialog must not inherit an earlier chart state.
+        val left = 0
+        val top = 0
+        val right = bitmap.width
+        val bottom = bitmap.height
         val crop = try {
             val region = Bitmap.createBitmap(bitmap,left,top,right-left,bottom-top)
             if (region === bitmap) bitmap.copy(Bitmap.Config.ARGB_8888,false) else region
@@ -67,8 +69,11 @@ internal class FusionChartOcrCoordinator(
                                     b != null && b.left+left >= r.left && b.right+left <= r.right &&
                                         b.top+top >= r.top && b.bottom+top <= r.bottom
                                 }.map { it.text }
+                            val ui = FusionSameFrameUiEvidence.confirm(previousUi,
+                                FusionEvidence(capture.packageName,lines.map { it.text }),
+                                target,capture.frameId,capture.capturedAtMs,received,knownSymbols)
                             val h = FusionChartHeaderParser.parse(labels(header),target.baseSymbol)
-                            if (h == null || h.timeframe != target.timeframe) false
+                            if (ui == null || h == null || h.timeframe != target.timeframe) false
                             else {
                                 val proof = FusionTvChartSourceProof.fromObservedChartLabels(
                                     h.ticker.substringBefore(':'), h.ticker.substringAfter(':'),
