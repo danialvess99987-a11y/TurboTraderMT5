@@ -15,7 +15,8 @@ internal class FusionTimeframeAudit(symbols: List<String>) {
             now-observation.capturedAtMs > 1500L ||
             observations.values.any { it.frameId == observation.frameId }) return false
         if (!record(target,true,"OCR mos")) return false
-        observations[target]=observation.copy(indicators=observation.indicators.toList())
+        observations[target]=observation.copy(indicators=observation.indicators.toList(),
+            layout=observation.layout?.let { it.copy(rows=it.rows.toList()) })
         return true
     }
     fun next(symbol: String): FusionScanTarget? =
@@ -38,12 +39,21 @@ internal class FusionTimeframeAudit(symbols: List<String>) {
         val total=assets.size*intervals.size
         val matched=records.values.count { it.first }
         val indicatorFrames=observations.values.count { it.indicators.isNotEmpty() }
+        val locatedFrames=observations.values.count { it.layout != null }
+        val lastLayout=observations.values.lastOrNull { it.layout != null }
+        val layoutDetail=lastLayout?.let { observation ->
+            val l=observation.layout ?: return@let ""
+            "\nOCR joylashuvi (piksel, ROI emas): "+observation.target.baseSymbol+" "+
+                observation.target.timeframe+" "+l.width+"x"+l.height+
+                " sarlavha="+l.header.coords()+"; "+
+                l.rows.take(5).joinToString(" ") { "${it.row.name}(${it.row.period})@${it.bounds.coords()}" }
+        }.orEmpty()
         val latest=observations.values.lastOrNull { it.indicators.isNotEmpty() }
         val detail=latest?.let { value ->
             "\nMatn (tasdiqlanmagan ROI): "+value.target.baseSymbol+" "+value.target.timeframe+" "+
                 value.indicators.take(8).joinToString(" ") { "${it.name}(${it.period})=${it.value}" }
         }.orEmpty()
-        return "MTF ${records.size}/$total; OCR mos: $matched; indikator matni: $indicatorFrames\n"+
+        return "MTF ${records.size}/$total; OCR mos: $matched; indikator matni: $indicatorFrames; joylashuv: $locatedFrames\n"+
             assets.joinToString(" | ") { symbol ->
                 symbol+": "+intervals.joinToString("/") { tf ->
                     val r=records[FusionScanTarget(symbol,tf)]
@@ -51,6 +61,6 @@ internal class FusionTimeframeAudit(symbols: List<String>) {
                         false -> ":?" ; null -> ":-" } +
                         (observations[FusionScanTarget(symbol,tf)]?.let { "(${it.indicators.size})" } ?: "")
                 }
-            } + detail
+            } + detail + layoutDetail
     }
 }
