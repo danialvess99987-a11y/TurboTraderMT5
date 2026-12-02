@@ -8,12 +8,12 @@ import java.util.ArrayDeque
 import java.util.Locale
 
 /**
- * READ-ONLY TradingView symbol-search row inspector.
+ * TradingView symbol-search row inspector and explicit chart opener.
  *
  * On the supplied phone screenshot, identical XAUUSD labels are listed next
  * to ICE/Vantage/FOREXCOM/OANDA/etc. We must inspect symbol AND provider in
- * the same visual/semantic result-row container. This probe never clicks a
- * search result or a "+" button.
+ * the same visual/semantic result-row container. Inspection is read-only;
+ * explicit navigation can click only the verified row, never a "+" button.
  *
  * WebView versions may hide accessibility descendants; in that case report
  * PROBE_FAILED/NOT_IN_VISIBLE_RESULTS, never guess a row coordinate or choose another provider.
@@ -24,6 +24,20 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
     fun inspect(
         requestedBase: String,
         searchState: FusionState
+    ): FusionTvSourceSelection = resolve(requestedBase,searchState,null)
+
+    /** Re-resolve and verify the live row immediately before ACTION_CLICK.
+     * Dispatch is not proof that the resulting chart opened.
+     */
+    fun openVerifiedRow(requestedBase: String, searchState: FusionState): FusionTvSourceSelection =
+        resolve(requestedBase,searchState) { row ->
+            row.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }
+
+    private fun resolve(
+        requestedBase: String,
+        searchState: FusionState,
+        action: ((AccessibilityNodeInfo) -> Boolean)?
     ): FusionTvSourceSelection {
         val nowMs = SystemClock.elapsedRealtime()
         if (!searchState.confirmed || searchState.observedAtMs < 0L ||
@@ -91,6 +105,8 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
             }
 
             val rows = ArrayList<FusionTvSearchRow>()
+            val rowNodes = HashMap<String,AccessibilityNodeInfo>()
+            val conflictingKeys = HashSet<String>()
             for (candidate in candidates) {
                 var parent = candidate.parent
                 for (level in 0 until MAX_ANCESTORS) {
@@ -121,6 +137,8 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
                         }
                         val key = rect.left.toString() + ":" + rect.top + ":" +
                             rect.right + ":" + rect.bottom
+                        val priorNode = rowNodes.putIfAbsent(key,row)
+                        if (priorNode != null && priorNode != row) conflictingKeys.add(key)
                         rows.add(FusionTvSearchRow(
                             rowKey = key,
                             providerLabel = present.first { it == "OANDA" || it == "OANDA:" + expected }
@@ -141,12 +159,38 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
 
             // Multiple detected label nodes can refer to the same row; only
             // distinct row rectangles count as separate source candidates.
-            val unique = rows.distinctBy { it.rowKey }
+            val unique = rows.groupBy { it.rowKey }.map { (key, sightings) ->
+                val first = sightings.first()
+                if (key in conflictingKeys || sightings.any { it != first })
+                    first.copy(hasCompetingProviderInSameRow=true) else first
+            }
             // A visible subtree alone does NOT prove the whole search result
             // list has been exhausted. Another OANDA row might be below fold.
-            return FusionTvOandaPolicy.selectUniqueRow(
+            val selection = FusionTvOandaPolicy.selectUniqueRow(
                 expected, unique, resultListExhausted = false
             )
+            if (action == null || selection.status != FusionTvSourceStatus.MATCH)
+                return selection
+            val selected = selection.row ?: return failed("missing-selected-row")
+            val row = rowNodes[selected.rowKey] ?: return failed("missing-selected-node")
+            val active = service.rootInActiveWindow ?: return failed("foreground-lost")
+            if (active.packageName?.toString() != TV_PACKAGE ||
+                active.windowId != root.windowId ||
+                row.windowId != root.windowId ||
+                SystemClock.elapsedRealtime() - nowMs > 1_500L ||
+                !row.refresh() || !row.isVisibleToUser || !row.isEnabled || !row.isClickable)
+                return failed("row-changed-before-click")
+            val refreshed = Rect()
+            row.getBoundsInScreen(refreshed)
+            val refreshedKey = "${refreshed.left}:${refreshed.top}:${refreshed.right}:${refreshed.bottom}"
+            if (refreshedKey != selected.rowKey) return failed("row-moved-before-click")
+            val labels = collectRowLabels(row) ?: return failed("row-unreadable-before-click")
+            if (labels.count { it == expected || it == "OANDA:" + expected } != 1 ||
+                labels.none { it == "OANDA" || it == "OANDA:" + expected } ||
+                labels.any { it in KNOWN_OTHER_PROVIDERS })
+                return failed("row-source-changed-before-click")
+            return if (action(row)) selection.copy(reason="oanda-row-click-dispatched-chart-unverified")
+                else failed("oanda-row-click-rejected")
         } catch (_: RuntimeException) {
             return failed("stale-accessibility-nodes")
         }
