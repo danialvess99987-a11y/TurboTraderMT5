@@ -27,7 +27,12 @@ internal data class FusionChartViewport(
     /** TradingView must prove OANDA:SYMBOL, not an unrelated provider's chart. */
     val tradingViewSourceProof: FusionTvChartSourceProof? = null,
     /** Last physical screenshot read, using elapsedRealtime for UI freshness. */
-    val measuredAtMs: Long
+    val measuredAtMs: Long,
+    /** Explicit clipping from image analyzer, never inferred from text. */
+    val clippedTop: Boolean? = null,
+    val clippedBottom: Boolean? = null,
+    /** True only with observed current/realtime chart edge (not last visible historical candle). */
+    val realtimeEdgeVisible: Boolean? = null
 )
 
 internal enum class FusionChartFitStatus {
@@ -119,6 +124,16 @@ internal object FusionChartFitPlanner {
         fun adjust(action: FusionChartFitAction, reason: String) =
             FusionChartFitDecision(FusionChartFitStatus.ADJUST, action, score, reason, v.measuredAtMs)
 
+        val clippedAtPlotEdge = v.clippedTop == true || v.clippedBottom == true ||
+            (highY != null && highY <= v.plot.top) ||
+            (lowY != null && lowY >= v.plot.bottom - 1)
+        if (clippedAtPlotEdge && v.visibleCandleCount > 0 && v.priceScaleLabelsVisible) {
+            val action = if (v.app == FusionApp.TRADING_VIEW)
+                FusionChartFitAction.RESET_TRADINGVIEW_PRICE_SCALE
+            else FusionChartFitAction.RESTORE_MT5_PRICE_SCALE
+            return adjust(action, "price-range-clipped-at-plot-edge")
+        }
+
         if (!candleAreaKnown || !horizontalDataValid || v.visibleCandleCount == 0 ||
             !v.priceScaleLabelsVisible)
             return no(FusionChartFitStatus.WAIT_FOR_EVIDENCE, "candles-or-price-scale-not-visible")
@@ -137,6 +152,13 @@ internal object FusionChartFitPlanner {
             return adjust(action, "price-range-clipped-adjust-vertical-scale")
         }
 
+        if (v.realtimeEdgeVisible == null) return no(
+            FusionChartFitStatus.WAIT_FOR_EVIDENCE, "realtime-edge-unproven"
+        )
+        if (v.realtimeEdgeVisible == false) return adjust(
+            FusionChartFitAction.PAN_TO_LATEST_CANDLE,
+            "chart-scrolled-into-history"
+        )
         if (!latestInView) return adjust(
             FusionChartFitAction.PAN_TO_LATEST_CANDLE, "last-candle-not-in-comfortable-right-zone"
         )
@@ -169,15 +191,27 @@ internal class FusionChartFitSession(
     private var awaitingNewFrameSinceMs: Long? = null
     private var corrections = 0
     private var closed = false
+    private var boundChartIdentity: String? = null
+    private var autoScaleToggleAlreadyDispatched = false
+
+    private fun chartIdentity(view: FusionChartViewport): String =
+        view.app.name + "|" + view.baseSymbol + "|" + view.timeframe + "|" +
+            (view.tradingViewSourceProof?.chartFullTicker ?: "")
 
     fun next(view: FusionChartViewport, nowMs: Long): FusionChartFitDecision {
         fun blocked(reason: String) = FusionChartFitDecision(
             FusionChartFitStatus.UNAVAILABLE, FusionChartFitAction.NONE, 0, reason, nowMs
         )
         if (closed) return blocked("calibration-session-ended")
+        val identity = chartIdentity(view)
+        if (boundChartIdentity == null) boundChartIdentity = identity
+        else if (boundChartIdentity != identity) {
+            closed = true
+            return blocked("chart-identity-changed-after-adjustment")
+        }
         val awaiting = awaitingNewFrameSinceMs
         if (awaiting != null) {
-            if (view.measuredAtMs <= awaiting) return FusionChartFitDecision(
+            if (view.measuredAtMs < awaiting + 150L) return FusionChartFitDecision(
                 FusionChartFitStatus.WAIT_FOR_EVIDENCE,
                 FusionChartFitAction.NONE, 0,
                 "awaiting-fresh-screenshot-after-adjustment", view.measuredAtMs
@@ -190,6 +224,11 @@ internal class FusionChartFitSession(
             return decision
         }
         if (decision.status != FusionChartFitStatus.ADJUST) return decision
+        if (decision.action == FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE &&
+            autoScaleToggleAlreadyDispatched) {
+            closed = true
+            return blocked("auto-scale-toggle-requires-independent-state-verification")
+        }
         if (corrections >= maxCorrections) {
             closed = true
             return blocked("chart-adjustments-not-converging")
@@ -211,6 +250,8 @@ internal class FusionChartFitSession(
             action == FusionChartFitAction.NONE ||
             action != latest.action || sentAtMs < latest.measuredAtMs) return false
         corrections++
+        if (action == FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE)
+            autoScaleToggleAlreadyDispatched = true
         awaitingNewFrameSinceMs = sentAtMs
         return true
     }
