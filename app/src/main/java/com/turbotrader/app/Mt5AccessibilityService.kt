@@ -441,8 +441,10 @@ class Mt5AccessibilityService : AccessibilityService() {
                     } catch (_: Exception) {
                     } finally {
                         try { hb.close() } catch (_: Exception) {}
-                        if (captureLease.isCurrent(lease) && useXRay && closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE && System.currentTimeMillis() >= xrayHoldUntilMs) {
-                            FloatingOverlayService.setXRayMode(false)
+                        captureLease.publishIfCurrent(lease) {
+                            if (useXRay && closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE && System.currentTimeMillis() >= xrayHoldUntilMs) {
+                                FloatingOverlayService.setXRayMode(false)
+                            }
                         }
                     }
 
@@ -489,19 +491,20 @@ class Mt5AccessibilityService : AccessibilityService() {
                 }
 
                 override fun onFailure(code: Int) {
-                    if (!captureLease.isCurrent(lease)) return
-                    if (useXRay && System.currentTimeMillis() >= xrayHoldUntilMs) {
-                        FloatingOverlayService.setXRayMode(false)
-                    }
-                    captureLease.finish(lease)
-                    if (code == ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS) {
-                        lastStatusMsg = "Maxsus imkoniyatlardan ilovani qayta yoqing!"
+                    captureLease.finishWith(lease) {
+                        if (useXRay && System.currentTimeMillis() >= xrayHoldUntilMs) {
+                            FloatingOverlayService.setXRayMode(false)
+                        }
+                        if (code == ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS) {
+                            lastStatusMsg = "Maxsus imkoniyatlardan ilovani qayta yoqing!"
+                        }
                     }
                 }
             })
         } catch (_: Exception) {
-            if (useXRay) FloatingOverlayService.setXRayMode(false)
-            captureLease.finish(lease)
+            captureLease.finishWith(lease) {
+                if (useXRay) FloatingOverlayService.setXRayMode(false)
+            }
         }
     }
 
