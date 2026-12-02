@@ -158,6 +158,26 @@ class FloatingOverlayService : Service() {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         startBtn = miniBtn("▶ START", "#00E676", Color.BLACK) {
             val next = !Mt5AccessibilityService.isTurboRunning
+            if (next) {
+                val service = Mt5AccessibilityService.instance
+                val pkg = "net.metaquotes.metatrader5"
+                if (service == null) {
+                    android.widget.Toast.makeText(this@FloatingOverlayService,
+                        "Accessibility xizmatini tekshiring", android.widget.Toast.LENGTH_LONG).show()
+                    return@miniBtn
+                }
+                try {
+                    if (service.rootInActiveWindow?.packageName?.toString() != pkg) {
+                        val intent = packageManager.getLaunchIntentForPackage(pkg)
+                            ?: throw IllegalStateException()
+                        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                } catch (_: RuntimeException) {
+                    android.widget.Toast.makeText(this@FloatingOverlayService,
+                        "MT5 ochilmadi", android.widget.Toast.LENGTH_LONG).show()
+                    return@miniBtn
+                }
+            }
             Mt5AccessibilityService.isTurboRunning = next
             if (next) {
                 TurboEngine.reset()
@@ -168,7 +188,7 @@ class FloatingOverlayService : Service() {
             val all = BrainMode.values()
             TurboEngine.brainMode = all[(TurboEngine.brainMode.ordinal + 1) % all.size]
         }
-        tpBtn = miniBtn("TP:ON", "#0F291E", Color.parseColor("#00E676")) {
+        tpBtn = miniBtn("TP/SL:ON", "#0F291E", Color.parseColor("#00E676")) {
             Mt5AccessibilityService.autoCloseEnabled = !Mt5AccessibilityService.autoCloseEnabled
         }
 
@@ -286,7 +306,7 @@ class FloatingOverlayService : Service() {
                 }
 
                 val tpOn = Mt5AccessibilityService.autoCloseEnabled
-                tpBtn.text = if (tpOn) "TP:ON" else "TP:OFF"
+                tpBtn.text = if (tpOn) "TP/SL:ON" else "TP/SL:OFF"
                 tpBtn.setTextColor(Color.parseColor(if (tpOn) "#00E676" else "#94A3B8"))
                 tpBtn.background = boxBg(if (tpOn) "#0F291E" else "#1E293B", 18f)
 

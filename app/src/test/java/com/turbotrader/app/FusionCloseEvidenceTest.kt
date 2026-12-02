@@ -26,6 +26,12 @@ class FusionCloseEvidenceTest {
         assertTrue(FusionCloseEvidence.exactCloseAll("Закрыть все позиции"))
         assertFalse(FusionCloseEvidence.exactCloseAll("Close all profitable positions"))
     }
+    @Test fun rejectExpiredOrImpossibleCaptureTime() {
+        assertTrue(FusionCloseEvidence.freshFrame(100,2100))
+        assertFalse(FusionCloseEvidence.freshFrame(100,2101))
+        assertFalse(FusionCloseEvidence.freshFrame(100,99))
+        assertFalse(FusionCloseEvidence.freshFrame(-1,0))
+    }
     @Test fun conflictsAndInvalidBatchesAreRejected() {
         for (n in 0..8) assertEquals(n in listOf(1,3,5),FusionCloseEvidence.batchSize(n)==n)
         assertNull(FusionCloseEvidence.consistentTotal(listOf(-6.0,6.0)))
