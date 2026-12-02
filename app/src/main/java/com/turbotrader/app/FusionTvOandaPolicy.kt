@@ -92,18 +92,55 @@ internal data class FusionTvSourceSelection(
 )
 
 /**
- * Source proof must derive from the current opened TradingView chart
- * (or an independently verified transition from a uniquely selected row).
- * A screenshot of a result list alone is not chart-data proof.
+ * Immutable evidence of an actually OBSERVED TradingView chart-header source.
+ * It is bound to one screenshot/Accessibility observation frame and window.
+ * No general caller can create a proof by concatenating OANDA + a base ticker.
  */
-internal data class FusionTvChartSourceProof(
+internal class FusionTvChartSourceProof private constructor(
     val chartFullTicker: String,
+    val rawProviderLabel: String,
+    val rawSymbolLabel: String,
+    val frameId: Long,
+    val windowId: Int,
     val observedAtMs: Long,
     val screenConfirmed: Boolean
 ) {
-    fun matches(base: String, measuredAtMs: Long): Boolean =
-        screenConfirmed && observedAtMs >= 0L &&
+    fun matches(base: String, expectedFrameId: Long?, measuredAtMs: Long): Boolean =
+        screenConfirmed && expectedFrameId != null && frameId == expectedFrameId &&
+            windowId >= 0 && observedAtMs >= 0L &&
             measuredAtMs >= observedAtMs &&
             measuredAtMs - observedAtMs <= 1_500L &&
             FusionTvOandaPolicy.verifiedChartTicker(base, chartFullTicker)
+
+    companion object {
+        /**
+         * Call ONLY after both labels were read from the SAME actual chart
+         * header/source-info region of a known TradingView foreground window.
+         * Not a search-result row or an inferred provider preference.
+         */
+        fun fromObservedChartLabels(
+            providerLabel: String,
+            symbolLabel: String,
+            frameId: Long,
+            windowId: Int,
+            observedAtMs: Long,
+            screenConfirmed: Boolean
+        ): FusionTvChartSourceProof? {
+            val provider = providerLabel.trim().uppercase(Locale.US)
+            val symbol = symbolLabel.trim().uppercase(Locale.US)
+            if (provider != FusionTvOandaPolicy.REQUIRED_PROVIDER ||
+                symbol.isEmpty() ||
+                !Regex("[A-Z0-9._!]+").matches(symbol) ||
+                frameId <= 0L || windowId < 0 || observedAtMs < 0L) return null
+            return FusionTvChartSourceProof(
+                chartFullTicker = provider + ":" + symbol,
+                rawProviderLabel = providerLabel,
+                rawSymbolLabel = symbolLabel,
+                frameId = frameId,
+                windowId = windowId,
+                observedAtMs = observedAtMs,
+                screenConfirmed = screenConfirmed
+            )
+        }
+    }
 }
