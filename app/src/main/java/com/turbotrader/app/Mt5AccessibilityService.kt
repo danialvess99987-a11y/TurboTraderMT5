@@ -216,7 +216,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     internal fun isFusionSourceAuditRunning() = sourceAudit != null
 
     /** Explicit X8 search-result audit, separate from indicator/trade pipeline. */
-    internal fun toggleFusionSourceAudit(): Boolean {
+    internal fun toggleFusionSourceAudit(openCharts: Boolean = false): Boolean {
         if (Looper.myLooper() != Looper.getMainLooper()) return false
         sourceAudit?.let { it.cancel("foydalanuvchi to'xtatdi"); return true }
         if (isTurboRunning || fusionDiagnosticBusy || fusionCycle != null ||
@@ -239,17 +239,34 @@ class Mt5AccessibilityService : AccessibilityService() {
             FusionCaptureLease.Owner.DIAGNOSTIC)
         if (token == null) { captureLease.endDiagnosticMode(); return false }
         fusionDiagnosticBusy = true
+        val chartReader = if (openCharts) try {
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        } catch (_: RuntimeException) {
+            captureLease.finish(token); captureLease.endDiagnosticMode()
+            fusionDiagnosticBusy = false
+            fusionAuditStatus = "X8: OCR recognizer yaratilmadi"
+            return false
+        } else null
+        val chartProbe = chartReader?.let { reader ->
+            FusionOandaChartTextReader(this,fusionCapture,reader) {
+                captureLease.isCurrent(token) && !isTurboRunning
+            }
+        }
         val runner = FusionOandaSourceAuditRunner(this,
             FusionScreenClassifier.DEFAULT_SYMBOLS.toList(),
             stateProvider = { fusionObserver.refreshForeground(); fusionObserver.latest },
             authorized = { captureLease.isCurrent(token) && !isTurboRunning },
             report = { fusionAuditStatus = it },
             finished = {
+                try { chartReader?.close() } catch (_: RuntimeException) {}
                 if (captureLease.finish(token)) {
                     captureLease.endDiagnosticMode()
                     fusionDiagnosticBusy = false
                 }
                 sourceAudit = null
+            },
+            chartProbe = chartProbe?.let { reader ->
+                { symbol, prior, done -> reader.read(symbol,prior,done) }
             })
         sourceAudit = runner
         runner.start()
