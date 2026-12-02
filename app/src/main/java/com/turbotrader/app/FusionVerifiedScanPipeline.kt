@@ -35,6 +35,10 @@ internal class FusionVerifiedScanPipeline(
     fun unavailable(target: FusionScanTarget, reason: String): Boolean =
         session.markUnavailable(target, reason)
 
+    @Synchronized
+    fun unavailableAsset(target: FusionScanTarget, reason: String): Int =
+        session.markCurrentAssetUnavailable(target, reason)
+
     /** Recompute on demand so that previously collected stale evidence
      * cannot be reused as a current ranking. Incomplete assets stay visible
      * as missing data; already complete assets need not wait for the rest.
