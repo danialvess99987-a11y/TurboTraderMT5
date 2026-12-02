@@ -127,6 +127,19 @@ internal class FusionScanSession(
         return true
     }
 
+    /** Mark only the remaining timeframes of the CURRENT asset, never another asset. */
+    fun markCurrentAssetUnavailable(expected: FusionScanTarget, reason: String): Int {
+        if (isPaused || current() != expected || reason.isBlank()) return 0
+        var count = 0
+        while (true) {
+            val next = current() ?: break
+            if (next.baseSymbol != expected.baseSymbol) break
+            if (!markUnavailable(next, reason)) break
+            count++
+        }
+        return count
+    }
+
     fun reports(): List<FusionScanRecord> = records.values.toList()
 
     fun configuredAssets(): List<String> = instruments.toList()
