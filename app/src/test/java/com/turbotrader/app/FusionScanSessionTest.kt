@@ -8,16 +8,18 @@ class FusionScanSessionTest {
         "XAGUSD","EURUSD","USDJPY","GBPUSD")
     private val now = 100_000L
     private fun proof(symbol: String = "XAUUSD") =
-        FusionTvChartSourceProof(FusionTvOandaPolicy.requiredChartTicker(symbol), now, true)
+        FusionTvChartSourceProof.fromObservedChartLabels(
+            "OANDA", symbol, 41L, 7, now, true
+        )!!
 
     private fun ui(symbol: String, at: Long = now, confirmed: Boolean = true) =
         FusionState(
             FusionReading(FusionApp.TRADING_VIEW, FusionScreen.CHART,
                 if (confirmed) 92 else 45, "fixture", symbol),
-            confirmed, at, if (confirmed) 2 else 1
+            confirmed, at, if (confirmed) 2 else 1, frameId=41L
         )
     private fun indicator(tf: String) = FusionIndicatorSnapshot(
-        tf, now, 104.0, 100.0, 60.0, 30.0, 2.5
+        tf, now, 104.0, 100.0, 60.0, 30.0, 2.5, frameId=41L
     )
 
     @Test fun eightAssetsRequireTwentyFourVerifiedFrames() {
@@ -106,7 +108,7 @@ class FusionScanSessionTest {
         val t = s.current()!!
         val wrong = FusionState(
             FusionReading(FusionApp.META_TRADER_5, FusionScreen.CHART, 99, "fixture","XAUUSD"),
-            true, now, 2
+            true, now, 2, frameId=41L
         )
         assertFalse(s.record(t, indicator("M15"), wrong, "M15", now, "MT5", proof()))
     }
@@ -115,9 +117,11 @@ class FusionScanSessionTest {
         val s = FusionScanSession(listOf("XAUUSD"))
         val t = s.current()!!
         for (provider in listOf("ICE", "FOREXCOM", "VANTAGE", "FXCM")) {
-            val proof = FusionTvChartSourceProof(provider + ":XAUUSD", now, true)
+            assertNull(FusionTvChartSourceProof.fromObservedChartLabels(
+                provider,"XAUUSD",41L,7,now,true
+            ))
             assertFalse(s.record(t, indicator("M15"), ui("XAUUSD"),
-                "M15", now, "TradingView", proof))
+                "M15", now, "TradingView", proof("EURUSD")))
         }
         assertEquals(0, s.progress().collected)
     }
@@ -125,9 +129,11 @@ class FusionScanSessionTest {
     @Test fun missingOandaProofMustNotQuietlyFallBack() {
         val s = FusionScanSession(listOf("XAUUSD"))
         val t = s.current()!!
-        val noSource = FusionTvChartSourceProof("XAUUSD", now, true)
+        assertNull(FusionTvChartSourceProof.fromObservedChartLabels(
+            "", "XAUUSD", 41L, 7, now, true
+        ))
         assertFalse(s.record(t, indicator("M15"), ui("XAUUSD"),
-            "M15", now, "TradingView", noSource))
+            "M15", now, "TradingView", proof("EURUSD")))
         assertTrue(s.markUnavailable(t, "OANDA XAUUSD not found"))
         assertEquals(FusionScanOutcome.UNAVAILABLE, s.reports().first().outcome)
     }
@@ -138,5 +144,15 @@ class FusionScanSessionTest {
         assertTrue(s.record(t, indicator("M15"), ui("XAUUSD"),
             "M15", now, "TradingView", proof()))
         assertEquals("OANDA:XAUUSD", s.reports().single().source)
+    }
+
+    @Test fun mismatchedScreenshotFrameCannotBeRelabeledAsOanda() {
+        val s = FusionScanSession(listOf("XAUUSD"))
+        val target = s.current()!!
+        assertFalse(s.record(target, indicator("M15").copy(frameId=42L),
+            ui("XAUUSD"), "M15", now, "TradingView", proof()))
+        assertFalse(s.record(target, indicator("M15"),
+            ui("XAUUSD").copy(frameId=42L), "M15", now, "TradingView", proof()))
+        assertEquals(0,s.progress().collected)
     }
 }
