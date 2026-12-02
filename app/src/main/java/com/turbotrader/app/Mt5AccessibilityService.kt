@@ -40,7 +40,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             set(value) { runEpoch.setRunning(value) }
         @Volatile var lastTradeTime = 0L
         var cooldownMs = 15_000L
-        var ordersPerSignal = 3
+        @Volatile var ordersPerSignal = 3
 
         @Volatile var autoCloseEnabled = true
         @Volatile var takeProfitUsd = 0.50   // 1 bitim = +$0.50 (3 ta = +$1.50)
@@ -1277,7 +1277,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 activeOrderCount = positions.size
             } else if (!hasOpenPos) {
                 positionLockUntilMs = 0L
-                activeOrderCount = 3
+                activeOrderCount = ordersPerSignal
             }
 
             val verifiedPnl = readVerifiedTradePnl(bmp, scale, nodes, boxes, positions, h)
@@ -1356,7 +1356,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         } else {
             if (System.currentTimeMillis() >= positionLockUntilMs && ++noPositionScansCount >= 5) {
                 positionsLockedInMemory = false
-                activeOrderCount = 3
+                activeOrderCount = ordersPerSignal
             }
         }
 
@@ -1522,9 +1522,9 @@ class Mt5AccessibilityService : AccessibilityService() {
                     lastStatusMsg = "Himoya: MT5 lot hajmi o‘qilmoqda..."
                     return
                 }
-                val cnt = 3
+                val cnt = FusionCloseEvidence.batchSize(ordersPerSignal) ?: return
                 if (lot * cnt > TurboEngine.maxAllowedLot + 0.0001) {
-                    lastStatusMsg = "XAVF: 3x${fmt2(lot)} = ${fmt2(lot * cnt)} > limit (${fmt2(TurboEngine.maxAllowedLot)})! 0.01 qo‘ying!"
+                    lastStatusMsg = "XAVF: ${cnt}x${fmt2(lot)} = ${fmt2(lot * cnt)} > limit (${fmt2(TurboEngine.maxAllowedLot)})! 0.01 qo‘ying!"
                     return
                 }
 
@@ -1543,7 +1543,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 val cy = rect.centerY().toFloat()
                 val priceStr = TurboEngine.formatPrice(if (sig.action == "BUY") ask else bid)
 
-                executeThreeOrdersBurst(cx, cy, sig.action, priceStr)
+                executeOrdersBurst(cnt, cx, cy, sig.action, priceStr)
             }
         } else {
             openSignalStreak = 0
@@ -1687,12 +1687,11 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun executeThreeOrdersBurst(cx: Float, cy: Float, side: String, priceStr: String) {
+    private fun executeOrdersBurst(cnt: Int, cx: Float, cy: Float, side: String, priceStr: String) {
         val epoch=runEpoch.snapshot() ?: return
         val root=rootInActiveWindow ?: return
         if (root.packageName?.toString()!="net.metaquotes.metatrader5") return
         val expectedWindow=root.windowId
-        val cnt = 3
         val ob = FloatingOverlayService.overlayBounds
         val needPass = !ob.isEmpty && ob.contains(cx.toInt(), cy.toInt())
         if (needPass) {
@@ -1705,7 +1704,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             try {
                 if (needPass) delay(60L)
                 for (i in 1..cnt) {
-                    if (!canDispatchOrder(epoch,expectedWindow)) break
+                    if (cnt != ordersPerSignal || !canDispatchOrder(epoch,expectedWindow)) break
                     // Wait for the physical gesture result before another
                     // gesture. Completion does NOT certify broker execution.
                     val result=withTimeoutOrNull(1500L) {
@@ -1798,10 +1797,9 @@ class Mt5AccessibilityService : AccessibilityService() {
         // A visible subset of positions is not an account-wide total.
         val frame = boxes.filter { it.rect.top < (h * 0.14).toInt() && it.upper.contains("USD") }
             .mapNotNull { FusionCloseEvidence.usdTotal(it.text,detectRectTextColor(bmp,it.rect,scale).name) }.distinct()
-        if (frame.isNotEmpty()) return frame.singleOrNull()
-        return nodes.filter { it.rect.top < (h * 0.14).toInt() && it.upper.contains("USD") }
+        val accessible = nodes.filter { it.rect.top < (h * 0.14).toInt() && it.upper.contains("USD") }
             .mapNotNull { FusionCloseEvidence.usdTotal(it.text,detectRectTextColor(bmp,it.rect,scale).name) }
-            .distinct().singleOrNull()
+        return FusionCloseEvidence.consistentTotal(frame + accessible)
     }
 
     private fun extractLotValue(nodes: List<NodeInfo>, boxes: List<OcrBox>, w: Int, barTop: Int, barBot: Int): Double {
@@ -1954,9 +1952,11 @@ class Mt5AccessibilityService : AccessibilityService() {
                         it.trim() in setOf("NO OPEN POSITIONS","NO POSITIONS","НЕТ ОТКРЫТЫХ ПОЗИЦИЙ","НЕТ ПОЗИЦИЙ")
                     }
                     if (FusionCloseEvidence.confirmedFlat(screen == Mt5Screen.TRADE, explicitEmpty,
-                        remaining.isNotEmpty() || posRowRegex.containsMatchIn(full),
+                        remaining.isNotEmpty() || posRowRegex.containsMatchIn(full) ||
+                            nodes.any { it.rect.top < h*0.14 && FusionCloseEvidence.nonzeroUsd(it.text) } ||
+                            boxes.any { it.rect.top < h*0.14 && FusionCloseEvidence.nonzeroUsd(it.text) },
                         readVerifiedTradePnl(bmp,scale,nodes,boxes,remaining,h))) {
-                        positionsLockedInMemory = false; positionLockUntilMs = 0L; activeOrderCount = 3
+                        positionsLockedInMemory = false; positionLockUntilMs = 0L; activeOrderCount = ordersPerSignal
                         lastSwitchTime = 0L; manualHoldUntilMs = 0L
                         val isWin = closeReason == "TP"
                         if (isWin) tpClosedCount++ else slClosedCount++

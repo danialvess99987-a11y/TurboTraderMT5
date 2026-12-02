@@ -26,6 +26,13 @@ class FusionCloseEvidenceTest {
         assertTrue(FusionCloseEvidence.exactCloseAll("Закрыть все позиции"))
         assertFalse(FusionCloseEvidence.exactCloseAll("Close all profitable positions"))
     }
+    @Test fun conflictsAndInvalidBatchesAreRejected() {
+        for (n in 0..8) assertEquals(n in listOf(1,3,5),FusionCloseEvidence.batchSize(n)==n)
+        assertNull(FusionCloseEvidence.consistentTotal(listOf(-6.0,6.0)))
+        assertEquals(-6.0,FusionCloseEvidence.consistentTotal(listOf(-6.0,-6.0))!!,0.0)
+        assertTrue(FusionCloseEvidence.nonzeroUsd("−6.00 USD"))
+        assertFalse(FusionCloseEvidence.nonzeroUsd("0.00 USD"))
+    }
     @Test fun accountCeilingNeverWidensTighterSettings() {
         for (batch in listOf(1,3,5)) for (rows in 0..20) {
             for (sl in listOf(1.0,2.0,3.0,5.0,10.0)) {

@@ -26,6 +26,10 @@ internal object FusionCloseEvidence {
         if (!perPosition.isFinite() || perPosition <= 0.0) 6.0
         else minOf(6.0, perPosition * configuredCount.coerceAtLeast(1))
 
+    fun batchSize(count: Int) = count.takeIf { it == 1 || it == 3 || it == 5 }
+    fun consistentTotal(values: List<Double>) = values.distinct().singleOrNull()
+    fun nonzeroUsd(text: String) = usdTotal(text,"BLUE")?.let { it != 0.0 } == true
+
     fun confirmedFlat(trade: Boolean, explicitEmpty: Boolean, rows: Boolean, total: Double?) =
         trade && explicitEmpty && !rows && (total == null || total == 0.0)
     private fun label(s: String)=s.trim().lowercase(Locale.ROOT).replace(Regex("""\s+""")," ")
