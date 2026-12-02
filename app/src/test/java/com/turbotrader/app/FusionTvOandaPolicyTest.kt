@@ -5,7 +5,7 @@ import org.junit.Test
 
 class FusionTvOandaPolicyTest {
     private fun row(provider: String, symbol: String = "XAUUSD", key: String = provider) =
-        FusionTvSearchRow(key, provider, symbol, true, true)
+        FusionTvSearchRow(key, provider, symbol, true, true, isRowClickable = true)
 
     @Test fun screenshotGoldSearchChoosesOnlyOandaNotIceVantageForexcom() {
         val screenshotRows = listOf(
@@ -29,14 +29,14 @@ class FusionTvOandaPolicyTest {
         val choice = FusionTvOandaPolicy.selectUniqueRow(
             "XAUUSD", listOf(row("ICE"), row("FOREXCOM"), row("Vantage"))
         )
-        assertEquals(FusionTvSourceStatus.OANDA_MISSING, choice.status)
+        assertEquals(FusionTvSourceStatus.NOT_IN_VISIBLE_RESULTS, choice.status)
         assertNull(choice.row)
     }
 
     @Test fun partialSearchStringAndCryptoPerpetualNeverMatchGold() {
         val rows = listOf(row("OANDA", "XAUU", "partial"),
             row("OANDA", "XAUUSDT.P", "perpetual"))
-        assertEquals(FusionTvSourceStatus.OANDA_MISSING,
+        assertEquals(FusionTvSourceStatus.NOT_IN_VISIBLE_RESULTS,
             FusionTvOandaPolicy.selectUniqueRow("XAUUSD", rows).status)
     }
 
@@ -84,7 +84,26 @@ class FusionTvOandaPolicyTest {
 
     @Test fun customUserSymbolCanOnlyBeUsedIfOandaReallyHasRow() {
         assertEquals("OANDA:CUSTOMUSD", FusionTvOandaPolicy.requiredChartTicker("CUSTOMUSD"))
-        assertEquals(FusionTvSourceStatus.OANDA_MISSING,
+        assertEquals(FusionTvSourceStatus.NOT_IN_VISIBLE_RESULTS,
             FusionTvOandaPolicy.selectUniqueRow("CUSTOMUSD", emptyList()).status)
+    }
+
+    @Test fun trueOandaMissingRequiresProvenExhaustedResultList() {
+        val missing = FusionTvOandaPolicy.selectUniqueRow(
+            "XAUUSD", listOf(row("ICE"), row("Vantage")), resultListExhausted = true
+        )
+        assertEquals(FusionTvSourceStatus.OANDA_MISSING, missing.status)
+    }
+
+    @Test fun oandaRowWithOnlyPlusChildClickableIsNotActionable() {
+        val plusOnly = row("OANDA").copy(isRowClickable = false)
+        assertEquals(FusionTvSourceStatus.NOT_ACTIONABLE,
+            FusionTvOandaPolicy.selectUniqueRow("XAUUSD", listOf(plusOnly)).status)
+    }
+
+    @Test fun missingOandaBelowFoldIsNotMisreportedAsMissingBrokerInstrument() {
+        val scannedPortion = listOf(row("ICE"), row("FOREXCOM"))
+        assertEquals(FusionTvSourceStatus.NOT_IN_VISIBLE_RESULTS,
+            FusionTvOandaPolicy.selectUniqueRow("XAUUSD", scannedPortion).status)
     }
 }
