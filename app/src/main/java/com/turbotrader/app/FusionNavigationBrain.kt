@@ -76,6 +76,10 @@ internal class FusionNavigationBrain(
 
     val activeGoal: FusionNavigationGoal? get() = goal
 
+    /** Executor must reject any stale, cancelled or fabricated command ID. */
+    fun isCurrentProposal(commandId: Long): Boolean =
+        proposed?.id == commandId && goal == proposed?.goal && pending == null
+
     /** Explicit goal, not an automatic consequence of a trading signal. */
     fun request(newGoal: FusionNavigationGoal): Boolean {
         if (goal != null) return false
