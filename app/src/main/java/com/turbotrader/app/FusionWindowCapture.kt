@@ -55,6 +55,8 @@ internal class FusionWindowCapture(private val service: AccessibilityService) {
 
     private val inFlight = AtomicBoolean(false)
     private val mainHandler = Handler(Looper.getMainLooper())
+    /** Registered exclusively from successful Android target-window captures. */
+    val frameRegistry = FusionWindowFrameRegistry()
 
     /** Captures one explicitly identified target package; no generic screen scrape. */
     fun capture(
@@ -146,12 +148,24 @@ internal class FusionWindowCapture(private val service: AccessibilityService) {
                             callback(Result.Failure(Cause.EMPTY_BITMAP))
                         } else {
                             // Caller owns bitmap and must recycle it after analysis.
+                            val captureTime = SystemClock.elapsedRealtime()
+                            val id = CAPTURE_FRAME_SEQUENCE.incrementAndGet()
+                            if (!frameRegistry.register(FusionCapturedFrame(
+                                frameId = id,
+                                packageName = expectedPackage,
+                                windowId = window.id,
+                                capturedAtMs = captureTime
+                            ))) {
+                                image.recycle()
+                                callback(Result.Failure(Cause.SCREENSHOT_FAILED))
+                                return
+                            }
                             callback(Result.Image(
                                 bitmap = image,
                                 windowBoundsOnScreen = Rect(rect),
                                 windowId = window.id,
-                                capturedAtMs = SystemClock.elapsedRealtime(),
-                                frameId = CAPTURE_FRAME_SEQUENCE.incrementAndGet(),
+                                capturedAtMs = captureTime,
+                                frameId = id,
                                 packageName = expectedPackage
                             ))
                         }
