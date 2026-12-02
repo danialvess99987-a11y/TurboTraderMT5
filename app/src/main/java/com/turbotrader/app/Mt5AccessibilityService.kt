@@ -203,6 +203,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         if (Looper.myLooper() != Looper.getMainLooper() ||
             isTurboRunning || fusionDiagnosticBusy || symbols.none { it.isNotBlank() }) return false
         fusionDiagnosticGeneration++
+        fusionDiagnosticNavigation.cancel()
         fusionCapture.frameRegistry.invalidateAll()
         fusionDiagnosticSymbols = symbols.map { it.trim().uppercase(Locale.US) }.filter { it.isNotBlank() }.toSet()
         fusionDiagnostic = FusionVerifiedScanPipeline(symbols,fusionCapture.frameRegistry,brokerMapping)
@@ -212,12 +213,45 @@ class Mt5AccessibilityService : AccessibilityService() {
     internal fun endFusionDiagnostic() {
         if (Looper.myLooper() != Looper.getMainLooper()) return
         fusionDiagnosticGeneration++
+        fusionDiagnosticNavigation.cancel()
         fusionDiagnostic?.pause()
         fusionDiagnostic = null
         fusionCapture.frameRegistry.invalidateAll()
     }
 
     internal fun fusionDiagnosticProgress(): FusionScanProgress? = fusionDiagnostic?.progress()
+
+    private val fusionDiagnosticNavigation = FusionNavigationBrain()
+    private val fusionDiagnosticNavigator by lazy {
+        FusionSemanticNavigationExecutor(this,fusionDiagnosticNavigation)
+    }
+
+    /** One verified navigation step per invocation; a dispatched action must
+     * complete its state transition before the next action is allowed. */
+    internal fun navigateFusionDiagnosticSearch(): FusionNavigationResult {
+        fun fail(reason: String) = FusionNavigationResult(FusionNavigationStatus.BLOCKED,reason)
+        if (Looper.myLooper() != Looper.getMainLooper() ||
+            isTurboRunning || fusionDiagnosticBusy || fusionDiagnostic?.current() == null)
+            return fail("diagnostic-not-ready")
+        val state = fusionObserver.latest ?: return fail("no-screen-evidence")
+        if (fusionDiagnosticNavigation.activeGoal == null)
+            fusionDiagnosticNavigation.request(FusionNavigationGoal.TV_SYMBOL_SEARCH)
+        val decision = fusionDiagnosticNavigation.next(state,android.os.SystemClock.elapsedRealtime())
+        val command = decision.command ?: return decision
+        val outcome = fusionDiagnosticNavigator.dispatch(command,state)
+        return if (outcome == FusionSemanticNavigationExecutor.Outcome.SENT)
+            FusionNavigationResult(FusionNavigationStatus.WAITING_FOR_TRANSITION,"search-navigation-dispatched")
+        else fail(outcome.name)
+    }
+
+    internal fun enterFusionDiagnosticSymbol(): FusionTvSearchInput.Result {
+        if (Looper.myLooper() != Looper.getMainLooper() ||
+            isTurboRunning || fusionDiagnosticBusy ||
+            fusionDiagnosticNavigation.activeGoal != null) return FusionTvSearchInput.Result.NOT_READY
+        val target = fusionDiagnostic?.current() ?: return FusionTvSearchInput.Result.NOT_READY
+        val state = fusionObserver.latest ?: return FusionTvSearchInput.Result.NOT_READY
+        return FusionTvSearchInput(this).enter(target.baseSymbol,state)
+    }
 
     /** Navigate only the current diagnostic target in TradingView.
      * The later chart capture must independently confirm source and timeframe. */
