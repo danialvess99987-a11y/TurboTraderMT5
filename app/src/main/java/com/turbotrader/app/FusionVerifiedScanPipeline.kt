@@ -17,7 +17,22 @@ internal class FusionVerifiedScanPipeline(
     @Synchronized fun current(): FusionScanTarget? = session.current()
     @Synchronized fun progress(): FusionScanProgress = session.progress()
     @Synchronized fun reports(): List<FusionScanRecord> = session.reports()
-    @Synchronized fun pause() = session.pause()
+    private var quotesSnapshot = emptyList<FusionVerifiedMt5Quote>()
+    private var availableSnapshot = emptySet<String>()
+    @Synchronized fun pause() {
+        quotesSnapshot = emptyList()
+        availableSnapshot = emptySet()
+        session.pause()
+    }
+
+    /** Necessary evidence only. Never substitutes for broker execution checks. */
+    @Synchronized fun matchesLeader(symbol: String, side: String, nowMs: Long): Boolean {
+        if (side != "BUY" && side != "SELL") return false
+        val best = assess(quotesSnapshot,availableSnapshot,nowMs).firstOrNull {
+            it.hasUsableEvidence && it.side != FusionTradeSide.NONE
+        } ?: return false
+        return best.mt5Symbol == symbol && best.side.name == side
+    }
     @Synchronized fun resume() = session.resume()
 
     @Synchronized
@@ -46,6 +61,8 @@ internal class FusionVerifiedScanPipeline(
     @Synchronized
     fun assess(quotes: List<FusionVerifiedMt5Quote>, availableMt5: Set<String>,
                nowMs: Long): List<FusionAssetAssessment> {
+        quotesSnapshot = quotes.toList()
+        availableSnapshot = availableMt5.toSet()
         val readings = FusionScanAssembler.combine(session, quotes, mapping,
             nowMs, settings.quoteMaxAgeMs, settings.indicatorMaxAgeMs)
         return FusionMarketRanking.evaluate(readings, session.configuredAssets(),

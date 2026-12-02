@@ -55,6 +55,18 @@ class FusionVerifiedScanPipelineTest {
             assess(now+30_000L)["XAUUSD"]!!.status)
     }
 
+    @Test fun entryRequiresFreshMatchingLeader() {
+        assertFalse(pipeline.matchesLeader("XAUUSDm","BUY",now))
+        repeat(3) { assertTrue(submit(1L+it)) }
+        val side = assess()["XAUUSD"]!!.side.name
+        assertEquals(side != "NONE",pipeline.matchesLeader("XAUUSDm",side,now))
+        assertFalse(pipeline.matchesLeader("EURUSDm",side,now))
+        assertFalse(pipeline.matchesLeader("XAUUSDm","NONE",now))
+        assertFalse(pipeline.matchesLeader("XAUUSDm",side,now+30_000L))
+        pipeline.pause()
+        assertFalse(pipeline.matchesLeader("XAUUSDm",side,now))
+    }
+
     @Test fun pauseAndUnavailableAreExplicit() {
         pipeline.pause()
         assertNull(pipeline.current())

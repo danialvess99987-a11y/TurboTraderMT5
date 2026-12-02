@@ -1462,9 +1462,9 @@ class Mt5AccessibilityService : AccessibilityService() {
 
         needXRayNextScan = false
         val tf = readTf ?: lastObservedChartTf
-        screenContextLabel = "$sym ($tf) [X3]"
+        screenContextLabel = "$sym ($tf) [X$ordersPerSignal]"
 
-        val sig = TurboEngine.onExnessTick(sym, tf, lot, bid, ask)
+        val sig = TurboEngine.onExnessTick(sym, tf, lot, bid, ask, ordersPerSignal)
         latestSignal = sig
 
         if (!isTurboRunning) {
@@ -1487,6 +1487,11 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
+        if (fusionDiagnostic?.matchesLeader(sym,sig.action,android.os.SystemClock.elapsedRealtime()) != true) {
+            openSignalStreak = 0
+            lastStatusMsg = "Savdo ochilmadi: OANDA M1/M5/M15 va MT5 reytingi tasdiqlanmagan"
+            return
+        }
         val curBase = MarketIntelEngine.normalizeBase(sym)
         if (autoSwitchAssetEnabled && tryStartAutoSwitch(curBase, sig.confidence, forceLeaveCurrent = false)) {
             needXRayNextScan = true
@@ -1504,7 +1509,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             openSignalStreak = if (lastOpenSignalAction == sig.action) openSignalStreak + 1 else 1
             lastOpenSignalAction = sig.action
             if (openSignalStreak < 2) {
-                lastStatusMsg = "Tasdiqlanmoqda: ${sig.action} X3 (${sig.confidence}%)..."
+                lastStatusMsg = "Tasdiqlanmoqda: ${sig.action} X$ordersPerSignal (${sig.confidence}%)..."
                 return
             }
 
@@ -1543,7 +1548,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 val cy = rect.centerY().toFloat()
                 val priceStr = TurboEngine.formatPrice(if (sig.action == "BUY") ask else bid)
 
-                executeOrdersBurst(cnt, cx, cy, sig.action, priceStr)
+                executeOrdersBurst(sym, cnt, cx, cy, sig.action, priceStr)
             }
         } else {
             openSignalStreak = 0
@@ -1687,7 +1692,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun executeOrdersBurst(cnt: Int, cx: Float, cy: Float, side: String, priceStr: String) {
+    private fun executeOrdersBurst(symbol: String, cnt: Int, cx: Float, cy: Float, side: String, priceStr: String) {
         val epoch=runEpoch.snapshot() ?: return
         val root=rootInActiveWindow ?: return
         if (root.packageName?.toString()!="net.metaquotes.metatrader5") return
@@ -1704,7 +1709,8 @@ class Mt5AccessibilityService : AccessibilityService() {
             try {
                 if (needPass) delay(60L)
                 for (i in 1..cnt) {
-                    if (cnt != ordersPerSignal || !canDispatchOrder(epoch,expectedWindow)) break
+                    if (symbol != lastObservedChartSym || fusionDiagnostic?.matchesLeader(symbol,side,
+                            android.os.SystemClock.elapsedRealtime()) != true || cnt != ordersPerSignal || !canDispatchOrder(epoch,expectedWindow)) break
                     // Wait for the physical gesture result before another
                     // gesture. Completion does NOT certify broker execution.
                     val result=withTimeoutOrNull(1500L) {
