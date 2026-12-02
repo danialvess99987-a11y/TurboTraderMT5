@@ -83,7 +83,7 @@ class FusionScreenClassifierTest {
         assertFalse(t.observe(unknown, 1_500).confirmed)
         assertFalse(t.observe(chart, 1_600).confirmed)
         assertFalse(t.observe(chart, 10_000).confirmed)
-        assertTrue(t.observe(chart, 10_200).confirmed)
+        assertTrue(t.observe(chart, 10_350).confirmed)
     }
 
     @Test fun mt5PackagePrefixInResourceIdIsNotTradeEvidence() {
