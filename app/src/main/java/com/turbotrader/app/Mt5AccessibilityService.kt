@@ -24,6 +24,7 @@ import kotlinx.coroutines.*
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -33,7 +34,10 @@ class Mt5AccessibilityService : AccessibilityService() {
 
     companion object {
         var instance: Mt5AccessibilityService? = null
-        @Volatile var isTurboRunning = false
+        private val runEpoch=FusionActionEpoch()
+        var isTurboRunning: Boolean
+            get() = runEpoch.isRunning()
+            set(value) { runEpoch.setRunning(value) }
         @Volatile var lastTradeTime = 0L
         var cooldownMs = 15_000L
         var ordersPerSignal = 3
@@ -47,6 +51,13 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var activeOrderCount = 3
         @Volatile var knownAccountBalance = 0.0
 
+        // Android gesture evidence is not a broker receipt.
+        @Volatile var orderGestureSentCount = 0
+            private set
+        @Volatile var orderGestureCompletedCount = 0
+            private set
+        @Volatile var orderGestureStatus = "Broker ijrosi hali tasdiqlanmaydi" 
+            private set
         @Volatile var tradesExecutedCount = 0
         @Volatile var tpClosedCount = 0
         @Volatile var slClosedCount = 0
@@ -88,6 +99,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     private var scannerJob: Job? = null
     private val captureLease = FusionCaptureLease()
     private val engineMetrics = FusionEngineMetrics()
+    private val orderGestureInFlight=AtomicBoolean(false)
     private var lastMetricsLogMs = 0L
     @Volatile private var consecutiveCaptureFailures = 0
     @Volatile private var currentScreen = Mt5Screen.OTHER_APP
@@ -681,9 +693,10 @@ class Mt5AccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         fusionObserver.onEvent(event)
     }
-    override fun onInterrupt() {}
+    override fun onInterrupt() { runEpoch.invalidate() }
 
     override fun onDestroy() {
+        runEpoch.invalidate()
         sourceAudit?.cancel("xizmat to'xtatildi")
         stopFusionInspectionDiagnostic()
         fusionProbeCancel?.invoke()
@@ -1509,9 +1522,12 @@ class Mt5AccessibilityService : AccessibilityService() {
                     return
                 }
 
+                if (orderGestureInFlight.get()) {
+                    lastStatusMsg = "Oldingi Android buyrug'i natijasi kutilmoqda; broker ijrosi noma'lum"
+                    return
+                }
                 lastTradeTime = nowMs
                 openSignalStreak = 0
-                activeOrderCount = 3
                 positionsLockedInMemory = true
                 positionLockUntilMs = nowMs + 15_000L
                 noPositionScansCount = 0
@@ -1666,6 +1682,10 @@ class Mt5AccessibilityService : AccessibilityService() {
     }
 
     private fun executeThreeOrdersBurst(cx: Float, cy: Float, side: String, priceStr: String) {
+        val epoch=runEpoch.snapshot() ?: return
+        val root=rootInActiveWindow ?: return
+        if (root.packageName?.toString()!="net.metaquotes.metatrader5") return
+        val expectedWindow=root.windowId
         val cnt = 3
         val ob = FloatingOverlayService.overlayBounds
         val needPass = !ob.isEmpty && ob.contains(cx.toInt(), cy.toInt())
@@ -1675,26 +1695,43 @@ class Mt5AccessibilityService : AccessibilityService() {
             FloatingOverlayService.setXRayMode(true)
         }
         serviceScope.launch(Dispatchers.Main) {
-            if (needPass) delay(60L)
-            var opened = 0
-            for (i in 1..cnt) {
-                if (!isTurboRunning || currentScreen != Mt5Screen.CHART || closeStage != CloseStage.IDLE) break
-                if (dispatchDirectTap(cx, cy)) {
-                    opened++
-                    tradesExecutedCount++
-                    lastStatusMsg = "OCHILDI ($opened/$cnt): $side @ $priceStr"
+            var completed=0
+            try {
+                if (needPass) delay(60L)
+                for (i in 1..cnt) {
+                    if (!canDispatchOrder(epoch,expectedWindow)) break
+                    // Wait for the physical gesture result before another
+                    // gesture. Completion does NOT certify broker execution.
+                    val result=withTimeoutOrNull(1500L) {
+                        dispatchObservedOrderTap(cx,cy,epoch,expectedWindow)
+                    }
+                    if (!runEpoch.allows(epoch)) break
+                    if (result!=true) {
+                        orderGestureStatus=if (result==null)
+                            "Android javobi kelmadi; broker ijrosi noma'lum"
+                        else "Android harakati rad/bekor; broker ijrosi noma'lum"
+                        lastStatusMsg=orderGestureStatus
+                        break
+                    }
+                    completed++
+                    orderGestureStatus="Android harakati $completed/$cnt; broker ijrosi noma'lum"
+                    lastStatusMsg="$side @ $priceStr | "+orderGestureStatus
+                    if (i<cnt) delay(280L)
                 }
-                if (i < cnt) delay(280L)
-            }
-            if (opened > 0) activeOrderCount = opened
-            if (needPass && closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE) {
-                delay(150L)
-                if (closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE && System.currentTimeMillis() >= xrayHoldUntilMs - 20L) {
+            } finally {
+                if (needPass && closeStage==CloseStage.IDLE && switchStage==SwitchStage.IDLE &&
+                    System.currentTimeMillis()>=xrayHoldUntilMs-20L)
                     FloatingOverlayService.setXRayMode(false)
-                }
             }
-            if (opened > 0) beep(true)
         }
+    }
+
+    private fun canDispatchOrder(epoch: Long,windowId: Int): Boolean {
+        if (!runEpoch.allows(epoch) || currentScreen!=Mt5Screen.CHART ||
+            closeStage!=CloseStage.IDLE || switchStage!=SwitchStage.IDLE) return false
+        val root=try { rootInActiveWindow } catch (_: RuntimeException) { null }
+        return root!=null && root.packageName?.toString()=="net.metaquotes.metatrader5" &&
+            root.windowId==windowId
     }
 
     private fun analyzeHistoryScreen(bmp: Bitmap, scale: Float, nodes: List<NodeInfo>, boxes: List<OcrBox>, w: Int, h: Int) {
@@ -2166,13 +2203,32 @@ class Mt5AccessibilityService : AccessibilityService() {
     private fun fmt2(v: Double) = String.format(Locale.US, "%.2f", v)
     private fun fmtUsd(v: Double) = String.format(Locale.US, "%s%.2f$", if (v > 0.0001) "+" else "", v)
 
-    private fun dispatchDirectTap(x: Float, y: Float): Boolean {
-        if (!isTurboRunning || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
-        val g = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(Path().apply { moveTo(x, y) }, 0L, 60L))
-            .build()
-        return dispatchGesture(g, null, null)
-    }
+    private suspend fun dispatchObservedOrderTap(x: Float,y: Float,epoch: Long,windowId: Int): Boolean =
+        suspendCancellableCoroutine { continuation ->
+            if (Build.VERSION.SDK_INT<Build.VERSION_CODES.N || !canDispatchOrder(epoch,windowId) ||
+                !orderGestureInFlight.compareAndSet(false,true)) {
+                continuation.resume(false)
+                return@suspendCancellableCoroutine
+            }
+            val terminal=AtomicBoolean(false)
+            fun finish(completed: Boolean) {
+                if (!terminal.compareAndSet(false,true)) return
+                if (completed) orderGestureCompletedCount++
+                orderGestureInFlight.set(false)
+                // A timed-out or cancelled waiter does not release the native
+                // request; only this callback (or explicit dispatch rejection) does.
+                if (continuation.isActive) continuation.resume(completed)
+            }
+            val accepted=try {
+                val gesture=GestureDescription.Builder().addStroke(
+                    GestureDescription.StrokeDescription(Path().apply { moveTo(x,y) },0L,60L)).build()
+                dispatchGesture(gesture,object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription) { finish(true) }
+                    override fun onCancelled(gestureDescription: GestureDescription) { finish(false) }
+                },uiHandler)
+            } catch (_: RuntimeException) { false }
+            if (accepted) orderGestureSentCount++ else finish(false)
+        }
 
     private fun tap(x: Float, y: Float): Boolean {
         if (!isTurboRunning) return false
@@ -2185,7 +2241,11 @@ class Mt5AccessibilityService : AccessibilityService() {
     }
 
     private fun gesture(path: Path, dur: Long, tx: Int, ty: Int): Boolean {
-        if (!isTurboRunning || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        val epoch=runEpoch.snapshot() ?: return false
+        val root=rootInActiveWindow ?: return false
+        if (root.packageName?.toString()!="net.metaquotes.metatrader5") return false
+        val expectedWindow=root.windowId
         val ob = FloatingOverlayService.overlayBounds
         val busyFlow = closeStage != CloseStage.IDLE || switchStage != SwitchStage.IDLE
         val passThrough = busyFlow || (!ob.isEmpty && ob.contains(tx, ty))
@@ -2194,7 +2254,12 @@ class Mt5AccessibilityService : AccessibilityService() {
             val releaseAt = System.currentTimeMillis() + dur + 180L
             if (releaseAt > xrayHoldUntilMs) xrayHoldUntilMs = releaseAt
             FloatingOverlayService.setXRayMode(true)
-            uiHandler.postDelayed({ if (isTurboRunning) dispatchGesture(g, null, null) }, 45L)
+            uiHandler.postDelayed({
+                val active=try { rootInActiveWindow } catch (_: RuntimeException) { null }
+                if (runEpoch.allows(epoch) && active!=null &&
+                    active.packageName?.toString()=="net.metaquotes.metatrader5" &&
+                    active.windowId==expectedWindow) dispatchGesture(g,null,null)
+            }, 45L)
             if (!busyFlow) {
                 uiHandler.postDelayed({
                     if (closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE && System.currentTimeMillis() >= xrayHoldUntilMs - 10L) {

@@ -161,9 +161,10 @@ class MainActivity : AppCompatActivity() {
 
                 metricsTv.text = String.format(
                     Locale.US,
-                    "Panel: %s | MT5: %s | Net: %s\nOchilgan: %d | Yopilgan: %d TP / %d SL\nSessiya sof natija: %+.2f USD\nTavsiya: %s\nOyna: %s",
-                    ov, ac, net, Mt5AccessibilityService.tradesExecutedCount, Mt5AccessibilityService.tpClosedCount,
-                    Mt5AccessibilityService.slClosedCount, Mt5AccessibilityService.sessionNetPnlUsd, TurboEngine.getBestRecommendation(), cur
+                    "Panel: %s | MT5: %s | Net: %s\nAndroid buyruqlari: %d yuborildi / %d bajarildi\nBroker ochilishi: tasdiqlanmagan\nYopilish hodisalari: %d TP / %d SL\n%s\nTavsiya: %s\nOyna: %s",
+                    ov, ac, net, Mt5AccessibilityService.orderGestureSentCount, Mt5AccessibilityService.orderGestureCompletedCount,
+                    Mt5AccessibilityService.tpClosedCount,Mt5AccessibilityService.slClosedCount,
+                    Mt5AccessibilityService.orderGestureStatus,TurboEngine.getBestRecommendation(),cur
                 )
                 if (sig != null) {
                     indTv.text = String.format(
