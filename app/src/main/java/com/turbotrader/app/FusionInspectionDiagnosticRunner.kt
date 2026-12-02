@@ -22,7 +22,7 @@ internal data class FusionInspectionVisualMeasurement(
  * through OCR and physical gesture drain even after logical cancellation.
  * The owner must provide a real visual measurement/calibration adapter. */
 internal class FusionInspectionDiagnosticRunner(
-    service: AccessibilityService,
+    private val service: AccessibilityService,
     private val capture: FusionWindowCapture,
     private val reader: TextRecognizer,
     private val target: FusionScanTarget,
@@ -128,6 +128,12 @@ internal class FusionInspectionDiagnosticRunner(
                         if (terminal || !authorized() || !task.isSuccessful ||
                             now < result.capturedAtMs || now-result.capturedAtMs > 1500L)
                             return@addOnCompleteListener
+                        val root = service.rootInActiveWindow ?: return@addOnCompleteListener
+                        if (root.packageName?.toString() != result.packageName ||
+                            root.windowId != result.windowId) {
+                            cancel("inspection-foreground-changed")
+                            return@addOnCompleteListener
+                        }
                         val lines=task.result.textBlocks.flatMap { it.lines }
                         fun labels(r: FusionScreenRect) = lines.filter {
                             val b=it.boundingBox
