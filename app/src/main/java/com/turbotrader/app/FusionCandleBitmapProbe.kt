@@ -6,7 +6,8 @@ import kotlin.math.floor
 
 /** Bounded pixel diagnostics on a worker thread. Never owns the input bitmap. */
 internal object FusionCandleBitmapProbe {
-    fun read(source: Bitmap,boxes: List<FusionScreenRect>): FusionCandlePixelReport? {
+    fun read(source: Bitmap,boxes: List<FusionScreenRect>,
+             located: List<FusionLocatedText> = emptyList()): FusionCandlePixelReport? {
         if (source.isRecycled || source.width<=0 || source.height<=0 || boxes.size>200)
             return null
         val ratio=minOf(1.0,360.0/source.width,640.0/source.height)
@@ -26,7 +27,9 @@ internal object FusionCandleBitmapProbe {
                     ceil(it.right.toDouble()*w/source.width).toInt(),
                     ceil(it.bottom.toDouble()*h/source.height).toInt())
             }
-            return FusionCandlePixelProbe.read(w,h,pixels,excluded)
+            val report=FusionCandlePixelProbe.read(w,h,pixels,excluded) ?: return null
+            return report.copy(geometry=FusionChartGeometryDiagnostic.measure(
+                report,source.width,source.height,located))
         } finally {
             if (scaled !== source) scaled.recycle()
         }
