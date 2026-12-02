@@ -1046,7 +1046,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                     return
                 }
 
-                val targetBox = dropSyms.firstOrNull { MarketIntelEngine.normalizeBase(it.text) == targetSwitchBase }
+                val targetBox = FusionExactMt5Switch.uniqueRow(targetSwitchLabel, dropSyms) { it.text }
                 if (targetBox != null) {
                     lastStatusMsg = "🌐 Tanlanmoqda: $targetSwitchLabel..."
                     tap(targetBox.rect.centerX().toFloat(), targetBox.rect.centerY().toFloat())
@@ -1068,8 +1068,6 @@ class Mt5AccessibilityService : AccessibilityService() {
                 } else {
                     unavailableBases[targetSwitchBase] = System.currentTimeMillis() + 600_000L
                     lastSwitchAttemptTime = System.currentTimeMillis()
-                    val fallback = dropSyms.firstOrNull { MarketIntelEngine.isAllowedAsset(it.text) }
-                    if (fallback != null) tap(fallback.rect.centerX().toFloat(), fallback.rect.centerY().toFloat())
                     lastStatusMsg = "$targetSwitchLabel MT5 ro‘yxatida topilmadi"
                     resetSwitch()
                 }
@@ -1077,21 +1075,27 @@ class Mt5AccessibilityService : AccessibilityService() {
 
             SwitchStage.VERIFY_SWITCHED -> {
                 if (screen == Mt5Screen.CHART) {
-                    val (newSym, _, _) = extractChartHeaderSymbol(nodes, boxes, w, h)
-                    val newBase = MarketIntelEngine.normalizeBase(newSym)
+                    // Do not use the legacy header parser here: it synthesizes
+                    // broker suffixes and guesses from instrument descriptions.
+                    val yMin = (h * 0.155).toInt()
+                    val yMax = (h * 0.235).toInt()
+                    val xMax = (w * 0.52).toInt()
+                    val labels = nodes.filter { it.rect.top in yMin..yMax && it.rect.centerX() < xMax }.map { it.text } +
+                        boxes.filter { it.rect.top in yMin..yMax && it.rect.centerX() < xMax }.map { it.text }
                     val now = System.currentTimeMillis()
-                    lastSwitchTime = now
                     lastSwitchAttemptTime = now
-                    lastBotSwitchCompletedAt = now
-                    if (newBase == targetSwitchBase || newBase.isNotEmpty()) {
-                        if (!newSym.isNullOrBlank()) lastObservedChartSym = newSym
-                        lastObservedChartPrice = 0.0
-                        openSignalStreak = 0
+                    lastObservedChartSym = ""
+                    lastObservedChartPrice = 0.0
+                    openSignalStreak = 0
+                    lastOpenSignalAction = ""
+                    if (FusionExactMt5Switch.confirmed(targetSwitchLabel, labels) { MarketIntelEngine.isAllowedAsset(it) }) {
+                        lastSwitchTime = now
+                        lastBotSwitchCompletedAt = now
+                        lastObservedChartSym = targetSwitchLabel
                         beep(true)
-                        lastStatusMsg = "✅ O‘tildi: ${newSym ?: targetSwitchLabel} — Quant tahlil faol!"
+                        lastStatusMsg = "✅ O‘tildi: $targetSwitchLabel — Quant tahlil faol!"
                     } else {
-                        unavailableBases[targetSwitchBase] = now + 60_000L
-                        lastStatusMsg = "O‘tish yakunlandi — kuzatuv davom etmoqda"
+                        lastStatusMsg = "$targetSwitchLabel: grafikdagi aniq aktiv tasdiqlanmadi"
                     }
                     resetSwitch()
                 } else if (++switchRetries >= 3) {
