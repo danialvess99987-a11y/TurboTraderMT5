@@ -195,6 +195,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        fusionObserver.dispose()
         super.onDestroy()
         scannerJob?.cancel()
         serviceScope.cancel()
