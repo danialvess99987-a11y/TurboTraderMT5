@@ -22,6 +22,8 @@ internal class FusionAccessibilityObserver(
     private val trailingRecheck = Runnable { observeForeground() }
     private var lastObservationAtMs = 0L
     private var missingRootCount = 0
+    private var trailingAttempts = 0
+    private var lastDeliveredKey = ""
 
     @Volatile var latest: FusionState? = null
         private set
@@ -29,18 +31,25 @@ internal class FusionAccessibilityObserver(
     fun onEvent(event: AccessibilityEvent?) {
         if (event == null || event.eventType !in SUPPORTED_EVENTS) return
         val pkg = event.packageName?.toString()
-        val now = SystemClock.uptimeMillis()
+        val now = SystemClock.elapsedRealtime()
 
         // Window-change events can have a null package. Resolve focused window
         // after it settles rather than throwing away the only transition event.
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
-            scheduleRecheck(200L)
+            val important = AccessibilityEvent.WINDOWS_CHANGE_ACTIVE or
+                AccessibilityEvent.WINDOWS_CHANGE_FOCUSED or
+                AccessibilityEvent.WINDOWS_CHANGE_ADDED or
+                AccessibilityEvent.WINDOWS_CHANGE_REMOVED
+            if (event.windowChanges and important != 0) scheduleRecheck(200L)
             return
         }
         if (pkg == service.packageName) return
         if (pkg != TRADING_VIEW && pkg != META_TRADER_5) {
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                // Input method / system popups may be transient. Invalidate
+                // stale state and re-observe foreground instead of guessing.
                 emitUnknown(now, "foreground-outside-trading-app")
+                scheduleRecheck(250L)
             }
             return
         }
@@ -48,6 +57,7 @@ internal class FusionAccessibilityObserver(
             scheduleRecheck(310L)
             return
         }
+        trailingAttempts = 0
         observePackage(pkg)
     }
 
@@ -55,6 +65,7 @@ internal class FusionAccessibilityObserver(
         handler.removeCallbacks(trailingRecheck)
         tracker.reset()
         latest = null
+        lastDeliveredKey = ""
     }
 
     private fun scheduleRecheck(delayMs: Long) {
@@ -67,14 +78,14 @@ internal class FusionAccessibilityObserver(
             service.rootInActiveWindow?.packageName?.toString()
         } catch (_: RuntimeException) { null }
         if (pkg != TRADING_VIEW && pkg != META_TRADER_5) {
-            emitUnknown(SystemClock.uptimeMillis(), "focused-window-unknown")
+            emitUnknown(SystemClock.elapsedRealtime(), "focused-window-unknown")
             return
         }
         observePackage(pkg)
     }
 
     private fun observePackage(packageName: String) {
-        val now = SystemClock.uptimeMillis()
+        val now = SystemClock.elapsedRealtime()
         lastObservationAtMs = now
         try {
             val root = foregroundApplicationRoot(packageName)
@@ -87,11 +98,14 @@ internal class FusionAccessibilityObserver(
             val evidence = collectEvidence(packageName, root)
             val state = tracker.observe(evidence, now)
             latest = state
-            onState(state)
-            // One short trailing observation completes minDwellMs even when
-            // the screen becomes static and no more events arrive.
-            if (!state.confirmed && state.reading.screen != FusionScreen.UNKNOWN) {
+            deliverIfChanged(state)
+            // At most 3 trailing checks, never infinite rescans on a large
+            // or truncated node tree, even when the screen is static.
+            if (!state.confirmed && state.reading.screen != FusionScreen.UNKNOWN &&
+                state.reading.confidence >= 80 && trailingAttempts++ < 3) {
                 scheduleRecheck(320L)
+            } else if (state.confirmed) {
+                trailingAttempts = 0
             }
         } catch (_: RuntimeException) {
             emitUnknown(now, "stale-or-unreadable-node-tree")
@@ -108,7 +122,16 @@ internal class FusionAccessibilityObserver(
             consecutiveMatches = 0
         )
         latest = state
-        onState(state)
+        deliverIfChanged(state)
+    }
+
+    private fun deliverIfChanged(state: FusionState) {
+        val key = state.reading.app.name + "/" + state.reading.screen.name +
+            "/" + (state.reading.symbol ?: "") + "/" + state.confirmed
+        if (key != lastDeliveredKey) {
+            lastDeliveredKey = key
+            onState(state)
+        }
     }
 
     private fun foregroundApplicationRoot(packageName: String): AccessibilityNodeInfo? {
@@ -145,8 +168,9 @@ internal class FusionAccessibilityObserver(
             }
             val (node, depth) = queue.removeFirst()
             count++
-            // Do not collect password input values; do not persist raw evidence.
-            if (!node.isPassword) {
+            // Do not collect editable fields (including revealed passwords).
+            // This observer never persists text or screenshot content.
+            if (!node.isPassword && !node.isEditable) {
                 node.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
                     ?.let { texts.add(it.take(110)) }
                 node.contentDescription?.toString()?.trim()?.takeIf { it.isNotBlank() }
@@ -154,7 +178,11 @@ internal class FusionAccessibilityObserver(
             }
             node.viewIdResourceName?.takeIf { it.isNotBlank() }
                 ?.let { ids.add(it.take(110)) }
-            if (depth >= MAX_DEPTH) continue
+            if (depth >= MAX_DEPTH) {
+                if (node.childCount > 0) truncated = true
+                continue
+            }
+            if (node.childCount > MAX_CHILDREN_PER_NODE) truncated = true
             for (i in 0 until node.childCount.coerceAtMost(MAX_CHILDREN_PER_NODE)) {
                 try {
                     node.getChild(i)?.let { queue.addLast(it to depth + 1) }
