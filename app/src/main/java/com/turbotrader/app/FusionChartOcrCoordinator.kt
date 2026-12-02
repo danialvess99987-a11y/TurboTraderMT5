@@ -20,7 +20,8 @@ internal class FusionChartOcrCoordinator(
              header: FusionScreenRect, legend: FusionScreenRect,
              previousUi: FusionState, periods: FusionIndicatorPeriods,
              knownSymbols: Set<String>,
-             callback: (Boolean) -> Unit) {
+             callback: (Boolean) -> Unit,
+             canAccept: () -> Boolean = { true }) {
         val target = pipeline.current()
         val bitmap = capture.bitmap
         val now = SystemClock.elapsedRealtime()
@@ -28,7 +29,7 @@ internal class FusionChartOcrCoordinator(
             r.right <= bitmap.width && r.bottom <= bitmap.height
         val overlap = header.left < legend.right && header.right > legend.left &&
             header.top < legend.bottom && header.bottom > legend.top
-        if (target == null || capture.packageName != "com.tradingview.tradingviewapp" ||
+        if (!canAccept() || target == null || capture.packageName != "com.tradingview.tradingviewapp" ||
             bitmap.isRecycled || !inside(header) || !inside(legend) || overlap ||
             !previousUi.confirmed || previousUi.reading.app != FusionApp.TRADING_VIEW ||
             previousUi.reading.screen != FusionScreen.CHART || previousUi.reading.symbol != target.baseSymbol ||
@@ -59,7 +60,7 @@ internal class FusionChartOcrCoordinator(
                 .addOnCompleteListener(executor) { task ->
                     val accepted = try {
                         val received = SystemClock.elapsedRealtime()
-                        if (!task.isSuccessful || received < capture.capturedAtMs ||
+                        if (!canAccept() || !task.isSuccessful || received < capture.capturedAtMs ||
                             received-capture.capturedAtMs > 1500L) false
                         else {
                             val lines = task.result.textBlocks.flatMap { it.lines }
@@ -80,7 +81,7 @@ internal class FusionChartOcrCoordinator(
                                     capture.frameId,capture.windowId,capture.capturedAtMs,true)
                                 val indicators = FusionIndicatorTextParser.parse(labels(legend),
                                     periods,h.timeframe,capture.frameId,capture.capturedAtMs)
-                                indicators != null && pipeline.accept(target,indicators,ui,
+                                canAccept() && indicators != null && pipeline.accept(target,indicators,ui,
                                     h.timeframe,proof,received)
                             }
                         }
