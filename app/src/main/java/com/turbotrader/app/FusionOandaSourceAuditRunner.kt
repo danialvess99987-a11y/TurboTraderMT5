@@ -5,9 +5,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 
-/** User-visible, bounded search audit. Only harmless navigation, search text
- * and verified semantic result-list scrolling; never selects a result row.
- * The service owns the shared diagnostic lease for the entire audit. */
+/** User-visible search audit, with optional explicit chart-opening mode.
+ * Only verified navigation, search, scroll and exact result-row actions.
+ * The service owns the shared diagnostic lease through physical OCR drain. */
 internal class FusionOandaSourceAuditRunner(
     service: AccessibilityService,
     symbols: List<String>,
@@ -151,10 +151,12 @@ internal class FusionOandaSourceAuditRunner(
                 read(symbol,state) { ok ->
                     chartPending=false
                     if (!stopped) {
+                        val received=SystemClock.elapsedRealtime()
                         if (!authorized()) cancel("audit bekor qilindi")
+                        else if (received < since || received-since > 12_000L)
+                            cancel("grafik OCR timeout")
                         else next(symbol,if (ok) FusionOandaSourceAudit.Result.CHART_TEXT_FOUND
-                            else FusionOandaSourceAudit.Result.CHART_TEXT_UNVERIFIED,
-                            SystemClock.elapsedRealtime())
+                            else FusionOandaSourceAudit.Result.CHART_TEXT_UNVERIFIED,received)
                     }
                     drain()
                 }
