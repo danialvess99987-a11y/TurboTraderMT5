@@ -14,7 +14,8 @@ internal class FusionOandaChartTextReader(
     private val reader: TextRecognizer,
     private val authorized: () -> Boolean
 ) {
-    fun read(symbol: String, prior: FusionState, done: (Boolean)->Unit) {
+    fun read(target: FusionScanTarget, prior: FusionState, done: (Boolean)->Unit) {
+        val symbol=target.baseSymbol
         if (!authorized()) { done(false); return }
         capture.capture("com.tradingview.tradingviewapp") { result ->
             if (result !is FusionWindowCapture.Result.Image) { done(false); return@capture }
@@ -33,9 +34,10 @@ internal class FusionOandaChartTextReader(
                         else {
                             val lines=task.result.textBlocks.flatMap { it.lines }.map { it.text }
                             val candidate=FusionChartTextProbe.read(symbol,lines)
-                            candidate != null && FusionSameFrameUiEvidence.confirm(prior,
+                            candidate != null && candidate.header.timeframe == target.timeframe &&
+                                FusionSameFrameUiEvidence.confirm(prior,
                                 FusionEvidence(result.packageName,lines),
-                                FusionScanTarget(symbol,candidate.header.timeframe),result.frameId,
+                                target,result.frameId,
                                 result.capturedAtMs,now,setOf(symbol)) != null
                         }
                     } catch (_: RuntimeException) { false }
