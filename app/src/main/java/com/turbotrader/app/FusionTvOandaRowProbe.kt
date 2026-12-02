@@ -24,19 +24,21 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
     fun inspect(
         requestedBase: String,
         searchState: FusionState
-    ): FusionTvSourceSelection = resolve(requestedBase,searchState,null)
+    ): FusionTvSourceSelection = resolve(requestedBase,searchState,false,null)
 
     /** Re-resolve and verify the live row immediately before ACTION_CLICK.
      * Dispatch is not proof that the resulting chart opened.
      */
-    fun openVerifiedRow(requestedBase: String, searchState: FusionState): FusionTvSourceSelection =
-        resolve(requestedBase,searchState) { row ->
+    fun openVerifiedRow(requestedBase: String, searchState: FusionState,
+                        allowScroll: Boolean = false): FusionTvSourceSelection =
+        resolve(requestedBase,searchState,allowScroll) { row ->
             row.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         }
 
     private fun resolve(
         requestedBase: String,
         searchState: FusionState,
+        allowScroll: Boolean,
         action: ((AccessibilityNodeInfo) -> Boolean)?
     ): FusionTvSourceSelection {
         val nowMs = SystemClock.elapsedRealtime()
@@ -61,6 +63,12 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
 
         val expected = FusionTvOandaPolicy.normalizedBase(requestedBase)
         val candidates = ArrayList<AccessibilityNodeInfo>()
+        val queryFields = ArrayList<AccessibilityNodeInfo>()
+        fun eligibleQuery(node: AccessibilityNodeInfo): Boolean =
+            FusionTvSearchInputPolicy.matches(
+                listOfNotNull(node.hintText?.toString(),node.contentDescription?.toString()),
+                node.isEditable,node.isPassword,node.isVisibleToUser,node.isEnabled) &&
+                node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
         val screenLabels = ArrayList<String>()
         val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
         queue.add(root to 0)
@@ -73,6 +81,7 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
                     SystemClock.elapsedRealtimeNanos() - started >= MAX_WORK_NS)
                     return failed("search-tree-incomplete")
                 val (node, depth) = queue.removeFirst()
+                if (eligibleQuery(node)) queryFields.add(node)
                 if (!node.isPassword && !node.isEditable) {
                     val labels = listOfNotNull(
                         node.text?.toString(), node.contentDescription?.toString()
@@ -169,6 +178,43 @@ internal class FusionTvOandaRowProbe(private val service: AccessibilityService) 
             val selection = FusionTvOandaPolicy.selectUniqueRow(
                 expected, unique, resultListExhausted = false
             )
+            if (action != null && allowScroll &&
+                selection.status == FusionTvSourceStatus.NOT_IN_VISIBLE_RESULTS) {
+                // Only scroll the unique result-list ancestor of visible target
+                // labels, never the whole screen or an unrelated scrollable.
+                val query = queryFields.singleOrNull() ?: return selection
+                val visibleTargets = candidates.filter { it.isVisibleToUser }
+                if (visibleTargets.isEmpty()) return selection
+                fun scrollAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+                    var parent = node.parent
+                    repeat(MAX_DEPTH) {
+                        val n = parent ?: return null
+                        if (n == root) return null
+                        if (n.isScrollable && n.isEnabled && n.isVisibleToUser &&
+                            n.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
+                            return n
+                        parent = n.parent
+                    }
+                    return null
+                }
+                val ancestors = visibleTargets.map { scrollAncestor(it) }
+                if (ancestors.any { it == null }) return selection
+                val list = ancestors.filterNotNull().distinct().singleOrNull() ?: return selection
+                val active = service.rootInActiveWindow ?: return selection
+                if (active.packageName?.toString() != TV_PACKAGE ||
+                    active.windowId != root.windowId || query.windowId != root.windowId ||
+                    list.windowId != root.windowId ||
+                    !query.refresh() || !eligibleQuery(query) ||
+                    query.text?.toString()?.trim()?.uppercase(Locale.US) != expected ||
+                    !list.refresh() || !list.isScrollable || !list.isEnabled ||
+                    !list.isVisibleToUser ||
+                    list.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD } ||
+                    SystemClock.elapsedRealtime()-nowMs > 1_500L) return selection
+                val sent = list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                // Dispatch is not evidence of movement or list exhaustion.
+                return selection.copy(reason = if (sent) "oanda-scroll-dispatched"
+                    else "oanda-scroll-rejected")
+            }
             if (action == null || selection.status != FusionTvSourceStatus.MATCH)
                 return selection
             val selected = selection.row ?: return failed("missing-selected-row")

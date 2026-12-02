@@ -106,4 +106,44 @@ class FusionDiagnosticCycleTest {
         assertTrue(c.continueAfterUnavailable(null,140L))
         assertEquals(FusionDiagnosticCycle.Phase.COMPLETE,c.phase)
     }
+    @Test fun scrollAttemptsAreBoundedAndNeedFreshObservation() {
+        val c = FusionDiagnosticCycle()
+        c.sync(target,100L)
+        c.searchArrived(110L)
+        c.querySet(120L)
+        assertTrue(c.mayScroll())
+        repeat(3) { n ->
+            assertTrue(c.mayScroll())
+            c.scrollAttempted(true,200L+n*20)
+            assertFalse(c.freshAfterAction(chart("XAUUSD",200L+n*20),260L))
+        }
+        assertFalse(c.mayScroll())
+        assertTrue(c.freshAfterAction(chart("XAUUSD",261L),270L))
+        assertEquals(FusionDiagnosticCycle.Phase.OPEN_ROW,c.phase)
+    }
+
+    @Test fun rejectedScrollIsNotRetriedOrTreatedAsMissing() {
+        val c = FusionDiagnosticCycle()
+        c.sync(target,100L)
+        c.searchArrived(110L)
+        c.querySet(120L)
+        c.scrollAttempted(false,130L)
+        assertFalse(c.mayScroll())
+        assertEquals(FusionDiagnosticCycle.Phase.OPEN_ROW,c.phase)
+        assertEquals("",c.reason)
+    }
+
+    @Test fun scrollBudgetResetsForNextAsset() {
+        val c = FusionDiagnosticCycle()
+        c.sync(target,100L)
+        c.searchArrived(110L)
+        c.querySet(120L)
+        c.scrollAttempted(false,130L)
+        c.observeSource(FusionTvSourceStatus.OANDA_MISSING,140L)
+        assertTrue(c.continueAfterUnavailable(FusionScanTarget("EURUSD","M15"),150L))
+        assertFalse(c.mayScroll())
+        c.searchArrived(160L)
+        c.querySet(170L)
+        assertTrue(c.mayScroll())
+    }
 }
