@@ -15,7 +15,7 @@ internal class FusionOandaSourceAuditRunner(
     private val authorized: () -> Boolean,
     private val report: (String) -> Unit,
     private val finished: () -> Unit,
-    private val chartProbe: ((String,FusionState,(Boolean)->Unit)->Unit)? = null
+    private val chartProbe: ((FusionScanTarget,FusionState,(Boolean)->Unit)->Unit)? = null
 ) {
     private val handler=Handler(Looper.getMainLooper())
     private val audit=FusionOandaSourceAudit(symbols)
@@ -24,13 +24,16 @@ internal class FusionOandaSourceAuditRunner(
     private val input=FusionTvSearchInput(service)
     private val probe=FusionTvOandaRowProbe(service)
     private val scroll=FusionSearchScrollEvidence()
-    private enum class Phase { NAVIGATE, ENTER, PROBE, WAIT_CHART, READ_CHART }
+    private val intervals=FusionTvTimeframeSelector(service)
+    private val frames=FusionTimeframeAudit(symbols)
+    private enum class Phase { NAVIGATE, ENTER, PROBE, WAIT_CHART, SELECT_INTERVAL, WAIT_INTERVAL, READ_CHART }
     private var phase=Phase.NAVIGATE
     private var since=0L
     private var actionAt=0L
     private var scrollCount=0
     private var stopped=false
     private var chartPending=false
+    private var readSequence=0L
     private var released=false
     private var lastReason=""
     private val tick=object: Runnable {
@@ -41,9 +44,12 @@ internal class FusionOandaSourceAuditRunner(
         }
     }
 
+    private fun summary() = audit.summary() +
+        if (chartProbe != null) "\n" + frames.summary() else ""
+
     fun start() {
         since=SystemClock.elapsedRealtime()
-        report(audit.summary())
+        report(summary())
         handler.post(tick)
     }
 
@@ -52,7 +58,7 @@ internal class FusionOandaSourceAuditRunner(
         stopped=true
         handler.removeCallbacks(tick)
         nav.cancel()
-        try { report(audit.summary()+"\n"+reason) } finally { drain() }
+        try { report(summary()+"\n"+reason) } finally { drain() }
     }
 
     private fun drain() {
@@ -64,11 +70,24 @@ internal class FusionOandaSourceAuditRunner(
 
     private fun next(symbol: String, result: FusionOandaSourceAudit.Result, now: Long) {
         if (!audit.record(symbol,result)) { cancel("audit target changed"); return }
-        report(audit.summary())
+        if (chartProbe != null) frames.markRemaining(symbol,"grafik/qidiruv dalili yetarli emas")
+        report(summary())
         if (audit.complete) { cancel("Audit yakunlandi; OCR natijasi savdo signali emas"); return }
         phase=if (chartProbe != null) Phase.NAVIGATE else Phase.ENTER
         since=now; actionAt=0L; scrollCount=0
         scroll.reset(); lastReason=""
+    }
+
+    private fun advanceFrame(target: FusionScanTarget, ok: Boolean, reason: String, now: Long) {
+        if (!frames.record(target,ok,reason)) { cancel("timeframe target changed"); return }
+        report(summary())
+        if (frames.next(target.baseSymbol) == null) {
+            next(target.baseSymbol,if (frames.allMatched(target.baseSymbol))
+                FusionOandaSourceAudit.Result.CHART_TEXT_FOUND
+                else FusionOandaSourceAudit.Result.CHART_TEXT_UNVERIFIED,now)
+        } else {
+            phase=Phase.SELECT_INTERVAL; since=now; actionAt=0L
+        }
     }
 
     private fun step() {
@@ -85,7 +104,12 @@ internal class FusionOandaSourceAuditRunner(
             state.reading.app==FusionApp.TRADING_VIEW &&
             state.reading.screen==FusionScreen.SYMBOL_SEARCH &&
             now-state.observedAtMs in 0L..1500L
-        if (now < since || now-since > 12_000L) {
+        val freshChart=state != null && state.confirmed &&
+            state.reading.app==FusionApp.TRADING_VIEW &&
+            state.reading.screen==FusionScreen.CHART && state.reading.symbol==symbol &&
+            now-state.observedAtMs in 0L..1500L
+        if (now < since) { cancel("clock regressed"); return }
+        if (now-since > 12_000L) {
             if (phase == Phase.PROBE && freshSearch) next(symbol,
                 FusionOandaSourceAudit.Result.UNVERIFIED,now)
             else if (phase == Phase.WAIT_CHART && state != null &&
@@ -93,7 +117,10 @@ internal class FusionOandaSourceAuditRunner(
                 state.reading.screen in setOf(FusionScreen.CHART,FusionScreen.SYMBOL_SEARCH) &&
                 now-state.observedAtMs in 0L..1500L)
                 next(symbol,FusionOandaSourceAudit.Result.CHART_TEXT_UNVERIFIED,now)
-            else cancel("audit timeout: "+phase.name+" "+lastReason)
+            else if (phase in setOf(Phase.SELECT_INTERVAL,Phase.WAIT_INTERVAL) && freshChart) {
+                val target=frames.next(symbol) ?: run { cancel("timeframe missing"); return }
+                advanceFrame(target,false,"interval timeout",now)
+            } else cancel("audit timeout: "+phase.name+" "+lastReason)
             return
         }
         if (state == null) return
@@ -134,7 +161,7 @@ internal class FusionOandaSourceAuditRunner(
                         next(symbol,FusionOandaSourceAudit.Result.ROW_FOUND,now)
                     else {
                         phase=Phase.WAIT_CHART; since=SystemClock.elapsedRealtime(); actionAt=since
-                        report(audit.summary()+"\n"+symbol+": grafik ochilishi kutilmoqda")
+                        report(summary()+"\n"+symbol+": grafik ochilishi kutilmoqda")
                     }
                     FusionTvSourceStatus.AMBIGUOUS_ROWS -> next(symbol,FusionOandaSourceAudit.Result.AMBIGUOUS,now)
                     FusionTvSourceStatus.NOT_ACTIONABLE -> next(symbol,FusionOandaSourceAudit.Result.NOT_ACTIONABLE,now)
@@ -143,22 +170,41 @@ internal class FusionOandaSourceAuditRunner(
                         next(symbol,FusionOandaSourceAudit.Result.CHART_TEXT_UNVERIFIED,now)
                 }
             }
-            Phase.WAIT_CHART -> if (state.confirmed && state.reading.app == FusionApp.TRADING_VIEW &&
-                state.reading.screen == FusionScreen.CHART && state.reading.symbol == symbol &&
-                state.observedAtMs > actionAt && now-state.observedAtMs in 0L..1500L) {
+            Phase.WAIT_CHART -> if (freshChart && state.observedAtMs > actionAt) {
+                phase=Phase.SELECT_INTERVAL; since=now
+            }
+            Phase.SELECT_INTERVAL -> if (freshChart) {
+                val target=frames.next(symbol) ?: run { cancel("timeframe missing"); return }
+                when (intervals.select(target,state)) {
+                    FusionTvTimeframeSelector.Result.SENT,
+                    FusionTvTimeframeSelector.Result.ALREADY_SELECTED -> {
+                        phase=Phase.WAIT_INTERVAL; since=SystemClock.elapsedRealtime()
+                        actionAt=since
+                        report(summary()+"\n"+symbol+" "+target.timeframe+": OCR kutilmoqda")
+                    }
+                    FusionTvTimeframeSelector.Result.REJECTED ->
+                        advanceFrame(target,false,"interval rad etildi",now)
+                    else -> Unit
+                }
+            }
+            Phase.WAIT_INTERVAL -> if (freshChart && state.observedAtMs > actionAt &&
+                now-actionAt >= 500L) {
+                val target=frames.next(symbol) ?: run { cancel("timeframe missing"); return }
                 val read=chartProbe ?: run { cancel("chart probe missing"); return }
                 phase=Phase.READ_CHART; since=now; chartPending=true
-                read(symbol,state) { ok ->
-                    chartPending=false
-                    if (!stopped) {
-                        val received=SystemClock.elapsedRealtime()
-                        if (!authorized()) cancel("audit bekor qilindi")
-                        else if (received < since || received-since > 12_000L)
-                            cancel("grafik OCR timeout")
-                        else next(symbol,if (ok) FusionOandaSourceAudit.Result.CHART_TEXT_FOUND
-                            else FusionOandaSourceAudit.Result.CHART_TEXT_UNVERIFIED,received)
+                val readId=++readSequence
+                read(target,state) { ok ->
+                    if (chartPending && readSequence == readId) {
+                        chartPending=false
+                        if (!stopped) {
+                            val received=SystemClock.elapsedRealtime()
+                            if (!authorized()) cancel("audit bekor qilindi")
+                            else if (received < since || received-since > 12_000L)
+                                cancel("grafik OCR timeout")
+                            else advanceFrame(target,ok,if(ok) "OCR mos" else "OCR noaniq",received)
+                        }
+                        drain()
                     }
-                    drain()
                 }
             }
             Phase.READ_CHART -> Unit
