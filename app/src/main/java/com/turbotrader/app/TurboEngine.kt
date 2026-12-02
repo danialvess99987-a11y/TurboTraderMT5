@@ -87,10 +87,7 @@ object MarketIntelEngine {
 
     fun isAllowedAsset(raw: String?): Boolean = normalizeBase(raw).isNotEmpty()
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val networkBound = AtomicBoolean(false)
-    private val wakeChannel = Channel<Unit>(Channel.CONFLATED)
-    private var job: Job? = null
     private var consecutiveFailures = 0
 
     val latestPicks = ConcurrentHashMap<String, WebAssetPick>()
@@ -100,20 +97,6 @@ object MarketIntelEngine {
     @Volatile var topWebScore = 0
     @Volatile var lastUpdateMs = 0L
     @Volatile var isNetworkOnline = true
-
-    private val binancePairs = listOf(
-        Triple("BTCUSDT", "BTCUSD", "BTCUSDm"),
-        Triple("ETHBTC", "ETHBTC", "ETHBTCm")
-    )
-
-    private val yahooPairs = listOf(
-        Triple("GC=F", "XAUUSD", "XAUUSDm"),
-        Triple("CL=F", "USOIL", "USOILm"),
-        Triple("SI=F", "XAGUSD", "XAGUSDm"),
-        Triple("EURUSD=X", "EURUSD", "EURUSDm"),
-        Triple("USDJPY=X", "USDJPY", "USDJPYm"),
-        Triple("GBPUSD=X", "GBPUSD", "GBPUSDm")
-    )
 
     fun getPickFor(rawSym: String?): WebAssetPick? {
         val base = normalizeBase(rawSym)
@@ -169,354 +152,10 @@ object MarketIntelEngine {
         } catch (_: Exception) {}
     }
 
-    fun forceRefreshNow() {
-        start()
-        wakeChannel.trySend(Unit)
-    }
+    fun forceRefreshNow() = start()
 
     fun start() {
-        if (job?.isActive == true) return
-        job = scope.launch {
-            while (isActive) {
-                val ok = try {
-                    withTimeoutOrNull(14_000L) { refreshLiveMarket() } ?: false
-                } catch (_: SecurityException) {
-                    liveRecommendation = "🌐 AndroidManifest da INTERNET ruxsati yo‘q!"
-                    false
-                } catch (_: Exception) {
-                    false
-                }
-
-                if (ok) {
-                    val wasOffline = !isNetworkOnline
-                    isNetworkOnline = true
-                    consecutiveFailures = 0
-                    if (wasOffline) {
-                        TurboEngine.onNetworkReconnected()
-                        Mt5AccessibilityService.instance?.onNetworkRestored()
-                    }
-                } else {
-                    if (++consecutiveFailures >= 2) {
-                        isNetworkOnline = false
-                        liveRecommendation = "🌐 Internet qayta ulanmoqda..."
-                    }
-                }
-
-                val waitMs = if (!isNetworkOnline) 6_000L else 25_000L
-                withTimeoutOrNull(waitMs) { wakeChannel.receive() }
-            }
-        }
-    }
-
-    private suspend fun refreshLiveMarket(): Boolean = coroutineScope {
-        val binanceDeferred = binancePairs.map { (bSym, base, mt5Sym) ->
-            async(Dispatchers.IO) { withTimeoutOrNull(5_500L) { fetchBinance5m(bSym, base, mt5Sym) } }
-        }
-        val yahooDeferred = yahooPairs.map { (ySym, base, mt5Sym) ->
-            async(Dispatchers.IO) { withTimeoutOrNull(5_500L) { fetchYahoo5m(ySym, base, mt5Sym) } }
-        }
-
-        val fresh = mutableMapOf<String, WebAssetPick>()
-        for (item in binanceDeferred.awaitAll().filterNotNull()) fresh[item.baseSymbol] = item
-        for (item in yahooDeferred.awaitAll().filterNotNull()) fresh[item.baseSymbol] = item
-
-        if (fresh.isEmpty()) return@coroutineScope false
-
-        latestPicks.clear()
-        latestPicks.putAll(fresh)
-
-        val ranked = fresh.values.sortedByDescending { it.score + TurboEngine.getMemoryBonus(it.baseSymbol) }
-        val top1 = ranked[0]
-        val top2 = ranked.getOrNull(1)
-        topWebBase = top1.baseSymbol
-        topWebSymbol = top1.mt5Symbol
-        topWebScore = top1.score
-        lastUpdateMs = System.currentTimeMillis()
-
-        val tag1 = if (top1.patternTag.isNotEmpty()) " ${top1.patternTag}" else ""
-        liveRecommendation = if (top2 != null) {
-            "🌐 ${top1.mt5Symbol} (${top1.score}% ${top1.direction}$tag1) | ${top2.mt5Symbol} (${top2.score}%)"
-        } else {
-            "🌐 ${top1.mt5Symbol} (${top1.score}% ${top1.direction} ADX:${top1.adx.toInt()})"
-        }
-        TurboEngine.bestAssetSummary = liveRecommendation
-        true
-    }
-
-    private fun fetchBinance5m(binanceSym: String, base: String, mt5Sym: String): WebAssetPick? {
-        val urls = listOf(
-            "https://api.binance.com/api/v3/klines?symbol=$binanceSym&interval=5m&limit=40",
-            "https://data-api.binance.vision/api/v3/klines?symbol=$binanceSym&interval=5m&limit=40"
-        )
-        for (u in urls) {
-            val body = httpGet(u) ?: continue
-            try {
-                val arr = JSONArray(body)
-                if (arr.length() < 22) continue
-                val opens = mutableListOf<Double>()
-                val highs = mutableListOf<Double>()
-                val lows = mutableListOf<Double>()
-                val closes = mutableListOf<Double>()
-                val vols = mutableListOf<Double>()
-                for (i in 0 until arr.length()) {
-                    val row = arr.getJSONArray(i)
-                    val o = row.optString(1).toDoubleOrNull() ?: continue
-                    val h = row.optString(2).toDoubleOrNull() ?: continue
-                    val l = row.optString(3).toDoubleOrNull() ?: continue
-                    val c = row.optString(4).toDoubleOrNull() ?: continue
-                    val v = row.optString(5).toDoubleOrNull() ?: 0.0
-                    opens.add(o); highs.add(h); lows.add(l); closes.add(c); vols.add(v)
-                }
-                return analyzeInstitutionalM5(base, mt5Sym, opens, highs, lows, closes, vols, "BINANCE")
-            } catch (_: Exception) {}
-        }
-        return null
-    }
-
-    private fun fetchYahoo5m(yahooSym: String, base: String, mt5Sym: String): WebAssetPick? {
-        val url = "https://query1.finance.yahoo.com/v8/finance/chart/$yahooSym?interval=5m&range=1d"
-        val body = httpGet(url) ?: return null
-        return try {
-            val result = JSONObject(body).optJSONObject("chart")?.optJSONArray("result")?.optJSONObject(0) ?: return null
-            val tsArr = result.optJSONArray("timestamp") ?: return null
-            if (tsArr.length() < 22) return null
-            val lastTs = tsArr.optLong(tsArr.length() - 1, 0L)
-            val nowSec = System.currentTimeMillis() / 1000L
-            if (lastTs == 0L || nowSec - lastTs > 2400L) return null
-
-            val quote = result.optJSONObject("indicators")?.optJSONArray("quote")?.optJSONObject(0) ?: return null
-            val oArr = quote.optJSONArray("open") ?: return null
-            val hArr = quote.optJSONArray("high") ?: return null
-            val lArr = quote.optJSONArray("low") ?: return null
-            val cArr = quote.optJSONArray("close") ?: return null
-            val vArr = quote.optJSONArray("volume")
-
-            val opens = mutableListOf<Double>()
-            val highs = mutableListOf<Double>()
-            val lows = mutableListOf<Double>()
-            val closes = mutableListOf<Double>()
-            val vols = mutableListOf<Double>()
-            val start = max(0, cArr.length() - 42)
-            for (i in start until cArr.length()) {
-                if (cArr.isNull(i) || hArr.isNull(i) || lArr.isNull(i) || oArr.isNull(i)) continue
-                val o = oArr.optDouble(i, 0.0)
-                val h = hArr.optDouble(i, 0.0)
-                val l = lArr.optDouble(i, 0.0)
-                val c = cArr.optDouble(i, 0.0)
-                val v = if (vArr != null && !vArr.isNull(i)) vArr.optDouble(i, 0.0) else 0.0
-                if (c > 0.0 && o > 0.0 && h >= l) {
-                    opens.add(o); highs.add(h); lows.add(l); closes.add(c); vols.add(v)
-                }
-            }
-            if (closes.size < 20) return null
-            analyzeInstitutionalM5(base, mt5Sym, opens, highs, lows, closes, vols, "YAHOO")
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun analyzeInstitutionalM5(
-        base: String, mt5Sym: String, opens: List<Double>, highs: List<Double>,
-        lows: List<Double>, closes: List<Double>, vols: List<Double>, src: String
-    ): WebAssetPick? {
-        val n = closes.size
-        if (n < 20) return null
-        val last = closes.last()
-        if (last <= 0.0) return null
-
-        val ema9 = ema(closes, 9)
-        val ema21 = ema(closes, 21)
-        val rsi = rsi(closes, 14)
-
-        var tpVolSum = 0.0; var volSum = 0.0; var tpSum = 0.0
-        for (i in 0 until n) {
-            val tp = (highs[i] + lows[i] + closes[i]) / 3.0
-            tpSum += tp
-            if (vols[i] > 0.0) { tpVolSum += tp * vols[i]; volSum += vols[i] }
-        }
-        val vwap = if (volSum > 0.0) tpVolSum / volSum else tpSum / n
-        val aboveVwap = last >= vwap
-
-        val trs = DoubleArray(n)
-        for (i in 1 until n) {
-            trs[i] = max(highs[i] - lows[i], max(abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1])))
-        }
-        val atr10 = trs.takeLast(10).average()
-        val atrPct = (atr10 / last) * 100.0
-        val stDir = calcSuperTrendDir(highs, lows, closes, trs, 10, 2.2)
-        val (adx, plusDi, minusDi) = calcAdx(highs, lows, trs, 14)
-
-        val bbSlice = closes.takeLast(20)
-        val bbMean = bbSlice.average()
-        val bbSd = sqrt(bbSlice.sumOf { (it - bbMean) * (it - bbMean) } / bbSlice.size)
-        val bbUp = bbMean + 2.0 * bbSd
-        val bbLo = bbMean - 2.0 * bbSd
-        val kcMid = ema(closes, 20)
-        val kcUp = kcMid + 1.5 * atr10
-        val kcLo = kcMid - 1.5 * atr10
-
-        val prevBbSlice = closes.dropLast(1).takeLast(20)
-        val prevMean = prevBbSlice.average()
-        val prevSd = sqrt(prevBbSlice.sumOf { (it - prevMean) * (it - prevMean) } / prevBbSlice.size)
-        val wasSqueeze = (prevMean + 2.0 * prevSd < kcUp) && (prevMean - 2.0 * prevSd > kcLo)
-        val squeezeBreak = when {
-            wasSqueeze && last > bbUp -> 1
-            wasSqueeze && last < bbLo -> -1
-            else -> 0
-        }
-
-        val o2 = opens[n - 1]; val h2 = highs[n - 1]; val l2 = lows[n - 1]; val c2 = closes[n - 1]
-        val o1 = opens[n - 2]; val c1 = closes[n - 2]
-        val body2 = abs(c2 - o2)
-        val rng2 = max(1e-9, h2 - l2)
-        val upperWick = h2 - max(o2, c2)
-        val lowerWick = min(o2, c2) - l2
-
-        val bullEngulf = c1 < o1 && c2 > o2 && c2 > o1 && o2 <= c1
-        val bearEngulf = c1 > o1 && c2 < o2 && c2 < o1 && o2 >= c1
-        val bullPin = lowerWick >= body2 * 2.0 && (c2 - l2) / rng2 >= 0.65
-        val bearPin = upperWick >= body2 * 2.0 && (h2 - c2) / rng2 >= 0.65
-
-        val avgVol = vols.dropLast(2).takeLast(12).average()
-        val volRatio = if (avgVol > 0.0) vols.takeLast(2).average() / avgVol else 1.0
-
-        var buyPts = 36; var sellPts = 36
-        var tag = ""
-
-        if (stDir > 0) buyPts += 16 else sellPts += 16
-        if (aboveVwap) buyPts += 10 else sellPts += 10
-        if (ema9 > ema21 && last >= ema9 * 0.999) buyPts += 10
-        if (ema9 < ema21 && last <= ema9 * 1.001) sellPts += 10
-
-        if (adx >= 22.0) {
-            val adxBonus = if (adx >= 30.0) 14 else 9
-            if (plusDi > minusDi) buyPts += adxBonus else sellPts += adxBonus
-        }
-
-        if (squeezeBreak == 1) { buyPts += 14; tag = "SQZ" }
-        else if (squeezeBreak == -1) { sellPts += 14; tag = "SQZ" }
-
-        if (bullEngulf || bullPin) { buyPts += 10; if (tag.isEmpty()) tag = if (bullEngulf) "ENG" else "PIN" }
-        if (bearEngulf || bearPin) { sellPts += 10; if (tag.isEmpty()) tag = if (bearEngulf) "ENG" else "PIN" }
-
-        if (rsi in 50.0..71.0) buyPts += 7 else if (rsi > 76.0) buyPts -= 10
-        if (rsi in 29.0..50.0) sellPts += 7 else if (rsi < 24.0) sellPts -= 10
-        if (volRatio >= 1.30) {
-            if (buyPts >= sellPts) buyPts += 6 else sellPts += 6
-        }
-
-        val isForex = base in setOf("EURUSD", "GBPUSD", "USDJPY")
-        val minAtrPct = if (isForex) 0.018 else 0.045
-        if (atrPct < minAtrPct) { buyPts -= 14; sellPts -= 14 }
-
-        val topScore = max(buyPts, sellPts).coerceIn(20, 98)
-        val dir = when {
-            buyPts >= sellPts + 10 -> "BUY ▲"
-            sellPts >= buyPts + 10 -> "SELL ▼"
-            else -> "FLET ↔"
-        }
-
-        return WebAssetPick(base, mt5Sym, topScore, dir, atrPct, rsi, adx, stDir, aboveVwap, squeezeBreak, tag, src)
-    }
-
-    private fun calcSuperTrendDir(
-        highs: List<Double>, lows: List<Double>, closes: List<Double>, trs: DoubleArray, period: Int, mult: Double
-    ): Int {
-        var finalUp = Double.MAX_VALUE
-        var finalLo = 0.0
-        var dir = 1
-        for (i in period until closes.size) {
-            var sum = 0.0
-            for (j in i - period + 1..i) sum += trs[j]
-            val atr = sum / period
-            val hl2 = (highs[i] + lows[i]) / 2.0
-            val basicUp = hl2 + mult * atr
-            val basicLo = hl2 - mult * atr
-
-            finalUp = if (i == period || basicUp < finalUp || closes[i - 1] > finalUp) basicUp else finalUp
-            finalLo = if (i == period || basicLo > finalLo || closes[i - 1] < finalLo) basicLo else finalLo
-
-            dir = when {
-                dir == -1 && closes[i] > finalUp -> 1
-                dir == 1 && closes[i] < finalLo -> -1
-                else -> dir
-            }
-        }
-        return dir
-    }
-
-    private fun calcAdx(highs: List<Double>, lows: List<Double>, trs: DoubleArray, period: Int): Triple<Double, Double, Double> {
-        val n = highs.size
-        if (n <= period + 2) return Triple(15.0, 20.0, 20.0)
-        var sTr = 0.0; var sPlus = 0.0; var sMinus = 0.0
-        val dxList = mutableListOf<Double>()
-        var lastPdi = 20.0; var lastMdi = 20.0
-
-        for (i in 1 until n) {
-            val upMove = highs[i] - highs[i - 1]
-            val dnMove = lows[i - 1] - lows[i]
-            val pDm = if (upMove > dnMove && upMove > 0.0) upMove else 0.0
-            val mDm = if (dnMove > upMove && dnMove > 0.0) dnMove else 0.0
-
-            if (i <= period) {
-                sTr += trs[i]; sPlus += pDm; sMinus += mDm
-            } else {
-                sTr = sTr - (sTr / period) + trs[i]
-                sPlus = sPlus - (sPlus / period) + pDm
-                sMinus = sMinus - (sMinus / period) + mDm
-            }
-            if (i >= period && sTr > 1e-12) {
-                lastPdi = 100.0 * (sPlus / sTr)
-                lastMdi = 100.0 * (sMinus / sTr)
-                val diSum = lastPdi + lastMdi
-                if (diSum > 1e-12) dxList.add(100.0 * abs(lastPdi - lastMdi) / diSum)
-            }
-        }
-        val adx = if (dxList.isNotEmpty()) dxList.takeLast(min(period, dxList.size)).average() else 15.0
-        return Triple(adx, lastPdi, lastMdi)
-    }
-
-    private fun httpGet(urlStr: String): String? {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 4000
-                readTimeout = 4000
-                useCaches = false
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13)")
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("Connection", "close")
-            }
-            if (conn.responseCode == 200) {
-                conn.inputStream.bufferedReader().use { it.readText() }
-            } else null
-        } catch (se: SecurityException) {
-            throw se
-        } catch (_: Exception) {
-            null
-        } finally {
-            try { conn?.disconnect() } catch (_: Exception) {}
-        }
-    }
-
-    private fun ema(p: List<Double>, per: Int): Double {
-        val n = max(1, min(per, p.size))
-        val k = 2.0 / (n + 1)
-        var e = p.take(n).average()
-        for (i in n until p.size) e = p[i] * k + e * (1 - k)
-        return e
-    }
-
-    private fun rsi(p: List<Double>, per: Int): Double {
-        if (p.size < 3) return 50.0
-        val n = max(2, min(per, p.size - 1))
-        var g = 0.0; var l = 0.0
-        for (i in p.size - n until p.size) {
-            val d = p[i] - p[i - 1]
-            if (d > 0) g += d else l += abs(d)
-        }
-        return if (l == 0.0) (if (g > 0.0) 95.0 else 50.0) else 100.0 - (100.0 / (1.0 + (g / n) / (l / n)))
+        liveRecommendation = "TradingView OANDA M1/M5/M15 tasdig‘i kutilmoqda"
     }
 }
 
@@ -654,7 +293,7 @@ object TurboEngine {
         return sorted
     }
 
-    fun onExnessTick(symbol: String?, timeframe: String?, lot: Double, bid: Double, ask: Double): ExnessSignal {
+    fun onExnessTick(symbol: String?, timeframe: String?, lot: Double, bid: Double, ask: Double, batch: Int = 3): ExnessSignal {
         if (!symbol.isNullOrBlank()) curSym = symbol
         if (!timeframe.isNullOrBlank()) curTf = timeframe
         val m = memMap.getOrPut(curSym) { SymMem() }
@@ -746,12 +385,12 @@ object TurboEngine {
             val sup = look.minOrNull() ?: mid
             val res = look.maxOrNull() ?: mid
 
-            if (lot > 0.0 && lot * 3.0 > maxAllowedLot + 0.0001) {
+            if (lot > 0.0 && lot * batch > maxAllowedLot + 0.0001) {
                 return ExnessSignal(
                     curSym, curTf, lot, cBid, cAsk, spread, ema9, ema21, ema50,
                     rsi, stK, stD, bbPct, macd, atr, sup, res, 50,
                     MarketRegime.VOLATILE_DANGER, 0,
-                    "XAVF: 3x${lot} = ${String.format(Locale.US, "%.2f", lot * 3)} lot limitdan ($maxAllowedLot) katta!",
+                    "XAVF: ${batch}x${lot} = ${String.format(Locale.US, "%.2f", lot * batch)} lot limitdan ($maxAllowedLot) katta!",
                     cnt, minTicks, "LOT_BLOCKED"
                 )
             }
@@ -921,8 +560,8 @@ object TurboEngine {
             }
 
             val why = when {
-                act == "BUY" -> "BUY X3 ($topSc%): ${bWhy.take(4).joinToString("+")}"
-                act == "SELL" -> "SELL X3 ($topSc%): ${sWhy.take(4).joinToString("+")}"
+                act == "BUY" -> "BUY X$batch ($topSc%): ${bWhy.take(4).joinToString("+")}"
+                act == "SELL" -> "SELL X$batch ($topSc%): ${sWhy.take(4).joinToString("+")}"
                 bSc >= sSc -> "Kuzatuv ▲ ($bSc%/$minConfidenceThreshold%): ${bWhy.take(3).joinToString("+")}"
                 else -> "Kuzatuv ▼ ($sSc%/$minConfidenceThreshold%): ${sWhy.take(3).joinToString("+")}"
             }
