@@ -99,6 +99,10 @@ internal class FusionScanSession(
         if (reading.asOfMs < 0L || reading.asOfMs > observedAtMs ||
             observedAtMs - reading.asOfMs > 25_000L) return false
 
+        // A real captured chart frame may supply only one scan target.
+        // Never relabel a previously collected screenshot as another timeframe or asset.
+        if (records.values.any { it.frame?.frameId == reading.frameId }) return false
+
         records[target] = FusionScanRecord(
             target = target, outcome = FusionScanOutcome.COLLECTED,
             frame = reading,

@@ -5,22 +5,23 @@ import org.junit.Test
 
 class FusionScanAssemblerTest {
     private val now = 100_000L
-    private fun proof(symbol: String) =
+    private fun proof(symbol: String, id: Long) =
         FusionTvChartSourceProof.fromObservedChartLabels(
-            "OANDA", symbol, 41L, 7, now, true
+            "OANDA", symbol, id, 7, now, true
         )!!
     private fun fullSession(symbol: String = "XAUUSD"): FusionScanSession {
         val s = FusionScanSession(listOf(symbol))
         while (s.current() != null) {
             val target = s.current()!!
+            val id = 41L + s.progress().collected
             val frame = FusionIndicatorSnapshot(
                 target.timeframe, now, 104.0, 100.0, 60.0, 30.0, 2.5,
-                frameId=41L
+                frameId=id
             )
             val state = FusionState(FusionReading(FusionApp.TRADING_VIEW,
                 FusionScreen.CHART, 92, "verified", symbol), true, now, 2,
-                frameId=41L)
-            assertTrue(s.record(target, frame, state, target.timeframe, now, "TradingView", proof(symbol)))
+                frameId=id)
+            assertTrue(s.record(target, frame, state, target.timeframe, now, "TradingView", proof(symbol,id)))
         }
         return s
     }
