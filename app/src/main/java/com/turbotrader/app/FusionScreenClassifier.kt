@@ -80,7 +80,8 @@ internal object FusionScreenClassifier {
             val candidate = token.uppercase(Locale.US)
             for (base in normalizedBases) {
                 val tail = candidate.removePrefix(base)
-                if (candidate == base || (candidate.startsWith(base) &&
+                if (candidate == base || (app == FusionApp.META_TRADER_5 &&
+                    candidate.startsWith(base) &&
                     tail.lowercase(Locale.US) in setOf("m", "c", "pro", "ecn", "micro"))) {
                     seen.add(base)
                 }
