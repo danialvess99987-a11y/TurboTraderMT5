@@ -242,8 +242,7 @@ class FloatingOverlayService : Service() {
                 val pnl = Mt5AccessibilityService.liveFloatingPnl
                 val pVal = Mt5AccessibilityService.liveFloatingPnlValue
                 val cnt = Mt5AccessibilityService.sessionOrders
-                val totTp = Mt5AccessibilityService.totalTargetTp()
-                val totSl = Mt5AccessibilityService.totalTargetSl()
+                val positions = Mt5AccessibilityService.verifiedPositionCount
                 val alive = System.currentTimeMillis() - Mt5AccessibilityService.lastScanAliveMs < 3_500L
                 val dot = if (!alive) "◌" else if (pulseTick) "●" else "○"
 
@@ -280,8 +279,11 @@ class FloatingOverlayService : Service() {
                 })
 
                 tpSlTv.text = when {
-                    !run -> String.format(Locale.US, "⏸ TO‘XTATILGAN (TP:+$%.2f / SL:-$%.2f) [%dx]", totTp, totSl, cnt)
-                    Mt5AccessibilityService.autoCloseEnabled -> String.format(Locale.US, "🎯 TP: +$%.2f (%dx%.2f) | 🛡 SL: -$%.2f", totTp, cnt, FusionCloseEvidence.PROFIT_PER_ORDER_USD, totSl)
+                    !run -> "⏸ TO‘XTATILGAN [${cnt}×]"
+                    Mt5AccessibilityService.autoCloseEnabled && positions != null ->
+                        String.format(Locale.US, "%d pozitsiya | TP +$%.2f | SL −$%.2f", positions,
+                            FusionCloseEvidence.profitTarget(positions), FusionCloseEvidence.lossTarget(positions))
+                    Mt5AccessibilityService.autoCloseEnabled -> "TP/SL: MT5 Trade soni kutilmoqda"
                     else -> "🎯 TP / 🛡 SL: O‘chirilgan [${cnt}x]"
                 }
                 tpSlTv.setTextColor(Color.parseColor(if (run && Mt5AccessibilityService.autoCloseEnabled) "#4ADE80" else "#94A3B8"))
