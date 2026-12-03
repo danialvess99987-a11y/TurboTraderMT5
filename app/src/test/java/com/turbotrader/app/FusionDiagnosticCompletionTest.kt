@@ -64,4 +64,13 @@ class FusionDiagnosticCompletionTest {
         assertFalse(FusionDiagnosticCompletion(100L, 5000L).isAccepting(99L))
         assertFalse(FusionDiagnosticCompletion(100L, 0L).isAccepting(100L))
     }
+    @Test fun chartAuditDeadlineRejectsLateEvidenceUntilPhysicalDrain() {
+        val deadline = FusionOandaSourceAuditRunner.CHART_READ_TIMEOUT_MS
+        val completion = FusionDiagnosticCompletion(100L,deadline)
+        assertTrue(completion.isAccepting(100L + deadline - 1))
+        assertFalse(completion.isAccepting(100L + deadline))
+        assertTrue(completion.timeout())
+        assertFalse(completion.drained())
+        assertFalse(completion.isAccepting(100L))
+    }
 }
