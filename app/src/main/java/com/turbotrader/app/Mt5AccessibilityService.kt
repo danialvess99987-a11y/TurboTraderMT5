@@ -259,7 +259,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         sourceAudit?.let { it.cancel("foydalanuvchi to'xtatdi"); return true }
         if (isTurboRunning || fusionDiagnosticBusy || fusionCycle != null ||
             inspectionRunner != null || fusionProbeCancel != null) {
-            fusionAuditStatus = "X8: savdo to'xtatilgan va xizmat bo'sh bo'lishi kerak"
+            fusionAuditStatus = fusionDrainStatus.ifEmpty { "X8: savdo to'xtatilgan va xizmat bo'sh bo'lishi kerak" }
             return false
         }
         if (fromStart && !isTradingViewForeground()) {
@@ -305,6 +305,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 if (isolatedRead) {
                     fusionDiagnosticBusy = false
                     fusionAuditStatus += "\nOCR resursi bo‘shadi"
+                    fusionDrainStatus = ""
                 } else if (captureLease.finish(token)) {
                     captureLease.endDiagnosticMode()
                     fusionDiagnosticBusy = false
@@ -325,6 +326,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 sourceAudit = null
                 startOwnsSourceAudit = false
                 fusionAuditStatus += "\nOCR resursi javobi kutilmoqda"
+                fusionDrainStatus = "OANDA OCR hali Android javobini kutmoqda"
             })
         sourceAudit = runner
         startOwnsSourceAudit = fromStart

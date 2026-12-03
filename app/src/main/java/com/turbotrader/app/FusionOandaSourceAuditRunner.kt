@@ -41,6 +41,7 @@ internal class FusionOandaSourceAuditRunner(
     private var lastReason=""
     private var wakeQueued = false
     private val metrics = FusionEngineMetrics()
+    private var unverifiedReads = 0
     private val wake = Runnable {
         wakeQueued = false
         handler.removeCallbacks(tick)
@@ -74,7 +75,7 @@ internal class FusionOandaSourceAuditRunner(
         reportDetails("Fusion X8 device audit\nmode="+
             (if (chartProbe==null) "SEARCH_ONLY" else "MTF")+
             "\nphase="+phase.name+"\nelapsed_ms="+elapsed+
-            "\nstatus="+reason+"\n"+audit.summary()+"\n"+metrics.summary()+
+            "\nstatus="+reason+"\n"+audit.summary()+"\nocr_unverified="+unverifiedReads+"\n"+metrics.summary()+
             if (chartProbe!=null) "\n"+frames.detailedReport() else "")
     }
 
@@ -246,20 +247,27 @@ internal class FusionOandaSourceAuditRunner(
                     if (chartPending && readSequence == readId) {
                         chartPending=false
                         handler.removeCallbacks(readDeadline)
-                        if (!stopped) {
-                            val received=SystemClock.elapsedRealtime()
-                            if (!authorized()) cancel("audit bekor qilindi")
-                            else if (!FusionDiagnosticCompletion(readStartedAt,CHART_READ_TIMEOUT_MS).isAccepting(received))
-                                cancel("grafik OCR timeout")
-                            else {
+                        try {
+                            if (!stopped) {
+                                val received=SystemClock.elapsedRealtime()
                                 metrics.record(FusionEngineMetrics.Stage.DIAGNOSTIC_TOTAL,readStartedAt,received)
-                                advanceFrame(target,observation != null,
-                                    if(observation != null) "OCR mos" else "OCR noaniq",
-                                    received,observation)
-                                if (!stopped) onTradingViewUpdated()
+                                if (!authorized()) cancel("audit bekor qilindi")
+                                else if (!FusionDiagnosticCompletion(readStartedAt,CHART_READ_TIMEOUT_MS).isAccepting(received)) {
+                                    metrics.timeout(FusionEngineMetrics.Stage.DIAGNOSTIC_TOTAL)
+                                    cancel("grafik OCR timeout")
+                                } else {
+                                    if (observation == null) unverifiedReads++
+                                    advanceFrame(target,observation != null,
+                                        if(observation != null) "OCR mos" else "OCR noaniq",
+                                        received,observation)
+                                    if (!stopped) onTradingViewUpdated()
+                                }
                             }
+                        } catch (_: RuntimeException) {
+                            cancel("OCR natijasini qayd etishda xato")
+                        } finally {
+                            drain()
                         }
-                        drain()
                     }
                 }
             }
