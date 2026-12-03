@@ -70,6 +70,12 @@ internal object FusionCloseEvidence {
         trade && explicitEmpty && !rows && (total == null || total == 0.0)
     private fun label(s: String)=s.trim().lowercase(Locale.ROOT).replace(Regex("""\s+""")," ")
     fun isTradeTitle(s: String)=label(s) in setOf("trade","торговля")
+    fun isBottomTab(text: String,trade: Boolean): Boolean =
+        if (trade) isTradeTitle(text) else label(text) in setOf("charts","чарты","графики")
+
+    fun isPositionsMenu(text: String): Boolean =
+        label(text) in setOf("⋮","…","more options","bulk operations","другие параметры","групповые операции")
+
     fun isPositionsTitle(s: String)=label(s) in setOf("positions","позиции")
     fun isBulkTitle(s: String)=label(s) in setOf("bulk operations","групповые операции")
     fun isLossOnly(s: String)=label(s) in setOf("close losing positions","закрыть убыточные позиции")

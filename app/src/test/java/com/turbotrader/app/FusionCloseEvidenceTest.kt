@@ -87,6 +87,15 @@ class FusionCloseEvidenceTest {
         assertNull(FusionCloseEvidence.positionCount(-3.0,listOf(-1.0,-2.0),false))
         assertNull(FusionCloseEvidence.closeReason(-5.0,0))
     }
+    @Test fun closeNavigationRequiresAnExactLabel() {
+        assertTrue(FusionCloseEvidence.isBottomTab(" Trade ",true))
+        assertTrue(FusionCloseEvidence.isBottomTab("Чарты",false))
+        assertFalse(FusionCloseEvidence.isBottomTab("Trade History",true))
+        assertTrue(FusionCloseEvidence.isPositionsMenu("More options"))
+        assertFalse(FusionCloseEvidence.isPositionsMenu("Sort"))
+        assertFalse(FusionCloseEvidence.isPositionsMenu("Close losing positions"))
+    }
+
     @Test fun pendingOrdersAndVerificationDeadline() {
         assertTrue(FusionCloseEvidence.isPendingOrder("EURUSDm, buy limit"))
         assertTrue(FusionCloseEvidence.isPendingOrder("EURUSDm, SELL STOP LIMIT"))

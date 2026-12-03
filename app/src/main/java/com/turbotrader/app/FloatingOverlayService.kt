@@ -20,16 +20,20 @@ class FloatingOverlayService : Service() {
         @Volatile var overlayBounds = Rect()
         private val overlayCommands = FusionOverlayCommands()
         val isXRayHidden: Boolean get() = overlayCommands.hidden()
+        internal fun overlayCaptureState(): Pair<Boolean,Long> =
+            (activeInstance?.overlayHiddenApplied ?: true) to overlayRenderRevision
+        @Volatile private var overlayRenderRevision = 0L
         @Volatile private var activeInstance: FloatingOverlayService? = null
         private val mainHandler = Handler(Looper.getMainLooper())
 
         fun setXRayMode(hidden: Boolean) {
             val request = overlayCommands.request(hidden)
-            mainHandler.post {
+            val apply = Runnable {
                 overlayCommands.applyIfCurrent(request) { value ->
                     activeInstance?.applyXRay(value)
                 }
             }
+            if (Looper.myLooper() == Looper.getMainLooper()) apply.run() else mainHandler.post(apply)
         }
     }
 
@@ -47,6 +51,7 @@ class FloatingOverlayService : Service() {
     private lateinit var tpBtn: Button
     private var layoutParams: WindowManager.LayoutParams? = null
     private var uiJob: Job? = null
+    @Volatile private var overlayHiddenApplied = false
     private var minimized = false
     private var pulseTick = false
 
@@ -55,6 +60,7 @@ class FloatingOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
+        overlayRenderRevision++
         MarketIntelEngine.bindNetworkMonitor(applicationContext)
         MarketIntelEngine.start()
         startNotif()
@@ -64,6 +70,7 @@ class FloatingOverlayService : Service() {
     }
 
     private fun applyXRay(hidden: Boolean) {
+        overlayRenderRevision++
         val p = layoutParams ?: return
         try {
             p.alpha = if (hidden) 0f else 1f
@@ -76,7 +83,8 @@ class FloatingOverlayService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
             }
             wm.updateViewLayout(rootView, p)
-        } catch (_: Exception) {}
+            overlayHiddenApplied = hidden
+        } catch (_: Exception) { overlayHiddenApplied = false }
     }
 
     private fun startNotif() {
@@ -312,7 +320,7 @@ class FloatingOverlayService : Service() {
                 tpBtn.setTextColor(Color.parseColor(if (tpOn) "#00E676" else "#94A3B8"))
                 tpBtn.background = boxBg(if (tpOn) "#0F291E" else "#1E293B", 18f)
 
-                if (!isXRayHidden) updateBounds()
+                updateBounds()
                 delay(400)
             }
         }
