@@ -82,6 +82,19 @@ class FusionChartControlLocatorTest {
             ).status)
     }
 
+    @Test fun verificationCanReadAnEnabledToggleButStillRejectsAmbiguity() {
+        val action = FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE
+        val off = c("Auto")
+        val on = off.copy(checked = true)
+        assertEquals(FusionChartControlStatus.FOUND,
+            FusionChartControlLocator.select(action, listOf(on), allowCheckedToggle = true).status)
+        assertEquals(FusionChartControlStatus.AMBIGUOUS,
+            FusionChartControlLocator.select(action, listOf(on, off), allowCheckedToggle = true).status)
+        assertEquals(FusionChartControlStatus.MISSING,
+            FusionChartControlLocator.select(action, listOf(on.copy(checked = null)),
+                allowCheckedToggle = true).status)
+    }
+
     @Test fun mt5AutoScaleAlreadyEnabledCannotBeClickedOff() {
         val action = FusionChartFitAction.RESTORE_MT5_PRICE_SCALE
         val on = c("Auto scale",FusionApp.META_TRADER_5,

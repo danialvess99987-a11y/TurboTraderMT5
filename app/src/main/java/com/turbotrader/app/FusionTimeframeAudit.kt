@@ -57,6 +57,7 @@ internal class FusionTimeframeAudit(symbols: List<String>) {
             if (record!=null) append(" | "+record.second)
             if (obs!=null) {
                 append(" | frame="+obs.frameId+" | capture_to_accept_ms="+ages[target])
+                    if (obs.autoScaleVerified) append(" | auto_scale=CONFIRMED")
                 append(" | indicator_candidates="+obs.indicators.size)
                 if (obs.indicators.isNotEmpty())
                     append(" ["+obs.indicators.take(20).joinToString(",") {

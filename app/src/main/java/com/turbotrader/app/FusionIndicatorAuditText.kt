@@ -9,7 +9,9 @@ internal data class FusionAuditChartObservation(
     val target: FusionScanTarget,val frameId: Long,val capturedAtMs: Long,
     val indicators: List<FusionIndicatorAuditRow>,
     val layout: FusionAuditLayout? = null,
-    val pixels: FusionCandlePixelReport? = null
+    val pixels: FusionCandlePixelReport? = null,
+    val windowId: Int? = null,
+    val autoScaleVerified: Boolean = false
 )
 
 internal object FusionIndicatorAuditText {

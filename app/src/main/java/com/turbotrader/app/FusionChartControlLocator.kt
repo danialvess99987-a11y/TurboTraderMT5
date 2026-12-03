@@ -37,7 +37,8 @@ internal object FusionChartControlLocator {
         raw.orEmpty().lowercase(Locale.ROOT).trim()
             .replace(Regex("[\\s_\\-]+"), " ")
 
-    private fun exact(action: FusionChartFitAction, c: FusionChartControlCandidate): Boolean {
+    private fun exact(action: FusionChartFitAction, c: FusionChartControlCandidate,
+                      allowCheckedToggle: Boolean): Boolean {
         val expected = when (action) {
             FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE ->
                 FusionApp.TRADING_VIEW to FusionChartControlZone.PRICE_SCALE
@@ -70,7 +71,7 @@ internal object FusionChartControlLocator {
         // required; never click a control that might already be ON.
         if (action == FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE ||
             action == FusionChartFitAction.RESTORE_MT5_PRICE_SCALE) {
-            if (!c.checkable || c.checked != false) return false
+            if (!c.checkable || c.checked == null || (!allowCheckedToggle && c.checked)) return false
         }
         val aliases = when (action) {
             FusionChartFitAction.ENABLE_TRADINGVIEW_AUTO_SCALE ->
@@ -91,9 +92,10 @@ internal object FusionChartControlLocator {
 
     fun select(
         action: FusionChartFitAction,
-        availableControls: List<FusionChartControlCandidate>
+        availableControls: List<FusionChartControlCandidate>,
+        allowCheckedToggle: Boolean = false
     ): FusionChartControlSelection {
-        val found = availableControls.withIndex().filter { exact(action, it.value) }
+        val found = availableControls.withIndex().filter { exact(action, it.value, allowCheckedToggle) }
         return when (found.size) {
             0 -> FusionChartControlSelection(FusionChartControlStatus.MISSING)
             1 -> FusionChartControlSelection(FusionChartControlStatus.FOUND, found.single().index)
