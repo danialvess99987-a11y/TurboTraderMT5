@@ -39,7 +39,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             get() = runEpoch.isRunning()
             set(value) {
                 val batch=ordersPerSignal
-                runEpoch.setRunning(value,batch,FusionCloseEvidence.lossLimit(stopLossUsd,0,batch))
+                runEpoch.setRunning(value,batch)
             }
         val sessionOrders: Int get() = runEpoch.batch(ordersPerSignal)
         @Volatile var lastTradeTime = 0L
@@ -47,8 +47,6 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var ordersPerSignal = 3
 
         @Volatile var autoCloseEnabled = true
-        @Volatile var takeProfitUsd = 0.50   // 1 bitim = +$0.50 (3 ta = +$1.50)
-        @Volatile var stopLossUsd = 2.00     // 1 bitim = -$2.00 (3 ta = -$6.00)
         @Volatile var autoReturnToChart = true
         @Volatile var waitUntilPositionsClosed = true
         @Volatile var autoSwitchAssetEnabled = true
@@ -84,9 +82,8 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var fusionDrainStatus = ""
             private set
 
-        fun totalTargetTp(count: Int = activeOrderCount): Double = takeProfitUsd * count.coerceAtLeast(1)
-        fun totalTargetSl(count: Int = activeOrderCount): Double =
-            runEpoch.loss(FusionCloseEvidence.lossLimit(stopLossUsd,count,ordersPerSignal))
+        fun totalTargetTp() = FusionCloseEvidence.profitTarget(sessionOrders)
+        fun totalTargetSl() = FusionCloseEvidence.lossTarget(sessionOrders)
     }
 
     private enum class Mt5Screen {
@@ -1301,8 +1298,8 @@ class Mt5AccessibilityService : AccessibilityService() {
             liveFloatingPnl = verifiedPnl?.let { fmtUsd(it) } ?: ""
 
             val nPos = positions.size.coerceAtLeast(1)
-            val reqTp = totalTargetTp(nPos)
-            val reqSl = totalTargetSl(nPos)
+            val reqTp = totalTargetTp()
+            val reqSl = totalTargetSl()
 
             val equity = readRightValueByLabel(nodes, listOf("СРЕДСТВА", "EQUITY"), w, h)
             screenInsightLine = if (hasOpenPos) {
@@ -1377,8 +1374,8 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
 
         val effCount = activeOrderCount.coerceAtLeast(1)
-        val reqTotalTp = totalTargetTp(effCount)
-        val reqTotalSl = totalTargetSl(effCount)
+        val reqTotalTp = totalTargetTp()
+        val reqTotalSl = totalTargetSl()
 
         if (isTurboRunning && autoCloseEnabled && hasOpenPosOnChart && totalChartPnl != null) {
             val hitTp = totalChartPnl >= reqTotalTp
@@ -1941,8 +1938,8 @@ class Mt5AccessibilityService : AccessibilityService() {
 
                 val realCount = if (positions.isNotEmpty()) positions.size else activeOrderCount.coerceAtLeast(1)
                 activeOrderCount = realCount
-                val realTp = totalTargetTp(realCount)
-                val realSl = totalTargetSl(realCount)
+                val realTp = totalTargetTp()
+                val realSl = totalTargetSl()
 
                 val realPnl = readVerifiedTradePnl(bmp, scale, nodes, boxes, positions, h)
                 if (realPnl == null) {

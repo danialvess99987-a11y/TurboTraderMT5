@@ -65,35 +65,11 @@ class MainActivity : AppCompatActivity() {
             setOnCheckedChangeListener { _, c -> Mt5AccessibilityService.autoReturnToChart = c }
         })
 
-        val tpVals = doubleArrayOf(0.30, 0.50, 1.00, 2.00, 5.00)
-        card.addView(gap())
-        card.addView(ownerChoice(listOf(
-            "TP: +$0.30 / bitim",
-            "TP: +$0.50 / bitim",
-            "TP: +$1.00 / bitim",
-            "TP: +$2.00 / bitim",
-            "TP: +$5.00 / bitim"
-        ), tpVals.toList(), { Mt5AccessibilityService.takeProfitUsd }) {
-            Mt5AccessibilityService.takeProfitUsd = it
-        })
-
-        card.addView(label("Bitim soni va SL keyingi START da kuchga kiradi. Zarar chegaradan oshishi mumkin.", 11.5f, "#FFCA28", false))
+        card.addView(label("Har bitim uchun TP +0.10 USD, SL −1.00 USD. Guruh chegarasi START da tanlangan songa ko‘paytiriladi.", 11.5f, "#FFCA28", false))
         card.addView(ownerChoice(listOf("1× bitim", "3× bitim", "5× bitim"),
             listOf(1,3,5), { Mt5AccessibilityService.ordersPerSignal }) {
             Mt5AccessibilityService.ordersPerSignal = it
         })
-        val slVals = doubleArrayOf(1.00, 2.00, 3.00, 5.00, 10.00)
-        card.addView(gap())
-        card.addView(ownerChoice(listOf(
-            "SL: -$1.00 / bitim (avto-yopish chegarasi 6 USD gacha)",
-            "SL: -$2.00 / bitim (avto-yopish chegarasi 6 USD gacha)",
-            "SL: -$3.00 / bitim (avto-yopish chegarasi 6 USD gacha)",
-            "SL: -$5.00 / bitim (avto-yopish chegarasi 6 USD gacha)",
-            "SL: -$10.00 / bitim (avto-yopish chegarasi 6 USD gacha)"
-        ), slVals.toList(), { Mt5AccessibilityService.stopLossUsd }) {
-            Mt5AccessibilityService.stopLossUsd = it
-        })
-
         card.addView(label("🧠 QUANT STRATEGIYA VA LOT HIMOYASI (X3)", 11.5f, "#38BDF8", true).apply { setPadding(0, 14, 0, 8) })
 
         val modes = BrainMode.values()

@@ -19,10 +19,6 @@ class FusionCloseEvidenceTest {
         assertNull(FusionCloseEvidence.usdTotal("40.00 USD","GRAY"))
     }
     @Test fun configuredBatchCeilingAndExactAction() {
-        assertEquals(6.0,FusionCloseEvidence.lossLimit(2.0,20,3),0.0)
-        assertEquals(6.0,FusionCloseEvidence.lossLimit(2.0,3,3),0.0)
-        assertEquals(6.0,FusionCloseEvidence.lossLimit(2.0,1,3),0.0)
-        assertEquals(6.0,FusionCloseEvidence.lossLimit(2.0,0,3),0.0)
         assertTrue(FusionCloseEvidence.exactCloseAll("Закрыть все позиции"))
         assertFalse(FusionCloseEvidence.exactCloseAll("Close all profitable positions"))
     }
@@ -34,15 +30,15 @@ class FusionCloseEvidenceTest {
     }
     @Test fun riskSnapshotSurvivesRepeatedStartAndCloseInvalidation() {
         val epoch=FusionActionEpoch()
-        epoch.setRunning(true,1,2.0)
+        epoch.setRunning(true,1)
         epoch.invalidate()
-        epoch.setRunning(true,5,6.0)
+        epoch.setRunning(true,5)
         assertEquals(1,epoch.batch(5))
-        assertEquals(2.0,epoch.loss(6.0),0.0)
+        assertEquals(1.0,FusionCloseEvidence.lossTarget(epoch.batch(3)),0.0)
         epoch.setRunning(false)
-        epoch.setRunning(true,5,6.0)
+        epoch.setRunning(true,5)
         assertEquals(5,epoch.batch(1))
-        assertEquals(6.0,epoch.loss(2.0),0.0)
+        assertEquals(5.0,FusionCloseEvidence.lossTarget(epoch.batch(3)),0.0)
     }
     @Test fun conflictsAndInvalidBatchesAreRejected() {
         for (n in 0..8) assertEquals(n in listOf(1,3,5),FusionCloseEvidence.batchSize(n)==n)
@@ -51,15 +47,11 @@ class FusionCloseEvidenceTest {
         assertTrue(FusionCloseEvidence.nonzeroUsd("−6.00 USD"))
         assertFalse(FusionCloseEvidence.nonzeroUsd("0.00 USD"))
     }
-    @Test fun accountCeilingNeverWidensTighterSettings() {
-        for (batch in listOf(1,3,5)) for (rows in 0..20) {
-            for (sl in listOf(1.0,2.0,3.0,5.0,10.0)) {
-                val limit=FusionCloseEvidence.lossLimit(sl,rows,batch)
-                assertEquals(minOf(6.0,sl*batch),limit,0.0)
-                assertTrue(-6.0 <= -limit)
-            }
+    @Test fun groupTargetsUseSelectedBatchExactlyAtTheCentBoundary() {
+        for ((batch, expected) in listOf(1 to 0.10, 3 to 0.30, 5 to 0.50)) {
+            assertEquals(expected, FusionCloseEvidence.profitTarget(batch), 0.0)
+            assertEquals(batch.toDouble(), FusionCloseEvidence.lossTarget(batch), 0.0)
         }
-        assertEquals(6.0,FusionCloseEvidence.lossLimit(Double.NaN,1,5),0.0)
     }
     @Test fun missingOrContradictoryEvidenceCannotReleaseVerification() {
         for (trade in listOf(false,true)) for (empty in listOf(false,true))
