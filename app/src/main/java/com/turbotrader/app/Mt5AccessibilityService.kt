@@ -89,7 +89,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     private enum class Mt5Screen {
         OTHER_APP, CHART, SYMBOL_MENU, TRADE, QUOTES, HISTORY, MESSAGES, INDICATORS, ORDER_SCREEN, SIDE_MENU, BULK_MENU, MT5_OTHER
     }
-    private enum class CloseDispatch { NO_NODE, NOT_SENT, ACCEPTED, UNCERTAIN }
+    private enum class CloseDispatch { NOT_SENT, ACCEPTED, UNCERTAIN }
     private enum class CloseStage { IDLE, TO_TRADE, TAP_BULK_DOTS, WAIT_BULK_MENU, VERIFY_CLOSED, VERIFY_MANUALLY, TO_CHART }
     private enum class SwitchStage { IDLE, OPEN_DROPDOWN, FIND_AND_TAP_TARGET, VERIFY_SWITCHED }
     private enum class PillColor { GRAY, BLUE, RED, UNKNOWN }
@@ -142,7 +142,6 @@ class Mt5AccessibilityService : AccessibilityService() {
     private var lastTradeProbeAtMs: Long? = null
     private var returnFromProbe = false
     private var unresolvedClose = false
-    private var closeGestureToken: Any? = null
 
     private val decRegex = Regex("""\d{1,7}[.,]\d{1,8}""")
     private val intRegex = Regex("""(?<!\d)\d{4,8}(?!\d)""")
@@ -718,7 +717,6 @@ class Mt5AccessibilityService : AccessibilityService() {
     }
 
     private suspend fun captureScreen() {
-        if (closeGestureToken != null) return
         val frameEpoch = runEpoch.snapshot()
         val frameWindow = rootInActiveWindow?.takeIf {
             it.packageName?.toString() == "net.metaquotes.metatrader5"
@@ -931,7 +929,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     }
 
     private fun collectVisibleNodes(w: Int, h: Int): Pair<String, List<NodeInfo>> {
-        val root = findActiveAppRoot() ?: return Pair("", emptyList())
+        val root = rootInActiveWindow ?: return Pair("", emptyList())
         val pkg = root.packageName?.toString() ?: ""
         val list = mutableListOf<NodeInfo>()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
@@ -1898,16 +1896,18 @@ class Mt5AccessibilityService : AccessibilityService() {
                 return
             }
             if (!recordUnresolvedClose(true)) return
-            val nodeResult = clickCloseAllNode()
-            val dispatch = if (nodeResult == CloseDispatch.NO_NODE) clickCloseAllByOcr(boxes,w,h) else nodeResult
+            val dispatch = clickCloseAllNode(boxes,w,h)
             if (dispatch == CloseDispatch.ACCEPTED) {
                 lastStatusMsg = "$label -> 'Закрыть все позиции' bosildi"
                 closeRetries = 0
                 closeStage = CloseStage.VERIFY_CLOSED
-                if (closeGestureToken == null) FloatingOverlayService.setXRayMode(false)
+                FloatingOverlayService.setXRayMode(false)
                 closeStartedAt = android.os.SystemClock.elapsedRealtime()
             } else {
-                if (dispatch == CloseDispatch.NOT_SENT && recordUnresolvedClose(false)) resetClose()
+                if (dispatch == CloseDispatch.NOT_SENT && recordUnresolvedClose(false)) {
+                    lastStatusMsg = "MT5 yopish tugmasi tasdiqlanmadi. Menyuni qo‘lda tekshiring."
+                    resetClose()
+                }
                 else {
                     closeStage = CloseStage.VERIFY_MANUALLY
                     FloatingOverlayService.setXRayMode(false)
@@ -2026,102 +2026,90 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun clickBottomTabNode(isTrade: Boolean, w: Int, h: Int): Boolean {
-        if (!isTurboRunning) return false
-        val root = findActiveAppRoot() ?: return false
-        val keys = if (isTrade) listOf("Торговля", "Trade") else listOf("Чарты", "Charts")
-        val targetXMin = if (isTrade) (w * 0.40).toInt() else (w * 0.20).toInt()
-        val targetXMax = if (isTrade) (w * 0.60).toInt() else (w * 0.40).toInt()
-
+    private fun uniqueMt5Control(
+        match: (AccessibilityNodeInfo) -> Boolean
+    ): AccessibilityNodeInfo? {
+        val root = rootInActiveWindow ?: return null
+        if (root.packageName?.toString() != "net.metaquotes.metatrader5") return null
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
+        var result: AccessibilityNodeInfo? = null
+        var visited = 0
         while (queue.isNotEmpty()) {
+            if (++visited > 280) return null
             val node = queue.removeFirst()
             if (!node.isVisibleToUser) continue
-            val r = Rect()
-            node.getBoundsInScreen(r)
-            if (r.top >= (h * 0.83).toInt() && r.centerX() in targetXMin..targetXMax) {
-                val txt = node.text?.toString() ?: ""
-                val desc = node.contentDescription?.toString() ?: ""
-                if (keys.any { k -> txt.contains(k, ignoreCase = true) || desc.contains(k, ignoreCase = true) }) {
-                    if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-                    var p = node.parent
-                    while (p != null) {
-                        if (p.isClickable && p.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-                        p = p.parent
-                    }
-                    return tap(r.centerX().toFloat(), r.centerY().toFloat())
-                }
+            if (match(node)) {
+                if (result != null) return null
+                result = node
             }
-            for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
+            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
         }
-        return false
+        return result
+    }
+
+    private fun clickBottomTabNode(isTrade: Boolean, w: Int, h: Int): Boolean {
+        val matches: (AccessibilityNodeInfo) -> Boolean = { node ->
+            val bounds = Rect().also(node::getBoundsInScreen)
+            val center = if (isTrade) 0.50 else 0.30
+            bounds.top >= h * 0.83 && kotlin.math.abs(bounds.centerX() - w * center) <= w * 0.10 &&
+                listOf(node.text,node.contentDescription).any {
+                    FusionCloseEvidence.isBottomTab(it?.toString().orEmpty(),isTrade)
+                }
+        }
+        val tab = uniqueMt5Control(matches) ?: return false
+        return performMt5Control(tab,matches) == CloseDispatch.ACCEPTED
     }
 
     private fun clickPositionsDotsNode(screenW: Int): Boolean {
-        if (!isTurboRunning) return false
-        val root = findActiveAppRoot() ?: return false
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
-        while (queue.isNotEmpty()) {
-            val node = queue.removeFirst()
-            if (!node.isVisibleToUser) continue
-            val txt = node.text?.toString() ?: ""
-            if (txt.equals("Позиции", ignoreCase = true) || txt.equals("Positions", ignoreCase = true)) {
-                val parent = node.parent
-                if (parent != null) {
-                    for (i in 0 until parent.childCount) {
-                        val sibling = parent.getChild(i) ?: continue
-                        val r = Rect()
-                        sibling.getBoundsInScreen(r)
-                        if (sibling != node && sibling.isVisibleToUser && sibling.isEnabled && !r.isEmpty && r.centerX() > screenW * 0.80) {
-                            if (sibling.isClickable && sibling.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-                            return tap(r.centerX().toFloat(), r.centerY().toFloat())
-                        }
-                    }
+        val matches: (AccessibilityNodeInfo) -> Boolean = { node ->
+            val bounds = Rect().also(node::getBoundsInScreen)
+            val parent = node.parent
+            !bounds.isEmpty && bounds.centerX() > screenW * 0.80 &&
+                listOf(node.text,node.contentDescription).any {
+                    FusionCloseEvidence.isPositionsMenu(it?.toString().orEmpty())
+                } && parent != null && (0 until parent.childCount).any {
+                    FusionCloseEvidence.isPositionsTitle(parent.getChild(it)?.text?.toString().orEmpty())
                 }
-
-            }
-            for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
         }
-        return false
+        val menu = uniqueMt5Control(matches) ?: return false
+        return performMt5Control(menu,matches) == CloseDispatch.ACCEPTED
     }
 
-    private fun clickCloseAllNode(): CloseDispatch {
-        if (!isTurboRunning || !autoCloseEnabled) return CloseDispatch.NOT_SENT
-        val root = rootInActiveWindow ?: return CloseDispatch.NOT_SENT
-        if (root.packageName?.toString() != "net.metaquotes.metatrader5") return CloseDispatch.NOT_SENT
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        val candidates = mutableListOf<AccessibilityNodeInfo>()
-        queue.add(root)
-        var seen=0
-        while (queue.isNotEmpty()) {
-            if (++seen>280) return CloseDispatch.NOT_SENT
-            val node=queue.removeFirst()
-            if (!node.isVisibleToUser) continue
-            if (FusionCloseEvidence.exactCloseAll(node.text?.toString().orEmpty()) &&
-                node.isEnabled && node.isClickable) candidates.add(node)
-            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
-        }
-        if (candidates.isEmpty()) return CloseDispatch.NO_NODE
-        val node=candidates.singleOrNull() ?: return CloseDispatch.NOT_SENT
-        if (!node.refresh() || !node.isVisibleToUser || !node.isEnabled || !node.isClickable ||
-            !FusionCloseEvidence.exactCloseAll(node.text?.toString().orEmpty())) return CloseDispatch.NOT_SENT
-        val active=rootInActiveWindow ?: return CloseDispatch.NOT_SENT
-        if (active.packageName?.toString() != "net.metaquotes.metatrader5" ||
-            active.windowId != root.windowId || node.windowId != root.windowId) return CloseDispatch.NOT_SENT
-        if (!runEpoch.allows(closeEpoch) || !autoCloseEnabled) return CloseDispatch.NOT_SENT
-        return if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) CloseDispatch.ACCEPTED
-        else CloseDispatch.UNCERTAIN
-    }
-
-    private fun clickCloseAllByOcr(boxes: List<OcrBox>, w: Int, h: Int): CloseDispatch {
-        if (!isTurboRunning) return CloseDispatch.NOT_SENT
-        val bounds = FusionCloseEvidence.closeAllBounds(boxes.map {
+    private fun clickCloseAllNode(boxes: List<OcrBox>, w: Int, h: Int): CloseDispatch {
+        // OCR corroborates the native control; its coordinates are never used to tap.
+        val evidence = FusionCloseEvidence.closeAllBounds(boxes.map {
             FusionLocatedText(it.text,FusionScreenRect(it.rect.left,it.rect.top,it.rect.right,it.rect.bottom))
         },w,h) ?: return CloseDispatch.NOT_SENT
-        if (!runEpoch.allows(closeEpoch) || !autoCloseEnabled) return CloseDispatch.NOT_SENT
-        return if (tap((bounds.left+bounds.right)/2f,(bounds.top+bounds.bottom)/2f)) CloseDispatch.ACCEPTED
+        val matches: (AccessibilityNodeInfo) -> Boolean = { node ->
+            val bounds = Rect().also(node::getBoundsInScreen)
+            Rect.intersects(bounds,Rect(evidence.left,evidence.top,evidence.right,evidence.bottom)) &&
+                listOf(node.text,node.contentDescription).any {
+                    FusionCloseEvidence.exactCloseAll(it?.toString().orEmpty())
+                }
+        }
+        val label = uniqueMt5Control(matches) ?: return CloseDispatch.NOT_SENT
+        return performMt5Control(label,matches)
+    }
+
+    private fun performMt5Control(
+        label: AccessibilityNodeInfo,
+        matches: (AccessibilityNodeInfo) -> Boolean
+    ): CloseDispatch {
+        if (!runEpoch.allows(closeEpoch) || !autoCloseEnabled ||
+            !label.refresh() || !label.isVisibleToUser || !label.isEnabled || !matches(label)) {
+            return CloseDispatch.NOT_SENT
+        }
+        val target = if (label.isClickable) label else label.parent
+            ?.takeIf { it.childCount == 1 && it.getChild(0) == label } ?: return CloseDispatch.NOT_SENT
+        val root = rootInActiveWindow ?: return CloseDispatch.NOT_SENT
+        if (root.packageName?.toString() != "net.metaquotes.metatrader5" ||
+            label.windowId != root.windowId || target.windowId != root.windowId ||
+            !target.refresh() || !target.isVisibleToUser || !target.isEnabled || !target.isClickable ||
+            (target != label && (target.childCount != 1 || target.getChild(0) != label))) {
+            return CloseDispatch.NOT_SENT
+        }
+        return if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) CloseDispatch.ACCEPTED
         else CloseDispatch.UNCERTAIN
     }
 
@@ -2341,32 +2329,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         val busyFlow = closeStage != CloseStage.IDLE || switchStage != SwitchStage.IDLE
         val passThrough = busyFlow || (!ob.isEmpty && ob.contains(tx, ty))
         val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, dur)).build()
-        if (closeStage != CloseStage.IDLE) {
-            if (!runEpoch.allows(closeEpoch) || !autoCloseEnabled) return false
-            if (closeGestureToken != null) return false
-            val token = Any()
-            closeGestureToken = token
-            fun release() {
-                if (closeGestureToken !== token) return
-                closeGestureToken = null
-                FloatingOverlayService.setXRayMode(false)
-            }
-            val accepted = dispatchGesture(g, object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) = release()
-
-                override fun onCancelled(gestureDescription: GestureDescription?) {
-                    release()
-                    if (runEpoch.allows(epoch)) {
-                        lastStatusMsg = "MT5 harakati bekor bo‘ldi. Pozitsiyalarni qo‘lda tekshiring!"
-                        android.widget.Toast.makeText(this@Mt5AccessibilityService,lastStatusMsg,
-                            android.widget.Toast.LENGTH_LONG).show()
-                    }
-                }
-            }, uiHandler)
-            if (accepted) uiHandler.postDelayed({ release() },dur + 1_000L)
-            else release()
-            return accepted
-        }
+        if (closeStage != CloseStage.IDLE || unresolvedClose) return false
         if (passThrough) {
             val releaseAt = System.currentTimeMillis() + dur + 180L
             if (releaseAt > xrayHoldUntilMs) xrayHoldUntilMs = releaseAt
