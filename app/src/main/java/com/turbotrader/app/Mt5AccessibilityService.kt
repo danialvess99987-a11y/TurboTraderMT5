@@ -186,9 +186,10 @@ class Mt5AccessibilityService : AccessibilityService() {
         scannerJob?.cancel()
         scannerJob = serviceScope.launch(Dispatchers.Main) {
             while (isActive) {
-                val now = System.currentTimeMillis()
+                val now = android.os.SystemClock.elapsedRealtime()
+                expireStartMt5Evidence(now)
                 if (isTurboRunning) captureLease.endDiagnosticMode()
-                if (captureLease.expire(android.os.SystemClock.elapsedRealtime(),3_500L)) {
+                if (captureLease.expire(now,3_500L)) {
                     engineMetrics.timeout(FusionEngineMetrics.Stage.LEGACY_TOTAL)
                     if (closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE) {
                         FloatingOverlayService.setXRayMode(false)
@@ -358,6 +359,14 @@ class Mt5AccessibilityService : AccessibilityService() {
         startOwnsSourceAudit = fromStart
         runner.start()
         return true
+    }
+
+    private fun expireStartMt5Evidence(nowMs: Long) {
+        if (startMt5Evidence?.expired(nowMs) != true) return
+        startMt5Evidence = null
+        engineMetrics.timeout(FusionEngineMetrics.Stage.START_TO_MT5_QUOTE)
+        fusionAuditStatus += "\nMT5 kotirovkasi belgilangan vaqtda tasdiqlanmadi"
+        fusionAuditReport += "\nmt5_quote=UNVERIFIED"
     }
 
     private fun openMt5ForQuoteCheck() {
@@ -1258,13 +1267,7 @@ class Mt5AccessibilityService : AccessibilityService() {
 
         val screen = detectMt5Screen(effectivePkg, nodes, boxes, full, w, h, hasTopBtns, dropSyms.size)
         currentScreen = screen
-        val handoff = startMt5Evidence
-        if (handoff != null && handoff.expired(android.os.SystemClock.elapsedRealtime())) {
-            startMt5Evidence = null
-            engineMetrics.timeout(FusionEngineMetrics.Stage.START_TO_MT5_QUOTE)
-            fusionAuditStatus += "\nMT5 kotirovkasi belgilangan vaqtda tasdiqlanmadi"
-            fusionAuditReport += "\nmt5_quote=UNVERIFIED"
-        }
+
 
         if (screen == Mt5Screen.OTHER_APP) {
             needXRayNextScan = false
@@ -1677,10 +1680,11 @@ class Mt5AccessibilityService : AccessibilityService() {
         boxes: List<OcrBox>, sell: List<OcrBox>, buy: List<OcrBox>,
         width: Int, height: Int, capturedAtMs: Long
     ) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        expireStartMt5Evidence(now)
         val handoff = startMt5Evidence ?: return
         val symbol = exactMt5ChartSymbol(boxes,width,height) ?: return
         val quote = FusionStartMt5Evidence.quote(sell.map { it.upper }, buy.map { it.upper }) ?: return
-        val now = android.os.SystemClock.elapsedRealtime()
         val match = handoff.match(symbol, quote, capturedAtMs, now) ?: return
         startMt5Evidence = null
         engineMetrics.record(FusionEngineMetrics.Stage.START_TO_MT5_QUOTE, now - match.elapsedMs, now)
