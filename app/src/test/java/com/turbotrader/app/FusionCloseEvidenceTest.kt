@@ -87,6 +87,15 @@ class FusionCloseEvidenceTest {
         assertNull(FusionCloseEvidence.positionCount(-3.0,listOf(-1.0,-2.0),false))
         assertNull(FusionCloseEvidence.closeReason(-5.0,0))
     }
+    @Test fun pendingOrdersAndVerificationDeadline() {
+        assertTrue(FusionCloseEvidence.isPendingOrder("EURUSDm, buy limit"))
+        assertTrue(FusionCloseEvidence.isPendingOrder("EURUSDm, SELL STOP LIMIT"))
+        assertFalse(FusionCloseEvidence.isPendingOrder("EURUSDm, SELL 0.01"))
+        assertFalse(FusionCloseEvidence.verificationTimedOut(50L,10_049L))
+        assertTrue(FusionCloseEvidence.verificationTimedOut(50L,10_050L))
+        assertFalse(FusionCloseEvidence.verificationTimedOut(50L,49L))
+    }
+
     @Test fun missingOrContradictoryEvidenceCannotReleaseVerification() {
         for (trade in listOf(false,true)) for (empty in listOf(false,true))
             for (rows in listOf(false,true)) for (total in listOf(null,0.0,-6.0,1.0))
