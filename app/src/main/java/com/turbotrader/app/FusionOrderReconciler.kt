@@ -115,10 +115,17 @@ internal class FusionOrderReconciler {
             receipt.executedAtMs < submitted ||
             !receipt.filledVolume.isFinite()) return current
 
+        val ticketOwnedByAnotherIntent = entries.values.any {
+            it.intent.clientIntentId != id &&
+                it.confirmedBrokerTicket == receipt.brokerOrderTicket
+        }
+        if (ticketOwnedByAnotherIntent) return current
+
         if (receipt.explicitlyRejected) {
             if (receipt.filledVolume != 0.0) return current
             val done = current.copy(
                 phase = FusionOrderPhase.BROKER_REJECTED,
+                confirmedBrokerTicket = receipt.brokerOrderTicket,
                 explanation = "broker-rejection-correlated"
             )
             entries[id] = done
@@ -128,12 +135,6 @@ internal class FusionOrderReconciler {
         if (receipt.filledVolume <= 0.0 ||
             abs(receipt.filledVolume - current.intent.volume) > VOLUME_EPSILON)
             return current // partial fills require separate ledger treatment
-
-        val ticketOwnedByAnotherIntent = entries.values.any {
-            it.intent.clientIntentId != id &&
-                it.confirmedBrokerTicket == receipt.brokerOrderTicket
-        }
-        if (ticketOwnedByAnotherIntent) return current
 
         val done = current.copy(
             phase = FusionOrderPhase.BROKER_CONFIRMED,

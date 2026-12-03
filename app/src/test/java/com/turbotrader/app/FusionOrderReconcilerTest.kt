@@ -118,6 +118,30 @@ class FusionOrderReconcilerTest {
             l.reconcile("intent-2", receipt(link="intent-2"))!!.phase)
     }
 
+    @Test fun rejectedOrderTicketCannotConfirmADifferentIntent() {
+        val ledger = FusionOrderReconciler()
+        assertTrue(ledger.register(intent("intent-1")))
+        assertTrue(ledger.register(intent("intent-2")))
+        assertTrue(ledger.beginSubmission("intent-1", 1_050))
+        assertTrue(ledger.beginSubmission("intent-2", 1_060))
+        val rejection = ledger.reconcile("intent-1", receipt(volume = 0.0, rejected = true))
+        assertEquals(FusionOrderPhase.BROKER_REJECTED, rejection?.phase)
+        assertEquals("broker-123", rejection?.confirmedBrokerTicket)
+        assertEquals(FusionOrderPhase.SUBMITTING_UNVERIFIED,
+            ledger.reconcile("intent-2", receipt(link = "intent-2"))?.phase)
+    }
+
+    @Test fun filledOrderTicketCannotRejectADifferentIntent() {
+        val ledger = FusionOrderReconciler()
+        assertTrue(ledger.register(intent("intent-1")))
+        assertTrue(ledger.register(intent("intent-2")))
+        assertTrue(ledger.beginSubmission("intent-1", 1_050))
+        assertTrue(ledger.beginSubmission("intent-2", 1_060))
+        assertEquals(FusionOrderPhase.BROKER_CONFIRMED, ledger.reconcile("intent-1", receipt())?.phase)
+        assertEquals(FusionOrderPhase.SUBMITTING_UNVERIFIED, ledger.reconcile(
+            "intent-2", receipt(link = "intent-2", volume = 0.0, rejected = true))?.phase)
+    }
+
     @Test fun invalidVolumeCannotBeRegisteredButArbitraryPositiveLotCan() {
         val l = FusionOrderReconciler()
         assertFalse(l.register(intent("nan", Double.NaN)))

@@ -280,6 +280,12 @@ class Mt5AccessibilityService : AccessibilityService() {
             fusionAuditStatus = fusionDrainStatus.ifEmpty { "X8: savdo to'xtatilgan va xizmat bo'sh bo'lishi kerak" }
             return false
         }
+        val startMapping = if (fromStart) {
+            FusionBrokerMapping.startMapping(FusionBrokerAliasSettings.load(this)) ?: run {
+                fusionAuditStatus = "START: MT5 broker tickerlarini sozlamada tekshiring"
+                return false
+            }
+        } else emptyMap()
         if (fromStart && !isTradingViewForeground()) {
             fusionAuditStatus = "START: TradingView oynasi faol emas"
             return false
@@ -350,7 +356,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             completed = { observations ->
                 if (fromStart && isTradingViewForeground() && observations.isNotEmpty()) {
                     val now = android.os.SystemClock.elapsedRealtime()
-                    startMt5Evidence = FusionStartMt5Evidence(startedAt, now, observations)
+                    startMt5Evidence = FusionStartMt5Evidence(startedAt, now, observations, brokerMapping = startMapping)
                     fusionAuditStatus += "\nMT5 grafikda kotirovka tekshirilmoqda"
                     openMt5ForQuoteCheck()
                 }
@@ -1683,23 +1689,28 @@ class Mt5AccessibilityService : AccessibilityService() {
         val now = android.os.SystemClock.elapsedRealtime()
         expireStartMt5Evidence(now)
         val handoff = startMt5Evidence ?: return
-        val symbol = exactMt5ChartSymbol(boxes,width,height) ?: return
+        val symbol = exactMt5ChartSymbol(boxes, width, height) {
+            handoff.recognizes(it) || MarketIntelEngine.isAllowedAsset(it)
+        } ?: return
         val quote = FusionStartMt5Evidence.quote(sell.map { it.upper }, buy.map { it.upper }) ?: return
         val match = handoff.match(symbol, quote, capturedAtMs, now) ?: return
         startMt5Evidence = null
         engineMetrics.record(FusionEngineMetrics.Stage.START_TO_MT5_QUOTE, now - match.elapsedMs, now)
         val timeframes = match.freshTimeframes.sorted().joinToString(",").ifEmpty { "NONE" }
         fusionAuditStatus += "\nMT5 $symbol Bid/Ask o‘qildi | START → kotirovka ${match.elapsedMs} ms"
-        fusionAuditReport += "\nmt5_quote=CHART_OCR symbol=$symbol start_to_quote_ms=${match.elapsedMs}" +
+        fusionAuditReport += "\nmt5_quote=CHART_OCR symbol=$symbol oanda_symbol=OANDA:${match.oandaSymbol} start_to_quote_ms=${match.elapsedMs}" +
             "\noanda_fresh_chart_timeframes=$timeframes\ntrade_signal=UNVERIFIED\nbroker_execution=UNVERIFIED"
     }
 
-    private fun exactMt5ChartSymbol(boxes: List<OcrBox>, width: Int, height: Int): String? {
+    private fun exactMt5ChartSymbol(
+        boxes: List<OcrBox>, width: Int, height: Int,
+        recognized: (String) -> Boolean = MarketIntelEngine::isAllowedAsset
+    ): String? {
         val header = boxes.filter {
             it.rect.top in (height * 0.155).toInt()..(height * 0.235).toInt() &&
                 it.rect.centerX() < width * 0.52
         }.map { it.text }
-        return FusionExactMt5Switch.observedSymbol(header, MarketIntelEngine::isAllowedAsset)
+        return FusionExactMt5Switch.observedSymbol(header, recognized)
     }
 
     private fun tryStartAutoSwitch(curBase: String, localConfidence: Int, forceLeaveCurrent: Boolean): Boolean {

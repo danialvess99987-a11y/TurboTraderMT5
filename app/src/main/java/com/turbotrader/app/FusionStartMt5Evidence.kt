@@ -5,21 +5,27 @@ internal class FusionStartMt5Evidence(
     private val startedAtMs: Long,
     private val handoffAtMs: Long,
     observations: List<FusionAuditChartObservation>,
-    private val settings: FusionScannerSettings = FusionScannerSettings()
+    private val settings: FusionScannerSettings = FusionScannerSettings(),
+    brokerMapping: Map<String, String> = FusionScreenClassifier.DEFAULT_SYMBOLS.associateWith { it }
 ) {
+    private val baseByBroker = FusionBrokerMapping.unambiguous(brokerMapping)
+        .entries.associate { (base, broker) -> broker to base }
     private val frames = observations.groupBy { it.target.baseSymbol }
 
     data class Match(
         val symbol: String,
+        val oandaSymbol: String,
         val freshTimeframes: Set<String>,
         val elapsedMs: Long
     )
 
     data class Quote(val bid: Double, val ask: Double)
 
+    fun recognizes(symbol: String): Boolean = symbol in baseByBroker
+
     fun match(symbol: String, quote: Quote, capturedAtMs: Long, nowMs: Long): Match? {
-        // Exact common tickers only. Broker aliases need an explicit owner mapping.
-        val asset = frames[symbol] ?: return null
+        val base = baseByBroker[symbol] ?: return null
+        val asset = frames[base] ?: return null
         if (capturedAtMs < handoffAtMs || !FusionCloseEvidence.freshFrame(capturedAtMs, nowMs) ||
             !quote.bid.isFinite() || !quote.ask.isFinite() || quote.bid <= 0 || quote.ask < quote.bid)
             return null
@@ -28,7 +34,7 @@ internal class FusionStartMt5Evidence(
             observation.capturedAtMs in startedAtMs..handoffAtMs &&
                 nowMs - observation.capturedAtMs <= settings.indicatorMaxAgeMs
         }.keys
-        return Match(symbol, fresh, nowMs - startedAtMs)
+        return Match(symbol, base, fresh, nowMs - startedAtMs)
     }
 
     fun expired(nowMs: Long): Boolean =

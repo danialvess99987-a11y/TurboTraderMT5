@@ -44,6 +44,36 @@ class FusionStartMt5EvidenceTest {
         assertNull(handoff.match("XAUUSD", quote, 25_101L, 25_100L))
     }
 
+    @Test fun configuredBrokerTickerUsesOnlyItsOandaAssetAndExactCase() {
+        val aliases = mapOf("XAUUSD" to "XAUUSDm", "USOIL" to "WTI.cash")
+        val brokerMapping = requireNotNull(FusionBrokerMapping.startMapping(aliases))
+        val observations = listOf(
+            frame("XAUUSD", "M15", 10_000L, 1), frame("USOIL", "M5", 10_050L, 2),
+            frame("EURUSD", "M1", 10_100L, 3))
+        val handoff = FusionStartMt5Evidence(9_000L, 10_200L, observations, brokerMapping = brokerMapping)
+        val oil = requireNotNull(handoff.match("WTI.cash", quote, 10_300L, 10_400L))
+        assertEquals("USOIL", oil.oandaSymbol)
+        assertEquals(setOf("M5"), oil.freshTimeframes)
+        assertEquals("WTI.cash", oil.symbol)
+        assertTrue(handoff.recognizes("WTI.cash"))
+        assertFalse(handoff.recognizes("WTI.CASH"))
+        assertNull(handoff.match("XAUUSD", quote, 10_300L, 10_400L))
+        assertNull(handoff.match("XAUUSDM", quote, 10_300L, 10_400L))
+        assertNotNull(handoff.match("EURUSD", quote, 10_300L, 10_400L))
+    }
+
+    @Test fun tickerSettingsRejectCollisionsIncludingSameNameDefaults() {
+        val defaults = requireNotNull(FusionBrokerMapping.startMapping(emptyMap()))
+        assertEquals(FusionScreenClassifier.DEFAULT_SYMBOLS, defaults.keys)
+        assertTrue(defaults.all { (base, broker) -> base == broker })
+        assertNull(FusionBrokerMapping.startMapping(mapOf("XAUUSD" to "EURUSD")))
+        assertNull(FusionBrokerMapping.startMapping(mapOf("XAUUSD" to "gold-m", "XAGUSD" to "gold-m")))
+        assertNull(FusionBrokerMapping.startMapping(mapOf("AUDUSD" to "AUDUSDm")))
+        for (invalid in listOf("", "WTI cash", "OANDA:XAUUSD", "---")) {
+            assertNull(FusionBrokerMapping.startMapping(mapOf("USOIL" to invalid)))
+        }
+    }
+
     @Test fun oldOrAmbiguousFramesStayUnverified() {
         val observations = listOf(frame("XAUUSD", "M15", 1_000L, 1),
             frame("XAUUSD", "M5", 25_005L, 2), frame("XAUUSD", "M5", 25_006L, 3),
