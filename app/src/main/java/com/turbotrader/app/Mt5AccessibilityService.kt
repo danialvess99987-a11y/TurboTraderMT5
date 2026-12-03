@@ -419,7 +419,13 @@ class Mt5AccessibilityService : AccessibilityService() {
             completed = { observations ->
                 if (fromStart && isTradingViewForeground() && observations.isNotEmpty()) {
                     val now = android.os.SystemClock.elapsedRealtime()
-                    startMt5Evidence = FusionStartMt5Evidence(startedAt, now, observations, brokerMapping = startMapping)
+                    val evidence = FusionStartMt5Evidence(startedAt, now, observations, brokerMapping = startMapping)
+                    if (evidence.expired(now)) {
+                        fusionAuditStatus += "\nMT5 tekshiruvi uchun dolzarb OANDA grafigi topilmadi"
+                        fusionAuditReport += "\nmt5_quote=UNVERIFIED reason=NO_FRESH_OANDA_CHART"
+                        return@FusionOandaSourceAuditRunner
+                    }
+                    startMt5Evidence = evidence
                     fusionAuditStatus += "\nMT5 grafikda kotirovka tekshirilmoqda"
                     openMt5ForQuoteCheck()
                 }
@@ -1761,7 +1767,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         val match = handoff.match(symbol, quote, capturedAtMs, now) ?: return
         startMt5Evidence = null
         engineMetrics.record(FusionEngineMetrics.Stage.START_TO_MT5_QUOTE, now - match.elapsedMs, now)
-        val timeframes = match.freshTimeframes.sorted().joinToString(",").ifEmpty { "NONE" }
+        val timeframes = match.freshTimeframes.sorted().joinToString(",")
         fusionAuditStatus += "\nMT5 $symbol Bid/Ask o‘qildi | START → kotirovka ${match.elapsedMs} ms"
         fusionAuditReport += "\nmt5_quote=CHART_OCR symbol=$symbol oanda_symbol=OANDA:${match.oandaSymbol} start_to_quote_ms=${match.elapsedMs}" +
             "\noanda_fresh_chart_timeframes=$timeframes\ntrade_signal=UNVERIFIED\nbroker_execution=UNVERIFIED"
