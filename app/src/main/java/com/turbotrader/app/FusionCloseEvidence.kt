@@ -36,6 +36,16 @@ internal object FusionCloseEvidence {
     }
 
     // A row count is usable only for the same account total and a fully visible list.
+    private val pendingOrder = Regex(
+        """\b(?:BUY|SELL)\s+(?:LIMIT|STOP)(?:\s+LIMIT)?\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun isPendingOrder(text: String) = pendingOrder.containsMatchIn(text)
+
+    fun verificationTimedOut(startedAtMs: Long, nowMs: Long) =
+        startedAtMs >= 0 && nowMs >= startedAtMs && nowMs - startedAtMs >= 10_000L
+
     fun rowPnl(text: String, color: String): Double? {
         val normalized = normalize(text)
         if (normalized == "0.00" || normalized == "0,00") return 0.0
