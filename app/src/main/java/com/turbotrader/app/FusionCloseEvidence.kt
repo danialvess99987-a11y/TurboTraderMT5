@@ -20,7 +20,7 @@ internal object FusionCloseEvidence {
         if (v.startsWith("-") || v.startsWith("+")) return number
         return when(color) { "RED" -> -number; "BLUE" -> number; else -> null }
     }
-    private const val PROFIT_CENTS = 10
+    private const val PROFIT_CENTS = 10L
     const val PROFIT_PER_ORDER_USD = PROFIT_CENTS / 100.0
     const val LOSS_PER_ORDER_USD = 1.00
     fun profitTarget(batch: Int): Double = (PROFIT_CENTS * batch.also { require(it > 0) }) / 100.0

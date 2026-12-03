@@ -234,6 +234,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     private var sourceAudit: FusionOandaSourceAuditRunner? = null
     internal fun isFusionSourceAuditRunning() = sourceAudit != null
     private var startOwnsSourceAudit = false
+    private var startMt5Evidence: FusionStartMt5Evidence? = null
     internal fun isStartPreflightRunning() = sourceAudit != null && startOwnsSourceAudit
 
     internal fun cancelStartPreflight() {
@@ -247,6 +248,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             return false
         }
         if (sourceAudit != null) return false
+        startMt5Evidence = null
         return toggleFusionSourceAudit(openCharts = true, fromStart = true)
     }
 
@@ -294,6 +296,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 captureLease.isCurrent(token) && !isTurboRunning && (!fromStart || isTradingViewForeground())
             }
         }
+        val startedAt = android.os.SystemClock.elapsedRealtime()
         var isolatedRead = false
         val runner = FusionOandaSourceAuditRunner(this,
             FusionScreenClassifier.DEFAULT_SYMBOLS.toList(),
@@ -327,11 +330,29 @@ class Mt5AccessibilityService : AccessibilityService() {
                 startOwnsSourceAudit = false
                 fusionAuditStatus += "\nOCR resursi javobi kutilmoqda"
                 fusionDrainStatus = "OANDA OCR hali Android javobini kutmoqda"
+            },
+            completed = { observations ->
+                if (fromStart && isTradingViewForeground() && observations.isNotEmpty()) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    startMt5Evidence = FusionStartMt5Evidence(startedAt, now, observations)
+                    fusionAuditStatus += "\nMT5 grafikda kotirovka tekshirilmoqda"
+                    openMt5ForQuoteCheck()
+                }
             })
         sourceAudit = runner
         startOwnsSourceAudit = fromStart
         runner.start()
         return true
+    }
+
+    private fun openMt5ForQuoteCheck() {
+        try {
+            val intent = packageManager.getLaunchIntentForPackage("net.metaquotes.metatrader5")
+                ?: throw IllegalStateException()
+            startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: RuntimeException) {
+            fusionAuditStatus += "\nKotirovkani tekshirish uchun MT5 grafikni oching"
+        }
     }
 
     /** Explicit user-triggered observation only; never sends a gesture or order.
@@ -742,7 +763,10 @@ class Mt5AccessibilityService : AccessibilityService() {
             sourceAudit?.onTradingViewUpdated()
         }
     }
-    override fun onInterrupt() { runEpoch.invalidate() }
+    override fun onInterrupt() {
+        startMt5Evidence = null
+        runEpoch.invalidate()
+    }
 
     override fun onDestroy() {
         runEpoch.invalidate()
@@ -764,6 +788,7 @@ class Mt5AccessibilityService : AccessibilityService() {
 
     private suspend fun captureScreen() {
         val frameEpoch = runEpoch.snapshot()
+        val quoteHandoff = startMt5Evidence
         val frameWindow = rootInActiveWindow?.takeIf {
             it.packageName?.toString() == "net.metaquotes.metatrader5"
         }?.windowId
@@ -857,7 +882,13 @@ class Mt5AccessibilityService : AccessibilityService() {
                                                 lastStatusMsg = "MT5 kadri eskirdi yoki oyna/seans o‘zgardi. Yangi kadr kutilmoqda"
                                                 return@publishIfCurrent
                                             }
-                                            analyzeVision(visionText, finalBmp, ow, oh, scale, capturedWithoutOverlay, overlayAtCapture)
+                                            val mt5QuoteFrame = quoteHandoff != null &&
+                                                quoteHandoff === startMt5Evidence && frameWindow != null &&
+                                                active?.windowId == frameWindow &&
+                                                active?.packageName?.toString() == "net.metaquotes.metatrader5"
+                                            analyzeVision(visionText, finalBmp, ow, oh, scale,
+                                                capturedWithoutOverlay, overlayAtCapture,
+                                                lease.startedAtMs.takeIf { mt5QuoteFrame })
                                             val analysisEndedAt = android.os.SystemClock.elapsedRealtime()
                                             engineMetrics.record(FusionEngineMetrics.Stage.LEGACY_ANALYSIS,
                                                 analysisStartedAt, analysisEndedAt)
@@ -1177,7 +1208,10 @@ class Mt5AccessibilityService : AccessibilityService() {
         return Mt5Screen.MT5_OTHER
     }
 
-    private fun analyzeVision(vision: Text, bmp: Bitmap, w: Int, h: Int, scale: Float, wasXRay: Boolean, overlay: Rect) {
+    private fun analyzeVision(
+        vision: Text, bmp: Bitmap, w: Int, h: Int, scale: Float, wasXRay: Boolean,
+        overlay: Rect, mt5QuoteCapturedAt: Long?
+    ) {
         val (pkg, nodes) = collectVisibleNodes(w, h)
 
         val boxes = mutableListOf<OcrBox>()
@@ -1207,6 +1241,13 @@ class Mt5AccessibilityService : AccessibilityService() {
 
         val screen = detectMt5Screen(effectivePkg, nodes, boxes, full, w, h, hasTopBtns, dropSyms.size)
         currentScreen = screen
+        val handoff = startMt5Evidence
+        if (handoff != null && handoff.expired(android.os.SystemClock.elapsedRealtime())) {
+            startMt5Evidence = null
+            engineMetrics.timeout(FusionEngineMetrics.Stage.START_TO_MT5_QUOTE)
+            fusionAuditStatus += "\nMT5 kotirovkasi belgilangan vaqtda tasdiqlanmadi"
+            fusionAuditReport += "\nmt5_quote=UNVERIFIED"
+        }
 
         if (screen == Mt5Screen.OTHER_APP) {
             needXRayNextScan = false
@@ -1461,6 +1502,10 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
         }
 
+        if (mt5QuoteCapturedAt != null && pkg == "net.metaquotes.metatrader5") {
+            reportStartQuote(boxes, sellParts, buyParts, w, h, mt5QuoteCapturedAt)
+        }
+
         val sJoin = sellParts.sortedBy { it.rect.left }.joinToString("") { it.upper.replace("SELL", "") }
         val bJoin = buyParts.sortedBy { it.rect.left }.joinToString("") { it.upper.replace("BUY", "") }
         var bid = parsePrice(sJoin)
@@ -1607,6 +1652,27 @@ class Mt5AccessibilityService : AccessibilityService() {
             lastOpenSignalAction = ""
             lastStatusMsg = sig.reasoning
         }
+    }
+
+    private fun reportStartQuote(
+        boxes: List<OcrBox>, sell: List<OcrBox>, buy: List<OcrBox>,
+        width: Int, height: Int, capturedAtMs: Long
+    ) {
+        val handoff = startMt5Evidence ?: return
+        val header = boxes.filter {
+            it.rect.top in (height * 0.155).toInt()..(height * 0.235).toInt() &&
+                it.rect.centerX() < width * 0.52
+        }.map { it.text }
+        val symbol = FusionExactMt5Switch.observedSymbol(header, MarketIntelEngine::isAllowedAsset) ?: return
+        val quote = FusionStartMt5Evidence.quote(sell.map { it.upper }, buy.map { it.upper }) ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val match = handoff.match(symbol, quote, capturedAtMs, now) ?: return
+        startMt5Evidence = null
+        engineMetrics.record(FusionEngineMetrics.Stage.START_TO_MT5_QUOTE, now - match.elapsedMs, now)
+        val timeframes = match.freshTimeframes.sorted().joinToString(",").ifEmpty { "NONE" }
+        fusionAuditStatus += "\nMT5 $symbol Bid/Ask o‘qildi | START → kotirovka ${match.elapsedMs} ms"
+        fusionAuditReport += "\nmt5_quote=SCREEN_VERIFIED symbol=$symbol start_to_quote_ms=${match.elapsedMs}" +
+            "\noanda_fresh_chart_timeframes=$timeframes\nbroker_execution=UNVERIFIED"
     }
 
     private fun tryStartAutoSwitch(curBase: String, localConfidence: Int, forceLeaveCurrent: Boolean): Boolean {

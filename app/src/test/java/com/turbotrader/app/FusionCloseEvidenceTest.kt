@@ -85,6 +85,11 @@ class FusionCloseEvidenceTest {
         assertNull(FusionCloseEvidence.closeReason(-2.99,count))
         assertNull(FusionCloseEvidence.positionCount(-3.0,listOf(-1.0,-1.0),true))
         assertNull(FusionCloseEvidence.positionCount(-3.0,listOf(-1.0,-2.0),false))
+        for (n in 1..5) {
+            val confirmed = FusionCloseEvidence.positionCount(0.0,List(n) { 0.0 },true)!!
+            assertEquals(n * 0.10, FusionCloseEvidence.profitTarget(confirmed),1e-12)
+            assertEquals(n.toDouble(), FusionCloseEvidence.lossTarget(confirmed),0.0)
+        }
         assertNull(FusionCloseEvidence.closeReason(-5.0,0))
     }
     @Test fun closeNavigationRequiresAnExactLabel() {

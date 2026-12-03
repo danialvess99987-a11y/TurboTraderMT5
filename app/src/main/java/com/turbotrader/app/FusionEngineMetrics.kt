@@ -9,7 +9,7 @@ internal class FusionEngineMetrics(private val capacity: Int = 64) {
 
     enum class Stage {
         LEGACY_SCREENSHOT_CALLBACK, LEGACY_OCR_CALLBACK, LEGACY_ANALYSIS,
-        LEGACY_TOTAL, DIAGNOSTIC_TOTAL, DIAGNOSTIC_DRAIN
+        LEGACY_TOTAL, DIAGNOSTIC_TOTAL, DIAGNOSTIC_DRAIN, START_TO_MT5_QUOTE
     }
     data class Stats(val samples: Int, val p50Ms: Long?, val p95Ms: Long?,
                      val maxMs: Long?, val timeouts: Long)

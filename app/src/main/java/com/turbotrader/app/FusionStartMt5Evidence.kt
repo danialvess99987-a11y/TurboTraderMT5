@@ -1,0 +1,57 @@
+package com.turbotrader.app
+
+/** Read-only handoff. Times are monotonic capture times from the same Android service. */
+internal class FusionStartMt5Evidence(
+    private val startedAtMs: Long,
+    private val handoffAtMs: Long,
+    observations: List<FusionAuditChartObservation>,
+    private val settings: FusionScannerSettings = FusionScannerSettings()
+) {
+    private val frames = observations.groupBy { it.target.baseSymbol }
+
+    data class Match(
+        val symbol: String,
+        val quote: Quote,
+        val freshTimeframes: Set<String>,
+        val elapsedMs: Long
+    )
+
+    data class Quote(val bid: Double, val ask: Double)
+
+    fun match(symbol: String, quote: Quote, capturedAtMs: Long, nowMs: Long): Match? {
+        // Exact common tickers only. Broker aliases need an explicit owner mapping.
+        val asset = frames[symbol] ?: return null
+        if (capturedAtMs < handoffAtMs || !FusionCloseEvidence.freshFrame(capturedAtMs, nowMs) ||
+            !quote.bid.isFinite() || !quote.ask.isFinite() || quote.bid <= 0 || quote.ask < quote.bid)
+            return null
+        val fresh = asset.groupBy { it.target.timeframe }.filterValues {
+            val observation = it.singleOrNull() ?: return@filterValues false
+            observation.capturedAtMs in startedAtMs..handoffAtMs &&
+                nowMs - observation.capturedAtMs <= settings.indicatorMaxAgeMs
+        }.keys
+        return Match(symbol, quote, fresh, nowMs - startedAtMs)
+    }
+
+    fun expired(nowMs: Long): Boolean =
+        nowMs < handoffAtMs || nowMs - handoffAtMs > settings.indicatorMaxAgeMs
+
+    companion object {
+        private val price = Regex("""\d+(?:[.,]\d+)?""")
+
+        /** Accept one explicit price per labeled side. Never fill a missing bid or ask. */
+        fun quote(sellLines: List<String>, buyLines: List<String>): Quote? {
+            val bid = sidePrice("SELL", sellLines) ?: return null
+            val ask = sidePrice("BUY", buyLines) ?: return null
+            return Quote(bid, ask).takeIf { ask >= bid }
+        }
+
+        private fun sidePrice(side: String, lines: List<String>): Double? {
+            val labels = lines.map(String::trim)
+            val label = labels.singleOrNull { it == side || it.startsWith("$side ") } ?: return null
+            val rawPrice = if (label == side) labels.singleOrNull { it != side }
+                else label.removePrefix(side).trim().takeIf { labels.size == 1 }
+            return rawPrice?.takeIf(price::matches)?.replace(',', '.')?.toDoubleOrNull()
+                ?.takeIf { it.isFinite() && it > 0 }
+        }
+    }
+}

@@ -17,7 +17,8 @@ internal class FusionOandaSourceAuditRunner(
     private val finished: () -> Unit,
     private val chartProbe: ((FusionScanTarget,FusionState,(FusionAuditChartObservation?)->Unit)->Unit)? = null,
     private val reportDetails: (String)->Unit = {},
-    private val quarantined: () -> Unit = {}
+    private val quarantined: () -> Unit = {},
+    private val completed: (List<FusionAuditChartObservation>) -> Unit = {}
 ) {
     private val handler=Handler(Looper.getMainLooper())
     private val audit=FusionOandaSourceAudit(symbols)
@@ -115,7 +116,12 @@ internal class FusionOandaSourceAuditRunner(
         if (chartProbe != null) frames.markRemaining(symbol,"grafik/qidiruv dalili yetarli emas")
         report(summary())
         publish("ASSET_RECORDED")
-        if (audit.complete) { cancel("Audit yakunlandi; OCR natijasi savdo signali emas"); return }
+        if (audit.complete) {
+            val observations = frames.observations()
+            cancel("OANDA audit yakunlandi")
+            completed(observations)
+            return
+        }
         phase=if (chartProbe != null) Phase.NAVIGATE else Phase.ENTER
         since=now; actionAt=0L; scrollCount=0
         scroll.reset(); lastReason=""
