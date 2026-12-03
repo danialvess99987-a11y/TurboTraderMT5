@@ -244,6 +244,10 @@ class Mt5AccessibilityService : AccessibilityService() {
     private var startLaunch: Job? = null
     private var startOwnsSourceAudit = false
     private var startMt5Evidence: FusionStartMt5Evidence? = null
+    private val startMt5Navigation = FusionNavigationBrain()
+    private val startMt5Navigator by lazy { FusionSemanticNavigationExecutor(this, startMt5Navigation) }
+    private enum class StartSymbolStep { CHART, DROPDOWN, VERIFY_CHART }
+    private var startSymbolStep = StartSymbolStep.CHART
     internal fun isStartPreflightRunning() = startLaunch != null || startOwnsSourceAudit || startMt5Evidence != null
 
     internal fun cancelStartPreflight() {
@@ -255,6 +259,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         if (startOwnsSourceAudit) sourceAudit?.cancel("START tahlili to‘xtatildi")
         if (startMt5Evidence != null) {
             startMt5Evidence = null
+            startMt5Navigation.cancel()
             fusionAuditStatus += "\nSTART kotirovka tekshiruvi to‘xtatildi"
         }
     }
@@ -316,7 +321,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 }
                 captureLease.endDiagnosticMode()
                 startLaunch = null
-                toggleFusionSourceAudit(openCharts = true, startRequestedAt = startedAt)
+                beginFusionSourceAudit(openCharts = true, startRequestedAt = startedAt)
             } finally {
                 if (startLaunch === coroutineContext[Job]) startLaunch = null
             }
@@ -328,7 +333,12 @@ class Mt5AccessibilityService : AccessibilityService() {
         rootInActiveWindow?.packageName?.toString() == FusionStartRouting.TRADING_VIEW
 
     /** Explicit X8 search-result audit, separate from indicator/trade pipeline. */
-    internal fun toggleFusionSourceAudit(openCharts: Boolean = false, startRequestedAt: Long? = null): Boolean {
+    internal fun toggleFusionSourceAudit(openCharts: Boolean = false): Boolean =
+        beginFusionSourceAudit(openCharts)
+
+    private fun beginFusionSourceAudit(
+        openCharts: Boolean, startRequestedAt: Long? = null, refreshSymbol: String? = null
+    ): Boolean {
         val fromStart = startRequestedAt != null
         if (Looper.myLooper() != Looper.getMainLooper()) return false
         sourceAudit?.let { it.cancel("foydalanuvchi to'xtatdi"); return true }
@@ -383,7 +393,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         val startedAt = startRequestedAt ?: android.os.SystemClock.elapsedRealtime()
         var isolatedRead = false
         val runner = FusionOandaSourceAuditRunner(this,
-            FusionScreenClassifier.DEFAULT_SYMBOLS.toList(),
+            refreshSymbol?.let(::listOf) ?: FusionScreenClassifier.DEFAULT_SYMBOLS.toList(),
             stateProvider = { fusionObserver.refreshForeground(); fusionObserver.latest },
             authorized = { captureLease.isCurrent(token) && !isTurboRunning && (!fromStart || isTradingViewForeground()) },
             report = { fusionAuditStatus = if (fromStart) "OANDA START — kuzatuv\n$it" else it },
@@ -417,16 +427,28 @@ class Mt5AccessibilityService : AccessibilityService() {
                 fusionDrainStatus = "OANDA OCR hali Android javobini kutmoqda"
             },
             completed = { observations ->
-                if (fromStart && isTradingViewForeground() && observations.isNotEmpty()) {
+                if (fromStart && isTradingViewForeground()) {
                     val now = android.os.SystemClock.elapsedRealtime()
-                    val evidence = FusionStartMt5Evidence(startedAt, now, observations, brokerMapping = startMapping)
-                    if (evidence.expired(now)) {
-                        fusionAuditStatus += "\nMT5 tekshiruvi uchun dolzarb OANDA grafigi topilmadi"
-                        fusionAuditReport += "\nmt5_quote=UNVERIFIED reason=NO_FRESH_OANDA_CHART"
+                    val collected = FusionOandaSignals.rankForRefresh(observations, startMapping, now).firstOrNull()
+                    val signal = FusionOandaSignals.rank(observations, startMapping, now)
+                        .firstOrNull { it.baseSymbol == collected?.baseSymbol }
+                    if (signal == null && collected != null && refreshSymbol == null) {
+                        if (beginFusionSourceAudit(true, startedAt, collected.baseSymbol)) {
+                            fusionAuditStatus += "\n${collected.baseSymbol}: tanlangan grafik qayta o‘qilmoqda"
+                        }
                         return@FusionOandaSourceAuditRunner
                     }
-                    startMt5Evidence = evidence
-                    fusionAuditStatus += "\nMT5 grafikda kotirovka tekshirilmoqda"
+                    if (signal == null) {
+                        fusionAuditStatus += "\nM1/M5/M15 bo‘yicha mos va dolzarb OANDA signali topilmadi"
+                        fusionAuditReport += "\ntrade_signal=UNVERIFIED"
+                        return@FusionOandaSourceAuditRunner
+                    }
+                    startMt5Evidence = FusionStartMt5Evidence(startedAt, now, observations,
+                        brokerMapping = startMapping, signal = signal)
+                    startSymbolStep = StartSymbolStep.CHART
+                    startMt5Navigation.request(FusionNavigationGoal.MT5_CHART)
+                    fusionAuditStatus += "\nOANDA ${signal.baseSymbol} ${signal.side} | MT5 ${signal.brokerSymbol} tekshirilmoqda"
+                    fusionAuditReport += "\noanda_setup=${signal.side} symbol=${signal.baseSymbol} score=${signal.trendScore}"
                     openMt5ForQuoteCheck()
                 }
             })
@@ -439,6 +461,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     private fun expireStartMt5Evidence(nowMs: Long) {
         if (startMt5Evidence?.expired(nowMs) != true) return
         startMt5Evidence = null
+        startMt5Navigation.cancel()
         engineMetrics.timeout(FusionEngineMetrics.Stage.START_TO_MT5_QUOTE)
         fusionAuditStatus += "\nMT5 kotirovkasi belgilangan vaqtda tasdiqlanmadi"
         fusionAuditReport += "\nmt5_quote=UNVERIFIED"
@@ -451,6 +474,20 @@ class Mt5AccessibilityService : AccessibilityService() {
             startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: RuntimeException) {
             fusionAuditStatus += "\nKotirovkani tekshirish uchun MT5 grafikni oching"
+        }
+    }
+
+    private fun advanceStartMt5Navigation() {
+        if (startMt5Navigation.activeGoal == null) return
+        if (rootInActiveWindow?.packageName?.toString() != "net.metaquotes.metatrader5") return
+        fusionObserver.refreshForeground()
+        val state = fusionObserver.latest ?: return
+        val decision = startMt5Navigation.next(state, android.os.SystemClock.elapsedRealtime())
+        if (decision.status == FusionNavigationStatus.BLOCKED ||
+            decision.command?.let { startMt5Navigator.dispatch(it, state) !=
+                FusionSemanticNavigationExecutor.Outcome.SENT } == true) {
+            startMt5Navigation.cancel()
+            fusionAuditStatus += "\nMT5 grafik yorlig‘i tasdiqlanmadi"
         }
     }
 
@@ -888,6 +925,7 @@ class Mt5AccessibilityService : AccessibilityService() {
 
     private suspend fun captureScreen() {
         if (startLaunch != null) return
+        if (startMt5Evidence != null) advanceStartMt5Navigation()
         val frameEpoch = runEpoch.snapshot()
         val quoteHandoff = startMt5Evidence
         val frameWindow = rootInActiveWindow?.takeIf {
@@ -991,7 +1029,8 @@ class Mt5AccessibilityService : AccessibilityService() {
                                                 active?.packageName?.toString() == "net.metaquotes.metatrader5"
                                             analyzeVision(visionText, finalBmp, ow, oh, scale,
                                                 capturedWithoutOverlay, overlayAtCapture,
-                                                requestedAt.takeIf { mt5QuoteFrame })
+                                                requestedAt.takeIf { mt5QuoteFrame },
+                                                frameWindow.takeIf { mt5QuoteFrame })
                                             val analysisEndedAt = android.os.SystemClock.elapsedRealtime()
                                             engineMetrics.record(FusionEngineMetrics.Stage.LEGACY_ANALYSIS,
                                                 analysisStartedAt, analysisEndedAt)
@@ -1313,7 +1352,7 @@ class Mt5AccessibilityService : AccessibilityService() {
 
     private fun analyzeVision(
         vision: Text, bmp: Bitmap, w: Int, h: Int, scale: Float, wasXRay: Boolean,
-        overlay: Rect, mt5QuoteCapturedAt: Long?
+        overlay: Rect, mt5QuoteCapturedAt: Long?, mt5QuoteWindow: Int?
     ) {
         val (pkg, nodes) = collectVisibleNodes(w, h)
 
@@ -1344,7 +1383,9 @@ class Mt5AccessibilityService : AccessibilityService() {
 
         val screen = detectMt5Screen(effectivePkg, nodes, boxes, full, w, h, hasTopBtns, dropSyms.size)
         currentScreen = screen
-
+        if (mt5QuoteCapturedAt != null && mt5QuoteWindow != null && isMetaTraderPkg(pkg)) {
+            advanceStartSymbolSelection(screen, nodes, boxes, w, h, mt5QuoteWindow)
+        }
 
         if (screen == Mt5Screen.OTHER_APP) {
             needXRayNextScan = false
@@ -1766,23 +1807,74 @@ class Mt5AccessibilityService : AccessibilityService() {
         val quote = FusionStartMt5Evidence.quote(sell.map { it.upper }, buy.map { it.upper }) ?: return
         val match = handoff.match(symbol, quote, capturedAtMs, now) ?: return
         startMt5Evidence = null
+        startMt5Navigation.cancel()
         engineMetrics.record(FusionEngineMetrics.Stage.START_TO_MT5_QUOTE, now - match.elapsedMs, now)
         val timeframes = match.freshTimeframes.sorted().joinToString(",")
         fusionAuditStatus += "\nMT5 $symbol Bid/Ask o‘qildi | START → kotirovka ${match.elapsedMs} ms"
+        handoff.signal?.spreadToAtr(quote)?.let { ratio ->
+            fusionAuditReport += "\nmt5_spread_to_oanda_atr_m5=$ratio"
+        }
         fusionAuditReport += "\nmt5_quote=CHART_OCR symbol=$symbol oanda_symbol=OANDA:${match.oandaSymbol} start_to_quote_ms=${match.elapsedMs}" +
-            "\noanda_fresh_chart_timeframes=$timeframes\ntrade_signal=UNVERIFIED\nbroker_execution=UNVERIFIED"
+            "\noanda_fresh_chart_timeframes=$timeframes\nbroker_execution=NOT_SENT"
+    }
+
+    private fun advanceStartSymbolSelection(
+        screen: Mt5Screen, nodes: List<NodeInfo>, boxes: List<OcrBox>, w: Int, h: Int, windowId: Int
+    ) {
+        val evidence = startMt5Evidence ?: return
+        val target = evidence.signal?.brokerSymbol ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (evidence.expired(now) || isTurboRunning || startMt5Navigation.activeGoal != null) return
+        when (startSymbolStep) {
+            StartSymbolStep.CHART -> {
+                if (screen != Mt5Screen.CHART) return
+                val current = exactMt5ChartSymbol(boxes, w, h) {
+                    evidence.recognizes(it) || MarketIntelEngine.isAllowedAsset(it)
+                } ?: return
+                if (current == target) return
+                val header = boxes.singleOrNull { box ->
+                    isMt5ChartHeader(box, w, h) &&
+                        FusionExactMt5Switch.observedSymbol(listOf(box.text)) { it == current } == current
+                } ?: return
+                if (dispatchStartNavigationTap(header.rect, windowId)) {
+                    startSymbolStep = StartSymbolStep.DROPDOWN
+                }
+            }
+            StartSymbolStep.DROPDOWN -> {
+                if (screen != Mt5Screen.SYMBOL_MENU) return
+                val rows = collectDropdownSymbols(nodes, boxes, w, h, exactLabels = true)
+                val row = FusionMt5RowGeometry.select(target, rows, { it.text }, {
+                    FusionScreenRect(it.rect.left, it.rect.top, it.rect.right, it.rect.bottom)
+                }) ?: return
+                if (dispatchStartNavigationTap(row.rect, windowId)) {
+                    startSymbolStep = StartSymbolStep.VERIFY_CHART
+                }
+            }
+            StartSymbolStep.VERIFY_CHART -> Unit
+        }
+    }
+
+    private fun dispatchStartNavigationTap(rect: Rect, windowId: Int): Boolean {
+        val root = rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != "net.metaquotes.metatrader5" || root.windowId != windowId ||
+            rect.isEmpty || !overlayAllowsTouch(rect.centerX(), rect.centerY())) return false
+        val path = Path().apply { moveTo(rect.exactCenterX(), rect.exactCenterY()) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L)).build()
+        return dispatchGesture(gesture, null, null)
     }
 
     private fun exactMt5ChartSymbol(
         boxes: List<OcrBox>, width: Int, height: Int,
         recognized: (String) -> Boolean = MarketIntelEngine::isAllowedAsset
     ): String? {
-        val header = boxes.filter {
-            it.rect.top in (height * 0.155).toInt()..(height * 0.235).toInt() &&
-                it.rect.centerX() < width * 0.52
-        }.map { it.text }
+        val header = boxes.filter { isMt5ChartHeader(it, width, height) }.map { it.text }
         return FusionExactMt5Switch.observedSymbol(header, recognized)
     }
+
+    private fun isMt5ChartHeader(box: OcrBox, width: Int, height: Int): Boolean =
+        box.rect.top in (height * 0.155).toInt()..(height * 0.235).toInt() &&
+            box.rect.centerX() < width * 0.52
 
     private fun tryStartAutoSwitch(curBase: String, localConfidence: Int, forceLeaveCurrent: Boolean): Boolean {
         val now = System.currentTimeMillis()
