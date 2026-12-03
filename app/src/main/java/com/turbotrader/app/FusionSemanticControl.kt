@@ -47,6 +47,10 @@ internal object FusionSemanticControl {
         FusionNavigationAction.OPEN_POSITIONS_TAB to setOf(
             "positions", "open positions", "позиции", "pozitsiyalar"
         ),
+        FusionNavigationAction.DISMISS_TV_AD to setOf(
+            "skip ad", "close ad", "skip advertisement", "close advertisement",
+            "пропустить рекламу", "закрыть рекламу", "reklamani yopish"
+        ),
         FusionNavigationAction.NAVIGATE_UP to setOf(
             "navigate up", "back", "назад", "orqaga"
         )
@@ -59,6 +63,7 @@ internal object FusionSemanticControl {
         FusionNavigationAction.OPEN_CHART_TAB to setOf("tab chart", "nav chart"),
         FusionNavigationAction.OPEN_QUOTES_TAB to setOf("tab quotes", "nav quotes"),
         FusionNavigationAction.OPEN_POSITIONS_TAB to setOf("tab trade", "nav trade"),
+        FusionNavigationAction.DISMISS_TV_AD to emptySet(),
         FusionNavigationAction.NAVIGATE_UP to setOf("nav back", "navigate up")
     )
 

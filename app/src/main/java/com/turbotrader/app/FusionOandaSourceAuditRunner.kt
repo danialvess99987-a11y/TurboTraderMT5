@@ -18,6 +18,7 @@ internal class FusionOandaSourceAuditRunner(
     private val chartProbe: ((FusionScanTarget,FusionState,(FusionAuditChartObservation?)->Unit)->Unit)? = null,
     private val reportDetails: (String)->Unit = {},
     private val quarantined: () -> Unit = {},
+    private val recoverAds: Boolean = false,
     private val completed: (List<FusionAuditChartObservation>) -> Unit = {}
 ) {
     private val handler=Handler(Looper.getMainLooper())
@@ -40,6 +41,7 @@ internal class FusionOandaSourceAuditRunner(
     private var readSequence=0L
     private var released=false
     private var lastReason=""
+    private var adDismissedAt: Long? = null
     private var wakeQueued = false
     private val metrics = FusionEngineMetrics()
     private var unverifiedReads = 0
@@ -148,9 +150,33 @@ internal class FusionOandaSourceAuditRunner(
         val state=stateProvider()
         val now=SystemClock.elapsedRealtime()
         if (state != null && state.confirmed &&
-            (state.reading.app != FusionApp.TRADING_VIEW ||
-                state.reading.screen in setOf(FusionScreen.AD_DIALOG,FusionScreen.ORDER_TICKET))) {
-            cancel("TradingView oynasi o'zgardi"); return
+            (state.reading.app != FusionApp.TRADING_VIEW || state.reading.screen == FusionScreen.ORDER_TICKET)) {
+            cancel("TradingView oynasi o‘zgardi")
+            return
+        }
+        val dismissedAt = adDismissedAt
+        if (dismissedAt != null) {
+            if (now - dismissedAt >= 5_000L) {
+                cancel("Reklama yopilgani tasdiqlanmadi")
+                return
+            }
+            if (state?.confirmed != true || state.streakStartedAtMs <= dismissedAt ||
+                state.reading.screen !in setOf(FusionScreen.CHART, FusionScreen.WATCHLIST, FusionScreen.SYMBOL_SEARCH)) return
+            adDismissedAt = null
+            phase = Phase.NAVIGATE
+            since = now
+            actionAt = 0L
+            scrollCount = 0
+            scroll.reset()
+        } else if (state?.confirmed == true && state.reading.screen == FusionScreen.AD_DIALOG) {
+            if (!recoverAds || !navigator.dismissTradingViewAd(state, now)) {
+                cancel("Reklamani yopish tugmasi tasdiqlanmadi")
+                return
+            }
+            adDismissedAt = now
+            nav.cancel()
+            report(summary()+"\nReklama yopilgani tekshirilmoqda")
+            return
         }
         val freshSearch=state != null && state.confirmed &&
             state.reading.app==FusionApp.TRADING_VIEW &&
