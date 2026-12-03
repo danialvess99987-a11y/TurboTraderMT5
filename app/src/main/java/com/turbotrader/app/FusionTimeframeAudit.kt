@@ -22,6 +22,8 @@ internal class FusionTimeframeAudit(symbols: List<String>) {
         ages[target]=now-observation.capturedAtMs
         return true
     }
+    fun observations(): List<FusionAuditChartObservation> = observations.values.toList()
+
     fun next(symbol: String): FusionScanTarget? =
         if (symbol !in assets) null else intervals.map { FusionScanTarget(symbol,it) }
             .firstOrNull { it !in records }

@@ -14,8 +14,10 @@ internal object FusionExactMt5Switch {
      */
     fun confirmed(expected: String, labels: List<String>, recognized: (String) -> Boolean): Boolean {
         if (expected.isBlank()) return false
-        val observed = labels.mapNotNull { header.matchEntire(it.trim())?.groupValues?.get(1) }
-            .filter { it == expected || recognized(it) }.distinct()
-        return observed.singleOrNull() == expected
+        return observedSymbol(labels) { it == expected || recognized(it) } == expected
     }
+
+    fun observedSymbol(labels: List<String>, recognized: (String) -> Boolean): String? =
+        labels.mapNotNull { header.matchEntire(it.trim())?.groupValues?.get(1) }
+            .filter(recognized).distinct().singleOrNull()
 }

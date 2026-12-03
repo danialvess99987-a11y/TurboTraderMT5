@@ -1,0 +1,57 @@
+package com.turbotrader.app
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class FusionStartMt5EvidenceTest {
+    private val quote = FusionStartMt5Evidence.Quote(2321.12, 2321.15)
+
+    private fun frame(symbol: String, interval: String, time: Long, id: Long) =
+        FusionAuditChartObservation(FusionScanTarget(symbol, interval), id, time, emptyList())
+
+    @Test fun bothSidesRequireUniqueExplicitPrice() {
+        assertEquals(quote, FusionStartMt5Evidence.quote(
+            listOf("SELL", "2321.12"), listOf("BUY 2321.15")))
+        assertNull(FusionStartMt5Evidence.quote(listOf("SELL 2321.12"), listOf("BUY")))
+        assertNull(FusionStartMt5Evidence.quote(listOf("2321.12"), listOf("BUY 2321.15")))
+        assertNull(FusionStartMt5Evidence.quote(listOf("SELL", "2321.12", "2321.13"), listOf("BUY 2321.15")))
+        assertNull(FusionStartMt5Evidence.quote(listOf("SELL 2321.16"), listOf("BUY 2321.15")))
+        assertNull(FusionStartMt5Evidence.quote(listOf("SELL 0"), listOf("BUY 2321.15")))
+        assertNull(FusionStartMt5Evidence.quote(listOf("SELL 97,123"), listOf("BUY 97,125")))
+        assertNull(FusionStartMt5Evidence.quote(listOf("SELL 2321.1"), listOf("BUY 2321.15")))
+        assertNull(FusionStartMt5Evidence.quote(listOf("SELL 2321"), listOf("BUY 2322")))
+    }
+
+    @Test fun matchesExactChartAndKeepsEightAssetTimeframesSeparate() {
+        val symbols = listOf("BTCUSD", "ETHBTC", "XAUUSD", "USOIL", "XAGUSD", "EURUSD", "USDJPY", "GBPUSD")
+        val observations = symbols.flatMapIndexed { index, symbol ->
+            listOf("M15", "M5", "M1").mapIndexed { interval, name ->
+                val id = index * 3L + interval + 1
+                frame(symbol, name, 10_000L + id, id)
+            }
+        }
+        val handoff = FusionStartMt5Evidence(9_000L, 25_000L, observations)
+        for (symbol in symbols) {
+            val match = requireNotNull(handoff.match(symbol, quote, 25_100L, 25_300L))
+            assertEquals(symbol, match.symbol)
+            assertEquals(setOf("M1", "M5", "M15"), match.freshTimeframes)
+            assertEquals(16_300L, match.elapsedMs)
+        }
+        assertNull(handoff.match("XAUUSDm", quote, 25_100L, 25_300L))
+        assertNull(handoff.match("xauusd", quote, 25_100L, 25_300L))
+        assertNull(handoff.match("XAUUSD", quote, 24_999L, 25_300L))
+        assertNull(handoff.match("XAUUSD", quote, 25_000L, 27_001L))
+        assertNull(handoff.match("XAUUSD", quote, 25_101L, 25_100L))
+    }
+
+    @Test fun oldOrAmbiguousFramesStayUnverified() {
+        val observations = listOf(frame("XAUUSD", "M15", 1_000L, 1),
+            frame("XAUUSD", "M5", 25_005L, 2), frame("XAUUSD", "M5", 25_006L, 3),
+            frame("XAUUSD", "M1", 25_010L, 4))
+        val handoff = FusionStartMt5Evidence(0L, 26_000L, observations)
+        val match = requireNotNull(handoff.match("XAUUSD", quote, 26_100L, 26_200L))
+        assertEquals(setOf("M1"), match.freshTimeframes)
+        assertFalse(handoff.expired(51_000L))
+        assertTrue(handoff.expired(51_001L))
+    }
+}
