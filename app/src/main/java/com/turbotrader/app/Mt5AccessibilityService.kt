@@ -82,8 +82,8 @@ class Mt5AccessibilityService : AccessibilityService() {
         @Volatile var fusionDrainStatus = ""
             private set
 
-        fun totalTargetTp() = FusionCloseEvidence.profitTarget(sessionOrders)
-        fun totalTargetSl() = FusionCloseEvidence.lossTarget(sessionOrders)
+        @Volatile var verifiedPositionCount: Int? = null
+            private set
     }
 
     private enum class Mt5Screen {
@@ -721,6 +721,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         val lease = captureLease.begin(android.os.SystemClock.elapsedRealtime()) ?: return
 
         if (!isTurboRunning) {
+            verifiedPositionCount = null
             if (closeStage != CloseStage.IDLE) resetClose()
             if (switchStage != SwitchStage.IDLE) resetSwitch()
         }
@@ -1181,10 +1182,15 @@ class Mt5AccessibilityService : AccessibilityService() {
         if (isTurboRunning && autoCloseEnabled &&
             rootInActiveWindow?.packageName?.toString()=="net.metaquotes.metatrader5" &&
             (screen==Mt5Screen.CHART || screen==Mt5Screen.TRADE)) {
-            val riskPnl=if (screen==Mt5Screen.TRADE)
+            val riskPnl = if (screen == Mt5Screen.TRADE)
                 readVerifiedTradePnl(bmp,scale,nodes,boxes,emptyList(),h)
             else readSignedChartBadge(nodes,boxes,w,h)
-            val reason = FusionCloseEvidence.closeReason(riskPnl,sessionOrders)
+            val count = if (screen == Mt5Screen.TRADE)
+                verifiedTradeCount(bmp,scale,boxes,w,h,riskPnl) else null
+            verifiedPositionCount = count
+            // Chart PnL can request Trade inspection at the earliest possible threshold.
+            // It cannot authorize a close or establish the current position count.
+            val reason = FusionCloseEvidence.closeReason(riskPnl,count ?: if (screen == Mt5Screen.CHART) 1 else 0)
             if (riskPnl != null && reason != null) {
                 resetSwitch()
                 startClose(reason,riskPnl,if (screen==Mt5Screen.TRADE)
@@ -1296,12 +1302,11 @@ class Mt5AccessibilityService : AccessibilityService() {
             liveFloatingPnl = verifiedPnl?.let { fmtUsd(it) } ?: ""
 
             val nPos = positions.size.coerceAtLeast(1)
-            val reqTp = totalTargetTp()
-            val reqSl = totalTargetSl()
+            val riskCount = verifiedPositionCount
 
             val equity = readRightValueByLabel(nodes, listOf("СРЕДСТВА", "EQUITY"), w, h)
             screenInsightLine = if (hasOpenPos) {
-                "Ochiq: ${nPos} ta (TP:+${fmt2(reqTp)}$ SL:-${fmt2(reqSl)}$)" + (equity?.let { " | ${fmt2(it)}$" } ?: "")
+                "Ko‘rinadigan pozitsiyalar: $nPos" + (equity?.let { " | ${fmt2(it)}$" } ?: "")
             } else {
                 "Ochiq bitim yo‘q | Balans: ${fmt2(knownAccountBalance)}$"
             }
@@ -1313,7 +1318,8 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
 
             lastStatusMsg = if (!hasOpenPos) "Ochiq bitim yo‘q — Чарты ga o‘ting"
-            else "${nPos} ta bitim (${liveFloatingPnl}) | Maqsad: +${fmt2(reqTp)}$ / -${fmt2(reqSl)}$"
+            else if (riskCount == null) "MT5 pozitsiyalar soni tasdiqlanmadi. TP/SL uchun Trade ro‘yxatini tekshiring."
+            else "$riskCount ta pozitsiya ($liveFloatingPnl) | TP +${fmt2(FusionCloseEvidence.profitTarget(riskCount))}$ / SL −${fmt2(FusionCloseEvidence.lossTarget(riskCount))}$"
             return
         }
 
@@ -1352,8 +1358,6 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
 
         val effCount = activeOrderCount.coerceAtLeast(1)
-        val reqTotalTp = totalTargetTp()
-        val reqTotalSl = totalTargetSl()
 
         var sellRect: Rect? = null
         var buyRect: Rect? = null
@@ -1438,7 +1442,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         if (waitUntilPositionsClosed && lockedNow) {
             openSignalStreak = 0
             val pnlTxt = totalChartPnl?.let { " (${fmtUsd(it)})" } ?: ""
-            lastStatusMsg = "${effCount} ta bitim$pnlTxt | Maqsad: +${fmt2(reqTotalTp)}$ / -${fmt2(reqTotalSl)}$"
+            lastStatusMsg = "${effCount} ta bitim$pnlTxt | TP/SL MT5 Trade orqali tekshiriladi"
             return
         }
 
@@ -1894,7 +1898,13 @@ class Mt5AccessibilityService : AccessibilityService() {
                     lastStatusMsg = "SL/TP: umumiy USD PnL o'qilmadi! Qo'lda tekshiring"
                     return
                 }
-                val verifiedReason = FusionCloseEvidence.closeReason(realPnl,sessionOrders)
+                val verifiedCount = verifiedTradeCount(bmp,scale,boxes,w,h,realPnl)
+                verifiedPositionCount = verifiedCount
+                if (verifiedCount == null) {
+                    lastStatusMsg = "TP/SL: MT5 pozitsiyalarining to‘liq soni tasdiqlanmadi"
+                    return
+                }
+                val verifiedReason = FusionCloseEvidence.closeReason(realPnl,verifiedCount)
                 if (verifiedReason == null) {
                     lastStatusMsg = "MT5 Trade jami natijasi yopish chegarasiga yetmagan"
                     resetClose()
@@ -2052,6 +2062,45 @@ class Mt5AccessibilityService : AccessibilityService() {
             FusionLocatedText(it.text,FusionScreenRect(it.rect.left,it.rect.top,it.rect.right,it.rect.bottom))
         },w,h) ?: return false
         return runEpoch.allows(closeEpoch) && autoCloseEnabled && tap((bounds.left+bounds.right)/2f,(bounds.top+bounds.bottom)/2f)
+    }
+
+    private fun verifiedTradeCount(
+        bmp: Bitmap, scale: Float, boxes: List<OcrBox>, width: Int, height: Int, total: Double?
+    ): Int? {
+        if (total == null) return null
+        val heading = boxes.singleOrNull { FusionCloseEvidence.isPositionsTitle(it.text) } ?: return null
+        val footer = height * 0.84
+        val rows = boxes.filter { posRowRegex.containsMatchIn(it.text) }
+        if (rows.any { it.rect.top < heading.rect.bottom || it.rect.bottom >= footer ||
+                it.rect.centerX() >= width * 0.65 }) return null
+
+        val root = rootInActiveWindow ?: return null
+        if (root.packageName?.toString() != "net.metaquotes.metatrader5") return null
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty()) {
+            if (++visited > 280) return null
+            val node = queue.removeFirst()
+            if (!node.isVisibleToUser) continue
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            if (node.isScrollable && bounds.top < footer &&
+                bounds.bottom > heading.rect.bottom) return null
+            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
+        }
+
+        val usedValues = mutableSetOf<Rect>()
+        val pnls = rows.map { row ->
+            val value = boxes.singleOrNull {
+                it.rect.centerX() >= width * 0.65 &&
+                    it.rect.centerY() in row.rect.top..row.rect.bottom &&
+                    FusionCloseEvidence.signedBadge(it.text) != null
+            } ?: return null
+            if (!usedValues.add(value.rect)) return null
+            FusionCloseEvidence.signedBadge(value.text) ?: return null
+        }
+        return FusionCloseEvidence.positionCount(total,pnls,complete=true)
     }
 
     private fun scanPositions(bmp: Bitmap, scale: Float, nodes: List<NodeInfo>, boxes: List<OcrBox>, w: Int, h: Int): List<PosRow> {

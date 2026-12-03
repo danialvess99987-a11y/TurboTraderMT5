@@ -20,21 +20,27 @@ internal object FusionCloseEvidence {
         if (v.startsWith("-") || v.startsWith("+")) return number
         return when(color) { "RED" -> -number; "BLUE" -> number; else -> null }
     }
-    /** User-configured group limit is fixed for the session. Observed row
-     * count cannot alter it, even when positions are manually opened or missed. */
     private const val PROFIT_CENTS = 10
     const val PROFIT_PER_ORDER_USD = PROFIT_CENTS / 100.0
     const val LOSS_PER_ORDER_USD = 1.00
-    fun profitTarget(batch: Int): Double = (PROFIT_CENTS * requireNotNull(batchSize(batch))) / 100.0
-    fun lossTarget(batch: Int): Double = LOSS_PER_ORDER_USD * requireNotNull(batchSize(batch))
+    fun profitTarget(batch: Int): Double = (PROFIT_CENTS * batch.also { require(it > 0) }) / 100.0
+    fun lossTarget(batch: Int): Double = LOSS_PER_ORDER_USD * batch.also { require(it > 0) }
 
     fun closeReason(totalUsd: Double?, batch: Int): String? {
-        if (totalUsd == null || !totalUsd.isFinite()) return null
+        if (batch <= 0 || totalUsd == null || !totalUsd.isFinite()) return null
         return when {
             totalUsd <= -lossTarget(batch) -> "SL"
             totalUsd >= profitTarget(batch) -> "TP"
             else -> null
         }
+    }
+
+    // A row count is usable only for the same account total and a fully visible list.
+    fun positionCount(total: Double?, rowPnls: List<Double>, complete: Boolean): Int? {
+        if (!complete || total == null || !total.isFinite() || rowPnls.isEmpty() ||
+            rowPnls.any { !it.isFinite() }) return null
+        val sum = rowPnls.sum()
+        return rowPnls.size.takeIf { kotlin.math.abs(sum - total) < 0.005 }
     }
 
     fun freshFrame(start: Long, now: Long) =

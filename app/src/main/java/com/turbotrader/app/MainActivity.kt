@@ -65,7 +65,7 @@ class MainActivity : AppCompatActivity() {
             setOnCheckedChangeListener { _, c -> Mt5AccessibilityService.autoReturnToChart = c }
         })
 
-        card.addView(label("Har bitim uchun TP +0.10 USD, SL −1.00 USD. Guruh chegarasi START da tanlangan songa ko‘paytiriladi.", 11.5f, "#FFCA28", false))
+        card.addView(label("Har bitim uchun TP +0.10 USD, SL −1.00 USD. Guruh chegarasi MT5’da aniqlangan ochiq pozitsiyalar soniga ko‘paytiriladi.", 11.5f, "#FFCA28", false))
         card.addView(ownerChoice(listOf("1× bitim", "3× bitim", "5× bitim"),
             listOf(1,3,5), { Mt5AccessibilityService.ordersPerSignal }) {
             Mt5AccessibilityService.ordersPerSignal = it

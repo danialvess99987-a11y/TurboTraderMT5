@@ -66,6 +66,18 @@ class FusionCloseEvidenceTest {
             assertNull(FusionCloseEvidence.closeReason(Double.NaN,n))
         }
     }
+    @Test fun partialBatchUsesObservedPositionsForBothTargets() {
+        val count = FusionCloseEvidence.positionCount(-3.0,listOf(-1.2,-1.0,-0.8),true)!!
+        assertEquals(3,count)
+        assertEquals("SL",FusionCloseEvidence.closeReason(-3.0,count))
+        assertEquals("TP",FusionCloseEvidence.closeReason(0.30,count))
+        assertEquals("SL",FusionCloseEvidence.closeReason(-2.0,2))
+        assertEquals(-4.0,-FusionCloseEvidence.lossTarget(4),0.0)
+        assertNull(FusionCloseEvidence.closeReason(-2.99,count))
+        assertNull(FusionCloseEvidence.positionCount(-3.0,listOf(-1.0,-1.0),true))
+        assertNull(FusionCloseEvidence.positionCount(-3.0,listOf(-1.0,-2.0),false))
+        assertNull(FusionCloseEvidence.closeReason(-5.0,0))
+    }
     @Test fun missingOrContradictoryEvidenceCannotReleaseVerification() {
         for (trade in listOf(false,true)) for (empty in listOf(false,true))
             for (rows in listOf(false,true)) for (total in listOf(null,0.0,-6.0,1.0))
