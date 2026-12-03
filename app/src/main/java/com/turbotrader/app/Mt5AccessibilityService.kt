@@ -298,7 +298,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             FusionScreenClassifier.DEFAULT_SYMBOLS.toList(),
             stateProvider = { fusionObserver.refreshForeground(); fusionObserver.latest },
             authorized = { captureLease.isCurrent(token) && !isTurboRunning && (!fromStart || isTradingViewForeground()) },
-            report = { fusionAuditStatus = it },
+            report = { fusionAuditStatus = if (fromStart) "OANDA START — kuzatuv\n$it" else it },
             finished = {
                 try { chartReader?.close() } catch (_: RuntimeException) {}
                 if (captureLease.finish(token)) {
@@ -1356,7 +1356,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             updateKnownBalanceFromTradeScreen(nodes, boxes, w, h)
 
             val positions = scanPositions(bmp, scale, nodes, boxes, w, h)
-            val hasOpenPos = positions.isNotEmpty() || posRowRegex.containsMatchIn(full)
+            val hasOpenPos = positions.isNotEmpty() || hasOpenPositionRows(nodes,boxes)
             positionsLockedInMemory = hasOpenPos
             if (hasOpenPos && positions.isNotEmpty()) {
                 activeOrderCount = positions.size
@@ -1985,7 +1985,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 updateKnownBalanceFromTradeScreen(nodes, boxes, w, h)
 
                 val positions = scanPositions(bmp, scale, nodes, boxes, w, h)
-                if (positions.isEmpty() && !posRowRegex.containsMatchIn(full)) {
+                if (positions.isEmpty() && !hasOpenPositionRows(nodes,boxes)) {
                     lastStatusMsg = "SL/TP: pozitsiya qatorlari o'qilmadi; qo'lda tekshiring"
                     return
                 }
@@ -2043,7 +2043,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                         it.trim() in setOf("NO OPEN POSITIONS","NO POSITIONS","НЕТ ОТКРЫТЫХ ПОЗИЦИЙ","НЕТ ПОЗИЦИЙ")
                     }
                     if (FusionCloseEvidence.confirmedFlat(screen == Mt5Screen.TRADE, explicitEmpty,
-                        remaining.isNotEmpty() || posRowRegex.containsMatchIn(full) ||
+                        remaining.isNotEmpty() || hasOpenPositionRows(nodes,boxes) ||
                             boxes.any { it.rect.top < h*0.14 && FusionCloseEvidence.nonzeroUsd(it.text) },
                         readFrameTradePnl(bmp,scale,boxes,h))) {
                         if (!recordUnresolvedClose(false)) return
@@ -2203,6 +2203,10 @@ class Mt5AccessibilityService : AccessibilityService() {
         return FusionCloseEvidence.positionCount(total,pnls,complete=true)
     }
 
+    private fun hasOpenPositionRows(nodes: List<NodeInfo>,boxes: List<OcrBox>): Boolean =
+        nodes.any { posRowRegex.containsMatchIn(it.text) && !FusionCloseEvidence.isPendingOrder(it.text) } ||
+            boxes.any { posRowRegex.containsMatchIn(it.text) && !FusionCloseEvidence.isPendingOrder(it.text) }
+
     private fun scanPositions(bmp: Bitmap, scale: Float, nodes: List<NodeInfo>, boxes: List<OcrBox>, w: Int, h: Int): List<PosRow> {
         val tol = (h * 0.035).toInt()
         val combined = mutableListOf<OcrBox>()
@@ -2210,6 +2214,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         boxes.forEach { combined.add(it) }
 
         return combined.filter { it.rect.top in (h * 0.24).toInt()..(h * 0.84).toInt() && it.rect.centerX() < w * 0.65 }
+            .filterNot { FusionCloseEvidence.isPendingOrder(it.text) }
             .mapNotNull { b -> posRowRegex.find(b.text)?.let { Pair(it.groupValues[1], b.rect) } }
             .distinctBy { it.second.centerY() / 28 }
             .mapNotNull { (sym, rect) ->
