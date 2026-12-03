@@ -142,6 +142,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     private var lastTradeProbeAtMs: Long? = null
     private var returnFromProbe = false
     private var unresolvedClose = false
+    private var closeGestureToken: Any? = null
 
     private val decRegex = Regex("""\d{1,7}[.,]\d{1,8}""")
     private val intRegex = Regex("""(?<!\d)\d{4,8}(?!\d)""")
@@ -717,6 +718,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     }
 
     private suspend fun captureScreen() {
+        if (closeGestureToken != null) return
         val frameEpoch = runEpoch.snapshot()
         val frameWindow = rootInActiveWindow?.takeIf {
             it.packageName?.toString() == "net.metaquotes.metatrader5"
@@ -1902,7 +1904,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 lastStatusMsg = "$label -> 'Закрыть все позиции' bosildi"
                 closeRetries = 0
                 closeStage = CloseStage.VERIFY_CLOSED
-                FloatingOverlayService.setXRayMode(false)
+                if (closeGestureToken == null) FloatingOverlayService.setXRayMode(false)
                 closeStartedAt = android.os.SystemClock.elapsedRealtime()
             } else {
                 if (dispatch == CloseDispatch.NOT_SENT && recordUnresolvedClose(false)) resetClose()
@@ -2002,8 +2004,11 @@ class Mt5AccessibilityService : AccessibilityService() {
                             beep(closeReason == "TP")
                         }
                         lastStatusMsg = "MT5 ochiq pozitsiya ko‘rsatmayapti"
-                        closeStage = CloseStage.TO_CHART
-                        closeStartedAt = android.os.SystemClock.elapsedRealtime()
+                        if (closeStage == CloseStage.VERIFY_MANUALLY) resetClose()
+                        else {
+                            closeStage = CloseStage.TO_CHART
+                            closeStartedAt = android.os.SystemClock.elapsedRealtime()
+                        }
                     }
                 } else resetClose()
             }
@@ -2338,8 +2343,19 @@ class Mt5AccessibilityService : AccessibilityService() {
         val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, dur)).build()
         if (closeStage != CloseStage.IDLE) {
             if (!runEpoch.allows(closeEpoch) || !autoCloseEnabled) return false
-            return dispatchGesture(g, object : GestureResultCallback() {
+            if (closeGestureToken != null) return false
+            val token = Any()
+            closeGestureToken = token
+            fun release() {
+                if (closeGestureToken !== token) return
+                closeGestureToken = null
+                FloatingOverlayService.setXRayMode(false)
+            }
+            val accepted = dispatchGesture(g, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) = release()
+
                 override fun onCancelled(gestureDescription: GestureDescription?) {
+                    release()
                     if (runEpoch.allows(epoch)) {
                         lastStatusMsg = "MT5 harakati bekor bo‘ldi. Pozitsiyalarni qo‘lda tekshiring!"
                         android.widget.Toast.makeText(this@Mt5AccessibilityService,lastStatusMsg,
@@ -2347,6 +2363,9 @@ class Mt5AccessibilityService : AccessibilityService() {
                     }
                 }
             }, uiHandler)
+            if (accepted) uiHandler.postDelayed({ release() },dur + 1_000L)
+            else release()
+            return accepted
         }
         if (passThrough) {
             val releaseAt = System.currentTimeMillis() + dur + 180L
