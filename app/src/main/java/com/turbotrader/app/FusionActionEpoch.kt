@@ -7,12 +7,10 @@ internal class FusionActionEpoch {
     private var generation=0L
     @Synchronized fun isRunning()=running
     private var sessionBatch=3
-    private var sessionLoss=6.0
     @Synchronized fun batch(configured: Int) = if (running) sessionBatch else configured
-    @Synchronized fun loss(configured: Double) = if (running) sessionLoss else configured
-    @Synchronized fun setRunning(value: Boolean, batch: Int = 3, loss: Double = 6.0) {
+    @Synchronized fun setRunning(value: Boolean, batch: Int = 3) {
         if (running!=value) {
-            if (value) { sessionBatch=batch; sessionLoss=loss }
+            if (value) sessionBatch = requireNotNull(FusionCloseEvidence.batchSize(batch))
             generation++
             running=value
         }

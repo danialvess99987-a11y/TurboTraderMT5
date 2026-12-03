@@ -22,9 +22,20 @@ internal object FusionCloseEvidence {
     }
     /** User-configured group limit is fixed for the session. Observed row
      * count cannot alter it, even when positions are manually opened or missed. */
-    fun lossLimit(perPosition: Double,observedCount: Int,configuredCount: Int): Double =
-        if (!perPosition.isFinite() || perPosition <= 0.0) 6.0
-        else minOf(6.0, perPosition * configuredCount.coerceAtLeast(1))
+    private const val PROFIT_CENTS = 10
+    const val PROFIT_PER_ORDER_USD = PROFIT_CENTS / 100.0
+    const val LOSS_PER_ORDER_USD = 1.00
+    fun profitTarget(batch: Int): Double = (PROFIT_CENTS * requireNotNull(batchSize(batch))) / 100.0
+    fun lossTarget(batch: Int): Double = LOSS_PER_ORDER_USD * requireNotNull(batchSize(batch))
+
+    fun closeReason(totalUsd: Double?, batch: Int): String? {
+        if (totalUsd == null || !totalUsd.isFinite()) return null
+        return when {
+            totalUsd <= -lossTarget(batch) -> "SL"
+            totalUsd >= profitTarget(batch) -> "TP"
+            else -> null
+        }
+    }
 
     fun freshFrame(start: Long, now: Long) =
         start >= 0L && now >= start && now - start <= 2000L

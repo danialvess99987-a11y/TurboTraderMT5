@@ -24,13 +24,14 @@ class FusionMt5OwnerScreenFixtureTest {
         assertNull(FusionCloseEvidence.closeAllBounds(listOf(title,all,all,losses),691,1536))
         assertNull(FusionCloseEvidence.closeAllBounds(listOf(title,all,losses.copy(bounds=all.bounds)),691,1536))
     }
-    @Test fun fixedGroupLossDoesNotDependOnReadRows() {
+    @Test fun fiveOrderLossOnReportedScreens() {
         for (count in 0..30) {
-            val limit=FusionCloseEvidence.lossLimit(2.0,count,3)
-            assertEquals(6.0,limit,0.0)
+            val limit=FusionCloseEvidence.lossTarget(5)
+            assertEquals(5.0,limit,0.0)
             assertTrue(-7.17<=-limit)
             assertTrue(-40.0<=-limit)
-            assertFalse(-5.82<=-limit)
+            assertTrue(-5.82<=-limit)
+            assertFalse(-4.99<=-limit)
         }
     }
 }
