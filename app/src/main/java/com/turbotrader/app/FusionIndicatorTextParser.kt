@@ -24,10 +24,16 @@ internal object FusionIndicatorTextParser {
             val m = row.matchEntire(it.trim().uppercase(Locale.US)) ?: return@mapNotNull null
             val period = m.groupValues[2].toIntOrNull() ?: return@mapNotNull null
             val value = m.groupValues[3].toDoubleOrNull() ?: return@mapNotNull null
-            Triple(m.groupValues[1],period,value)
+            FusionIndicatorAuditRow(m.groupValues[1],period,value)
         }
+        return fromRows(values, periods, timeframe, frameId, capturedAtMs)
+    }
+
+    fun fromRows(values: List<FusionIndicatorAuditRow>, periods: FusionIndicatorPeriods,
+                 timeframe: String, frameId: Long, capturedAtMs: Long): FusionIndicatorSnapshot? {
+        if (frameId <= 0 || capturedAtMs < 0 || timeframe !in setOf("M1","M5","M15")) return null
         fun value(name: String, period: Int): Double? =
-            values.filter { it.first == name && it.second == period }.singleOrNull()?.third
+            values.filter { it.name == name && it.period == period }.singleOrNull()?.value
                 ?.takeIf { it.isFinite() }
         val fast = value("EMA",periods.emaFast) ?: return null
         val slow = value("EMA",periods.emaSlow) ?: return null
