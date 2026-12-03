@@ -137,7 +137,12 @@ class FloatingOverlayService : Service() {
             }
         }
         val closeTv = tv("  ✕ ", 13f, "#FF5252", true).apply {
-            setOnClickListener { Mt5AccessibilityService.isTurboRunning = false; overlayBounds = Rect(); stopSelf() }
+            setOnClickListener {
+                Mt5AccessibilityService.instance?.cancelStartPreflight()
+                Mt5AccessibilityService.isTurboRunning = false
+                overlayBounds = Rect()
+                stopSelf()
+            }
         }
         header.addView(titleTv); header.addView(minTv); header.addView(closeTv)
 
@@ -176,31 +181,38 @@ class FloatingOverlayService : Service() {
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         startBtn = miniBtn("▶ START", "#00E676", Color.BLACK) {
-            val next = !Mt5AccessibilityService.isTurboRunning
-            if (next) {
-                val service = Mt5AccessibilityService.instance
-                val pkg = "net.metaquotes.metatrader5"
-                if (service == null) {
-                    android.widget.Toast.makeText(this@FloatingOverlayService,
-                        "Accessibility xizmatini tekshiring", android.widget.Toast.LENGTH_LONG).show()
-                    return@miniBtn
-                }
-                try {
-                    if (service.rootInActiveWindow?.packageName?.toString() != pkg) {
-                        val intent = packageManager.getLaunchIntentForPackage(pkg)
-                            ?: throw IllegalStateException()
-                        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val service = Mt5AccessibilityService.instance
+            val activePackage = service?.rootInActiveWindow?.packageName?.toString()
+            when (FusionStartRouting.action(service != null, Mt5AccessibilityService.isTurboRunning,
+                service?.isStartPreflightRunning() == true,
+                service?.isFusionSourceAuditRunning() == true, activePackage)) {
+                FusionStartRouting.Action.STOP_TRADING -> Mt5AccessibilityService.isTurboRunning = false
+                FusionStartRouting.Action.STOP_PREFLIGHT -> service?.cancelStartPreflight()
+                FusionStartRouting.Action.SERVICE_REQUIRED ->
+                    Toast.makeText(this,"Accessibility xizmatini tekshiring",Toast.LENGTH_LONG).show()
+                FusionStartRouting.Action.WAIT_FOR_AUDIT ->
+                    Toast.makeText(this,"OANDA tahlili yakunlanishini kuting",Toast.LENGTH_SHORT).show()
+                FusionStartRouting.Action.START_OANDA -> {
+                    if (service?.startOandaPreflight() == false) {
+                        Toast.makeText(this,Mt5AccessibilityService.fusionAuditStatus,Toast.LENGTH_SHORT).show()
                     }
-                } catch (_: RuntimeException) {
-                    android.widget.Toast.makeText(this@FloatingOverlayService,
-                        "MT5 ochilmadi", android.widget.Toast.LENGTH_LONG).show()
-                    return@miniBtn
                 }
-            }
-            Mt5AccessibilityService.isTurboRunning = next
-            if (next) {
-                TurboEngine.reset()
-                MarketIntelEngine.forceRefreshNow()
+                FusionStartRouting.Action.START_MT5 -> {
+                    val pkg = "net.metaquotes.metatrader5"
+                    try {
+                        if (activePackage != pkg) {
+                            val intent = packageManager.getLaunchIntentForPackage(pkg)
+                                ?: throw IllegalStateException()
+                            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    } catch (_: RuntimeException) {
+                        Toast.makeText(this,"MT5 ochilmadi",Toast.LENGTH_LONG).show()
+                        return@miniBtn
+                    }
+                    Mt5AccessibilityService.isTurboRunning = true
+                    TurboEngine.reset()
+                    MarketIntelEngine.forceRefreshNow()
+                }
             }
         }
         modeBtn = miniBtn("QUANT", "#1E293B", Color.WHITE) {
@@ -317,9 +329,11 @@ class FloatingOverlayService : Service() {
                     (if (Mt5AccessibilityService.fusionAuditStatus.isNotEmpty())
                         "\n" + Mt5AccessibilityService.fusionAuditStatus else "")
 
-                startBtn.text = if (run) "■ STOP" else "▶ START"
-                startBtn.setTextColor(if (run) Color.WHITE else Color.BLACK)
-                startBtn.background = boxBg(if (run) "#FF1744" else "#00E676", 18f)
+                val preflight = Mt5AccessibilityService.instance?.isStartPreflightRunning() == true
+                val canStop = run || preflight
+                startBtn.text = if (preflight) "■ OANDA STOP" else if (run) "■ STOP" else "▶ START"
+                startBtn.setTextColor(if (canStop) Color.WHITE else Color.BLACK)
+                startBtn.background = boxBg(if (canStop) "#FF1744" else "#00E676", 18f)
 
                 modeBtn.text = when (TurboEngine.brainMode) {
                     BrainMode.AUTONOMOUS -> "QUANT"; BrainMode.TREND_HUNTER -> "TREND"
@@ -365,6 +379,7 @@ class FloatingOverlayService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         if (activeInstance === this) {
+            Mt5AccessibilityService.instance?.cancelStartPreflight()
             activeInstance = null
             overlayCommands.reset()
         }
