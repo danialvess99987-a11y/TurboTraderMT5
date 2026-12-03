@@ -337,7 +337,10 @@ class Mt5AccessibilityService : AccessibilityService() {
         beginFusionSourceAudit(openCharts)
 
     private fun beginFusionSourceAudit(
-        openCharts: Boolean, startRequestedAt: Long? = null, refreshSymbol: String? = null
+        openCharts: Boolean,
+        startRequestedAt: Long? = null,
+        refreshSymbol: String? = null,
+        previousObservations: List<FusionAuditChartObservation> = emptyList()
     ): Boolean {
         val fromStart = startRequestedAt != null
         if (Looper.myLooper() != Looper.getMainLooper()) return false
@@ -432,21 +435,23 @@ class Mt5AccessibilityService : AccessibilityService() {
             completed = { observations ->
                 if (fromStart && isTradingViewForeground()) {
                     val now = android.os.SystemClock.elapsedRealtime()
-                    val collected = FusionOandaSignals.rankForRefresh(observations, startMapping, now).firstOrNull()
-                    val signal = FusionOandaSignals.rank(observations, startMapping, now)
-                        .firstOrNull { it.baseSymbol == collected?.baseSymbol }
-                    if (signal == null && collected != null && refreshSymbol == null) {
-                        if (beginFusionSourceAudit(true, startedAt, collected.baseSymbol)) {
-                            fusionAuditStatus += "\n${collected.baseSymbol}: tanlangan grafik qayta o‘qilmoqda"
+                    val candidates = if (refreshSymbol == null) observations else
+                        FusionOandaSignals.replaceAssetFrames(previousObservations, refreshSymbol, observations)
+                    val signal = FusionOandaSignals.rank(candidates, startMapping, now).firstOrNull()
+                    if (refreshSymbol == null) {
+                        val preferred = FusionOandaSignals.rankForRefresh(candidates, startMapping, now).firstOrNull()
+                        if (preferred != null && preferred.baseSymbol != signal?.baseSymbol &&
+                            beginFusionSourceAudit(true, startedAt, preferred.baseSymbol, candidates)) {
+                            fusionAuditStatus += "\n${preferred.baseSymbol}: tanlangan grafik qayta o‘qilmoqda"
+                            return@FusionOandaSourceAuditRunner
                         }
-                        return@FusionOandaSourceAuditRunner
                     }
                     if (signal == null) {
                         fusionAuditStatus += "\nM1/M5/M15 bo‘yicha mos va dolzarb OANDA signali topilmadi"
                         fusionAuditReport += "\ntrade_signal=UNVERIFIED"
                         return@FusionOandaSourceAuditRunner
                     }
-                    startMt5Evidence = FusionStartMt5Evidence(startedAt, now, observations,
+                    startMt5Evidence = FusionStartMt5Evidence(startedAt, now, candidates,
                         brokerMapping = startMapping, signal = signal)
                     startSymbolStep = StartSymbolStep.CHART
                     startMt5Navigation.request(FusionNavigationGoal.MT5_CHART)

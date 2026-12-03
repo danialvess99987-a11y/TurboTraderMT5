@@ -39,6 +39,14 @@ internal object FusionOandaSignals {
         it.maxOf { frame -> frame.capturedAtMs } to maxAgeMs
     }
 
+    fun replaceAssetFrames(
+        previous: List<FusionAuditChartObservation>,
+        symbol: String,
+        refreshed: List<FusionAuditChartObservation>
+    ): List<FusionAuditChartObservation> =
+        previous.filterNot { it.target.baseSymbol == symbol } +
+            refreshed.filter { it.target.baseSymbol == symbol }
+
     private fun rankFrames(
         observations: List<FusionAuditChartObservation>,
         mapping: Map<String, String>,
