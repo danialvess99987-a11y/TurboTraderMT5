@@ -11,7 +11,6 @@ internal class FusionStartMt5Evidence(
 
     data class Match(
         val symbol: String,
-        val quote: Quote,
         val freshTimeframes: Set<String>,
         val elapsedMs: Long
     )
@@ -29,29 +28,31 @@ internal class FusionStartMt5Evidence(
             observation.capturedAtMs in startedAtMs..handoffAtMs &&
                 nowMs - observation.capturedAtMs <= settings.indicatorMaxAgeMs
         }.keys
-        return Match(symbol, quote, fresh, nowMs - startedAtMs)
+        return Match(symbol, fresh, nowMs - startedAtMs)
     }
 
     fun expired(nowMs: Long): Boolean =
         nowMs < handoffAtMs || nowMs - handoffAtMs > settings.indicatorMaxAgeMs
 
     companion object {
-        private val price = Regex("""\d+(?:[.,]\d+)?""")
+        private val price = Regex("""\d+\.\d+""")
 
         /** Accept one explicit price per labeled side. Never fill a missing bid or ask. */
         fun quote(sellLines: List<String>, buyLines: List<String>): Quote? {
-            val bid = sidePrice("SELL", sellLines) ?: return null
-            val ask = sidePrice("BUY", buyLines) ?: return null
-            return Quote(bid, ask).takeIf { ask >= bid }
+            val bidText = sidePrice("SELL", sellLines) ?: return null
+            val askText = sidePrice("BUY", buyLines) ?: return null
+            if (bidText.substringAfter('.').length != askText.substringAfter('.').length) return null
+            val bid = bidText.toDoubleOrNull() ?: return null
+            val ask = askText.toDoubleOrNull() ?: return null
+            return Quote(bid, ask).takeIf { bid.isFinite() && ask.isFinite() && bid > 0 && ask >= bid }
         }
 
-        private fun sidePrice(side: String, lines: List<String>): Double? {
+        private fun sidePrice(side: String, lines: List<String>): String? {
             val labels = lines.map(String::trim)
             val label = labels.singleOrNull { it == side || it.startsWith("$side ") } ?: return null
             val rawPrice = if (label == side) labels.singleOrNull { it != side }
                 else label.removePrefix(side).trim().takeIf { labels.size == 1 }
-            return rawPrice?.takeIf(price::matches)?.replace(',', '.')?.toDoubleOrNull()
-                ?.takeIf { it.isFinite() && it > 0 }
+            return rawPrice?.takeIf(price::matches)
         }
     }
 }

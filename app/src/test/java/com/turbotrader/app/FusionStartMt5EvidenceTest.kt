@@ -11,12 +11,15 @@ class FusionStartMt5EvidenceTest {
 
     @Test fun bothSidesRequireUniqueExplicitPrice() {
         assertEquals(quote, FusionStartMt5Evidence.quote(
-            listOf("SELL", "2321.12"), listOf("BUY 2321,15")))
+            listOf("SELL", "2321.12"), listOf("BUY 2321.15")))
         assertNull(FusionStartMt5Evidence.quote(listOf("SELL 2321.12"), listOf("BUY")))
         assertNull(FusionStartMt5Evidence.quote(listOf("2321.12"), listOf("BUY 2321.15")))
         assertNull(FusionStartMt5Evidence.quote(listOf("SELL", "2321.12", "2321.13"), listOf("BUY 2321.15")))
         assertNull(FusionStartMt5Evidence.quote(listOf("SELL 2321.16"), listOf("BUY 2321.15")))
         assertNull(FusionStartMt5Evidence.quote(listOf("SELL 0"), listOf("BUY 2321.15")))
+        assertNull(FusionStartMt5Evidence.quote(listOf("SELL 97,123"), listOf("BUY 97,125")))
+        assertNull(FusionStartMt5Evidence.quote(listOf("SELL 2321.1"), listOf("BUY 2321.15")))
+        assertNull(FusionStartMt5Evidence.quote(listOf("SELL 2321"), listOf("BUY 2322")))
     }
 
     @Test fun matchesExactChartAndKeepsEightAssetTimeframesSeparate() {

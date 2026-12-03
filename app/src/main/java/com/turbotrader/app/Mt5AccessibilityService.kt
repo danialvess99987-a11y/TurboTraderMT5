@@ -150,6 +150,13 @@ class Mt5AccessibilityService : AccessibilityService() {
     private val lotRegex = Regex("""(?:^|\s)(\d{1,2}(?:[.,]\d{1,2})?)(?:\s|$)""")
     private val signedPnlRegex = Regex("""([+-]?\d{1,6}\.\d{2})""")
     private val chartPnlRegex = Regex("""(?:BUY|SELL)\s+\d+(?:[.,]\d+)?\s*,\s*([+-−–]?\s*\d+[.,]\d{2})\s*USD""", RegexOption.IGNORE_CASE)
+    private val positionScrollActions = setOf(
+        AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD.id,
+        AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id,
+        AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id,
+        AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id,
+        AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_TO_POSITION.id
+    )
     private val posRowRegex = Regex("""\b([A-Z]{5,10}[a-z0-9]{0,3})\s*,\s*(BUY|SELL)\b""", RegexOption.IGNORE_CASE)
     private val pureSymRegex = Regex("""\b([A-Z]{5,10}[a-z0-9]{0,3})\b""")
     private val symTfRegex = Regex("""\b([A-Za-z0-9]{5,11})\b(?:\s*[,.\-•v▼]?\s*(M1|M5|M15|M30|H1|H4|D1)\b)?""")
@@ -235,10 +242,14 @@ class Mt5AccessibilityService : AccessibilityService() {
     internal fun isFusionSourceAuditRunning() = sourceAudit != null
     private var startOwnsSourceAudit = false
     private var startMt5Evidence: FusionStartMt5Evidence? = null
-    internal fun isStartPreflightRunning() = sourceAudit != null && startOwnsSourceAudit
+    internal fun isStartPreflightRunning() = startOwnsSourceAudit || startMt5Evidence != null
 
     internal fun cancelStartPreflight() {
         if (startOwnsSourceAudit) sourceAudit?.cancel("START tahlili to‘xtatildi")
+        if (startMt5Evidence != null) {
+            startMt5Evidence = null
+            fusionAuditStatus += "\nSTART kotirovka tekshiruvi to‘xtatildi"
+        }
     }
 
     internal fun startOandaPreflight(): Boolean {
@@ -259,6 +270,10 @@ class Mt5AccessibilityService : AccessibilityService() {
     internal fun toggleFusionSourceAudit(openCharts: Boolean = false, fromStart: Boolean = false): Boolean {
         if (Looper.myLooper() != Looper.getMainLooper()) return false
         sourceAudit?.let { it.cancel("foydalanuvchi to'xtatdi"); return true }
+        if (startMt5Evidence != null) {
+            fusionAuditStatus += "\nSTART kotirovka tekshiruvini tugating yoki STOP bosing"
+            return false
+        }
         if (isTurboRunning || fusionDiagnosticBusy || fusionCycle != null ||
             inspectionRunner != null || fusionProbeCancel != null) {
             fusionAuditStatus = fusionDrainStatus.ifEmpty { "X8: savdo to'xtatilgan va xizmat bo'sh bo'lishi kerak" }
@@ -738,7 +753,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                     cycle.phase == FusionDiagnosticCycle.Phase.FAILED) {
                     fusionCycleTick = null
                     fusionCycle = null
-                    captureLease.endDiagnosticMode()
+                    endFusionDiagnostic()
                     return
                 }
                 uiHandler.postDelayed(this,400L)
@@ -801,7 +816,8 @@ class Mt5AccessibilityService : AccessibilityService() {
             if (switchStage != SwitchStage.IDLE) resetSwitch()
         }
 
-        val useXRay = isTurboRunning && !unresolvedClose &&
+        val readStartQuote = quoteHandoff != null && frameWindow != null
+        val useXRay = readStartQuote || isTurboRunning && !unresolvedClose &&
             (needXRayNextScan || closeStage != CloseStage.IDLE || switchStage != SwitchStage.IDLE) ||
             isTurboRunning && closeStage == CloseStage.VERIFY_CLOSED
         if (useXRay) {
@@ -811,6 +827,7 @@ class Mt5AccessibilityService : AccessibilityService() {
 
         val (overlayHiddenAtRequest,overlayRevisionAtRequest) = FloatingOverlayService.overlayCaptureState()
         val overlayAtRequest = Rect(FloatingOverlayService.overlayBounds)
+        val requestedAt = android.os.SystemClock.elapsedRealtime()
         try {
             takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
                 override fun onSuccess(res: ScreenshotResult) {
@@ -882,13 +899,13 @@ class Mt5AccessibilityService : AccessibilityService() {
                                                 lastStatusMsg = "MT5 kadri eskirdi yoki oyna/seans o‘zgardi. Yangi kadr kutilmoqda"
                                                 return@publishIfCurrent
                                             }
-                                            val mt5QuoteFrame = quoteHandoff != null &&
+                                            val mt5QuoteFrame = readStartQuote && capturedWithoutOverlay &&
                                                 quoteHandoff === startMt5Evidence && frameWindow != null &&
                                                 active?.windowId == frameWindow &&
                                                 active?.packageName?.toString() == "net.metaquotes.metatrader5"
                                             analyzeVision(visionText, finalBmp, ow, oh, scale,
                                                 capturedWithoutOverlay, overlayAtCapture,
-                                                lease.startedAtMs.takeIf { mt5QuoteFrame })
+                                                requestedAt.takeIf { mt5QuoteFrame })
                                             val analysisEndedAt = android.os.SystemClock.elapsedRealtime()
                                             engineMetrics.record(FusionEngineMetrics.Stage.LEGACY_ANALYSIS,
                                                 analysisStartedAt, analysisEndedAt)
@@ -1510,8 +1527,6 @@ class Mt5AccessibilityService : AccessibilityService() {
         val bJoin = buyParts.sortedBy { it.rect.left }.joinToString("") { it.upper.replace("BUY", "") }
         var bid = parsePrice(sJoin)
         var ask = parsePrice(bJoin)
-        if (bid > 0.0 && sellRect == null) sellRect = sellParts.firstOrNull()?.rect
-        if (ask > 0.0 && buyRect == null) buyRect = buyParts.firstOrNull()?.rect
 
         if (sellRect == null || buyRect == null) {
             needXRayNextScan = isTurboRunning
@@ -1584,7 +1599,11 @@ class Mt5AccessibilityService : AccessibilityService() {
             return
         }
 
-        if (fusionDiagnostic?.matchesLeader(sym,sig.action,android.os.SystemClock.elapsedRealtime()) != true) {
+        val exactSymbol = if (wasXRay && pkg == "net.metaquotes.metatrader5")
+            exactMt5ChartSymbol(boxes,w,h) else null
+        val exactQuote = FusionStartMt5Evidence.quote(sellParts.map { it.upper }, buyParts.map { it.upper })
+        if (exactSymbol == null || exactQuote == null || exactQuote.bid != bid || exactQuote.ask != ask ||
+            fusionDiagnostic?.matchesLeader(exactSymbol,sig.action,android.os.SystemClock.elapsedRealtime()) != true) {
             openSignalStreak = 0
             lastStatusMsg = "Savdo ochilmadi: OANDA M1/M5/M15 va MT5 reytingi tasdiqlanmagan"
             return
@@ -1645,7 +1664,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 val cy = rect.centerY().toFloat()
                 val priceStr = TurboEngine.formatPrice(if (sig.action == "BUY") ask else bid)
 
-                executeOrdersBurst(sym, cnt, cx, cy, sig.action, priceStr)
+                executeOrdersBurst(exactSymbol, cnt, cx, cy, sig.action, priceStr)
             }
         } else {
             openSignalStreak = 0
@@ -1659,11 +1678,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         width: Int, height: Int, capturedAtMs: Long
     ) {
         val handoff = startMt5Evidence ?: return
-        val header = boxes.filter {
-            it.rect.top in (height * 0.155).toInt()..(height * 0.235).toInt() &&
-                it.rect.centerX() < width * 0.52
-        }.map { it.text }
-        val symbol = FusionExactMt5Switch.observedSymbol(header, MarketIntelEngine::isAllowedAsset) ?: return
+        val symbol = exactMt5ChartSymbol(boxes,width,height) ?: return
         val quote = FusionStartMt5Evidence.quote(sell.map { it.upper }, buy.map { it.upper }) ?: return
         val now = android.os.SystemClock.elapsedRealtime()
         val match = handoff.match(symbol, quote, capturedAtMs, now) ?: return
@@ -1671,8 +1686,16 @@ class Mt5AccessibilityService : AccessibilityService() {
         engineMetrics.record(FusionEngineMetrics.Stage.START_TO_MT5_QUOTE, now - match.elapsedMs, now)
         val timeframes = match.freshTimeframes.sorted().joinToString(",").ifEmpty { "NONE" }
         fusionAuditStatus += "\nMT5 $symbol Bid/Ask o‘qildi | START → kotirovka ${match.elapsedMs} ms"
-        fusionAuditReport += "\nmt5_quote=SCREEN_VERIFIED symbol=$symbol start_to_quote_ms=${match.elapsedMs}" +
-            "\noanda_fresh_chart_timeframes=$timeframes\nbroker_execution=UNVERIFIED"
+        fusionAuditReport += "\nmt5_quote=CHART_OCR symbol=$symbol start_to_quote_ms=${match.elapsedMs}" +
+            "\noanda_fresh_chart_timeframes=$timeframes\ntrade_signal=UNVERIFIED\nbroker_execution=UNVERIFIED"
+    }
+
+    private fun exactMt5ChartSymbol(boxes: List<OcrBox>, width: Int, height: Int): String? {
+        val header = boxes.filter {
+            it.rect.top in (height * 0.155).toInt()..(height * 0.235).toInt() &&
+                it.rect.centerX() < width * 0.52
+        }.map { it.text }
+        return FusionExactMt5Switch.observedSymbol(header, MarketIntelEngine::isAllowedAsset)
     }
 
     private fun tryStartAutoSwitch(curBase: String, localConfidence: Int, forceLeaveCurrent: Boolean): Boolean {
@@ -2270,8 +2293,8 @@ class Mt5AccessibilityService : AccessibilityService() {
             if (!node.isVisibleToUser) continue
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
-            if (node.isScrollable && bounds.top < footer &&
-                bounds.bottom > heading.rect.bottom) return null
+            if (node.isScrollable && bounds.top < footer && bounds.bottom > heading.rect.bottom &&
+                node.actionList.any { it.id in positionScrollActions }) return null
             for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
         }
 
