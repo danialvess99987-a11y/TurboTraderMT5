@@ -101,6 +101,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     private var scannerJob: Job? = null
     private val captureLease = FusionCaptureLease()
     private val engineMetrics = FusionEngineMetrics()
+    private var orderBurstInProgress = false
     private val orderGestureInFlight=AtomicBoolean(false)
     private var lastMetricsLogMs = 0L
     @Volatile private var consecutiveCaptureFailures = 0
@@ -1540,7 +1541,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                     return
                 }
 
-                if (orderGestureInFlight.get()) {
+                if (orderBurstInProgress || orderGestureInFlight.get()) {
                     lastStatusMsg = "Oldingi Android buyrug'i natijasi kutilmoqda; broker ijrosi noma'lum"
                     return
                 }
@@ -1706,15 +1707,18 @@ class Mt5AccessibilityService : AccessibilityService() {
         val expectedWindow=root.windowId
         val ob = FloatingOverlayService.overlayBounds
         val needPass = !ob.isEmpty && ob.contains(cx.toInt(), cy.toInt())
-        if (needPass) {
-            val holdMs = cnt * 320L + 350L
-            xrayHoldUntilMs = max(xrayHoldUntilMs, System.currentTimeMillis() + holdMs)
-            FloatingOverlayService.setXRayMode(true)
-        }
-        serviceScope.launch(Dispatchers.Main) {
-            var completed=0
+        serviceScope.launch(Dispatchers.Main.immediate) {
+            if (orderBurstInProgress || !canDispatchOrder(epoch,expectedWindow)) return@launch
+            orderBurstInProgress = true
+            val overlayOwner = Any()
+            var overlayHeld = false
+            var completed = 0
             try {
-                if (needPass) delay(60L)
+                if (needPass) {
+                    overlayHeld = FloatingOverlayService.holdOverlayForBurst(overlayOwner)
+                    if (!overlayHeld) return@launch
+                    delay(60L)
+                }
                 for (i in 1..cnt) {
                     if (symbol != lastObservedChartSym || fusionDiagnostic?.matchesLeader(symbol,side,
                             android.os.SystemClock.elapsedRealtime()) != true || cnt != sessionOrders || !canDispatchOrder(epoch,expectedWindow)) break
@@ -1737,9 +1741,8 @@ class Mt5AccessibilityService : AccessibilityService() {
                     if (i<cnt) delay(280L)
                 }
             } finally {
-                if (needPass && closeStage==CloseStage.IDLE && switchStage==SwitchStage.IDLE &&
-                    System.currentTimeMillis()>=xrayHoldUntilMs-20L)
-                    FloatingOverlayService.setXRayMode(false)
+                if (overlayHeld) FloatingOverlayService.releaseOverlayForBurst(overlayOwner)
+                orderBurstInProgress = false
             }
         }
     }

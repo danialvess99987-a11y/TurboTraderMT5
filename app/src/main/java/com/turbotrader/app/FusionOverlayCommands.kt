@@ -4,13 +4,30 @@ package com.turbotrader.app
  * Only the latest generation may render; reset invalidates queued work. */
 internal class FusionOverlayCommands {
     internal class Request(val hidden: Boolean)
+    private var requestedHidden = false
+    private var burstOwner: Any? = null
     private var latest = Request(false)
 
     @Synchronized fun hidden(): Boolean = latest.hidden
 
     @Synchronized fun request(hidden: Boolean): Request {
-        return Request(hidden).also { latest = it }
+        requestedHidden = hidden
+        return publish()
     }
+
+    @Synchronized fun holdForBurst(owner: Any): Request? {
+        if (burstOwner != null) return null
+        burstOwner = owner
+        return publish()
+    }
+
+    @Synchronized fun releaseBurst(owner: Any): Request? {
+        if (burstOwner !== owner) return null
+        burstOwner = null
+        return publish()
+    }
+
+    private fun publish(): Request = Request(requestedHidden || burstOwner != null).also { latest = it }
 
     @Synchronized fun applyIfCurrent(request: Request, apply: (Boolean) -> Unit): Boolean {
         if (latest !== request) return false
@@ -23,6 +40,8 @@ internal class FusionOverlayCommands {
     }
 
     @Synchronized fun reset() {
-        latest = Request(false)
+        burstOwner = null
+        requestedHidden = false
+        publish()
     }
 }
