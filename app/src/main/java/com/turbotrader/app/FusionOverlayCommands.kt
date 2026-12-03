@@ -45,3 +45,31 @@ internal class FusionOverlayCommands {
         publish()
     }
 }
+
+/** Main-thread lifetime shared by the coroutine and Android's terminal callback. */
+internal class FusionBurstOverlayLifetime(private val release: () -> Unit) {
+    private var burstEnded = false
+    private var gesturePending = false
+    private var released = false
+
+    fun beginGesture() {
+        gesturePending = true
+    }
+
+    fun endGesture() {
+        gesturePending = false
+        releaseIfFinished()
+    }
+
+    fun endBurst() {
+        burstEnded = true
+        releaseIfFinished()
+    }
+
+    private fun releaseIfFinished() {
+        if (burstEnded && !gesturePending && !released) {
+            released = true
+            release()
+        }
+    }
+}

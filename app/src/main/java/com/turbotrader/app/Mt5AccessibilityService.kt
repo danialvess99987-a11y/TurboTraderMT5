@@ -1712,6 +1712,9 @@ class Mt5AccessibilityService : AccessibilityService() {
             orderBurstInProgress = true
             val overlayOwner = Any()
             var overlayHeld = false
+            val overlayLifetime = FusionBurstOverlayLifetime {
+                if (overlayHeld) FloatingOverlayService.releaseOverlayForBurst(overlayOwner)
+            }
             var completed = 0
             try {
                 if (needPass) {
@@ -1725,7 +1728,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                     // Wait for the physical gesture result before another
                     // gesture. Completion does NOT certify broker execution.
                     val result=withTimeoutOrNull(1500L) {
-                        dispatchObservedOrderTap(cx,cy,epoch,expectedWindow)
+                        dispatchObservedOrderTap(cx,cy,epoch,expectedWindow,overlayLifetime)
                     }
                     if (!runEpoch.allows(epoch)) break
                     if (result!=true) {
@@ -1733,6 +1736,11 @@ class Mt5AccessibilityService : AccessibilityService() {
                             "Android javobi kelmadi; broker ijrosi noma'lum"
                         else "Android harakati rad/bekor; broker ijrosi noma'lum"
                         lastStatusMsg=orderGestureStatus
+                        if (result == null) {
+                            android.widget.Toast.makeText(this@Mt5AccessibilityService,
+                                "Buyruq natijasi noma’lum. Yangi bitimlar bloklandi. MT5 Trade ni tekshiring.",
+                                android.widget.Toast.LENGTH_LONG).show()
+                        }
                         break
                     }
                     completed++
@@ -1741,7 +1749,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                     if (i<cnt) delay(280L)
                 }
             } finally {
-                if (overlayHeld) FloatingOverlayService.releaseOverlayForBurst(overlayOwner)
+                overlayLifetime.endBurst()
                 orderBurstInProgress = false
             }
         }
@@ -2304,18 +2312,22 @@ class Mt5AccessibilityService : AccessibilityService() {
         !FloatingOverlayService.overlayBounds.contains(x,y) ||
             FloatingOverlayService.overlayCaptureState().first
 
-    private suspend fun dispatchObservedOrderTap(x: Float,y: Float,epoch: Long,windowId: Int): Boolean =
+    private suspend fun dispatchObservedOrderTap(
+        x: Float,y: Float,epoch: Long,windowId: Int,overlayLifetime: FusionBurstOverlayLifetime
+    ): Boolean =
         suspendCancellableCoroutine { continuation ->
             if (Build.VERSION.SDK_INT<Build.VERSION_CODES.N || !canDispatchOrder(epoch,windowId) ||
                 !overlayAllowsTouch(x.toInt(),y.toInt()) || !orderGestureInFlight.compareAndSet(false,true)) {
                 continuation.resume(false)
                 return@suspendCancellableCoroutine
             }
+            overlayLifetime.beginGesture()
             val terminal=AtomicBoolean(false)
             fun finish(completed: Boolean) {
                 if (!terminal.compareAndSet(false,true)) return
                 if (completed) orderGestureCompletedCount++
                 orderGestureInFlight.set(false)
+                overlayLifetime.endGesture()
                 // A timed-out or cancelled waiter does not release the native
                 // request; only this callback (or explicit dispatch rejection) does.
                 if (continuation.isActive) continuation.resume(completed)
