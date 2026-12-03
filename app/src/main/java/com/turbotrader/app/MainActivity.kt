@@ -70,6 +70,9 @@ class MainActivity : AppCompatActivity() {
             listOf(1,3,5), { Mt5AccessibilityService.ordersPerSignal }) {
             Mt5AccessibilityService.ordersPerSignal = it
         })
+        card.addView(actionBtn("MT5 broker tickerlari", "#1E293B", Color.WHITE) {
+            showBrokerTickerSettings()
+        })
         card.addView(label("🧠 QUANT STRATEGIYA VA LOT HIMOYASI (X3)", 11.5f, "#38BDF8", true).apply { setPadding(0, 14, 0, 8) })
 
         val modes = BrainMode.values()
@@ -161,6 +164,46 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() { super.onPause(); monitorJob?.cancel() }
+
+    private fun showBrokerTickerSettings() {
+        val stored = FusionBrokerAliasSettings.load(this)
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val inset = (20 * resources.displayMetrics.density).toInt()
+            setPadding(inset, 0, inset, 0)
+        }
+        val editors = FusionScreenClassifier.DEFAULT_SYMBOLS.associateWith { symbol ->
+            fields.addView(TextView(this).apply { text = "OANDA:$symbol" })
+            EditText(this).apply {
+                setSingleLine(true)
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                    android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                hint = symbol
+                contentDescription = "$symbol uchun MT5 tickeri"
+                setText(stored[symbol].orEmpty())
+                fields.addView(this)
+            }
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("MT5 broker tickerlari")
+            .setMessage("Tickerlarni MT5 Kotirovkalar bo‘limidagi yozilishi bilan kiriting. Bo‘sh qator uchun shu aktivning OANDA tickeri ishlatiladi.")
+            .setView(ScrollView(this).apply { addView(fields) })
+            .setNegativeButton("Bekor qilish", null)
+            .setPositiveButton("Saqlash", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val aliases = editors.mapValues { (_, field) -> field.text.toString().trim() }
+                    .filterValues { it.isNotEmpty() }
+                if (FusionBrokerAliasSettings.save(this, aliases)) {
+                    dialog.dismiss()
+                } else {
+                    Toast.makeText(this, "Tickerlar takrorlanmasligi va MT5 yozilishiga mos bo‘lishi kerak.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        dialog.show()
+    }
 
     private fun label(t: String, s: Float, c: String, bold: Boolean = false, grav: Int = Gravity.START) = TextView(this).apply {
         text = t; textSize = s; setTextColor(Color.parseColor(c)); gravity = grav
