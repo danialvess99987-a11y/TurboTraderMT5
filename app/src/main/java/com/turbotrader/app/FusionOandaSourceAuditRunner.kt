@@ -16,7 +16,8 @@ internal class FusionOandaSourceAuditRunner(
     private val report: (String) -> Unit,
     private val finished: () -> Unit,
     private val chartProbe: ((FusionScanTarget,FusionState,(FusionAuditChartObservation?)->Unit)->Unit)? = null,
-    private val reportDetails: (String)->Unit = {}
+    private val reportDetails: (String)->Unit = {},
+    private val quarantined: () -> Unit = {}
 ) {
     private val handler=Handler(Looper.getMainLooper())
     private val audit=FusionOandaSourceAudit(symbols)
@@ -38,12 +39,31 @@ internal class FusionOandaSourceAuditRunner(
     private var readSequence=0L
     private var released=false
     private var lastReason=""
-    private val tick=object: Runnable {
+    private var wakeQueued = false
+    private val metrics = FusionEngineMetrics()
+    private val wake = Runnable {
+        wakeQueued = false
+        handler.removeCallbacks(tick)
+        tick.run()
+    }
+    private val readDeadline = Runnable {
+        if (chartPending) {
+            metrics.timeout(FusionEngineMetrics.Stage.DIAGNOSTIC_TOTAL)
+            cancel("OCR javobi kechikdi; Android resursi ajratildi")
+        }
+    }
+    private val tick: Runnable = object: Runnable {
         override fun run() {
             if (stopped) return
             try { step() } catch (_: RuntimeException) { cancel("Accessibility xatosi") }
-            if (!stopped) handler.postDelayed(this,400L)
+            if (!stopped && phase != Phase.READ_CHART) handler.postDelayed(this,400L)
         }
+    }
+
+    fun onTradingViewUpdated() {
+        if (stopped || wakeQueued || phase == Phase.READ_CHART) return
+        wakeQueued = true
+        handler.postDelayed(wake,80L)
     }
 
     private fun summary() = audit.summary() +
@@ -54,7 +74,7 @@ internal class FusionOandaSourceAuditRunner(
         reportDetails("Fusion X8 device audit\nmode="+
             (if (chartProbe==null) "SEARCH_ONLY" else "MTF")+
             "\nphase="+phase.name+"\nelapsed_ms="+elapsed+
-            "\nstatus="+reason+"\n"+audit.summary()+
+            "\nstatus="+reason+"\n"+audit.summary()+"\n"+metrics.summary()+
             if (chartProbe!=null) "\n"+frames.detailedReport() else "")
     }
 
@@ -70,11 +90,16 @@ internal class FusionOandaSourceAuditRunner(
         if (stopped) return
         stopped=true
         handler.removeCallbacks(tick)
+        handler.removeCallbacks(wake)
+        handler.removeCallbacks(readDeadline)
         nav.cancel()
         try {
             report(summary()+"\n"+reason)
             publish(reason)
-        } finally { drain() }
+        } finally {
+            if (chartPending) quarantined()
+            drain()
+        }
     }
 
     private fun drain() {
@@ -215,17 +240,24 @@ internal class FusionOandaSourceAuditRunner(
                 phase=Phase.READ_CHART; since=now; chartPending=true
                 publish("READ_CHART "+target.baseSymbol+" "+target.timeframe)
                 val readId=++readSequence
+                val readStartedAt = now
+                handler.postDelayed(readDeadline,CHART_READ_TIMEOUT_MS)
                 read(target,state) { observation ->
                     if (chartPending && readSequence == readId) {
                         chartPending=false
+                        handler.removeCallbacks(readDeadline)
                         if (!stopped) {
                             val received=SystemClock.elapsedRealtime()
                             if (!authorized()) cancel("audit bekor qilindi")
-                            else if (received < since || received-since > 12_000L)
+                            else if (!FusionDiagnosticCompletion(readStartedAt,CHART_READ_TIMEOUT_MS).isAccepting(received))
                                 cancel("grafik OCR timeout")
-                            else advanceFrame(target,observation != null,
-                                if(observation != null) "OCR mos" else "OCR noaniq",
-                                received,observation)
+                            else {
+                                metrics.record(FusionEngineMetrics.Stage.DIAGNOSTIC_TOTAL,readStartedAt,received)
+                                advanceFrame(target,observation != null,
+                                    if(observation != null) "OCR mos" else "OCR noaniq",
+                                    received,observation)
+                                if (!stopped) onTradingViewUpdated()
+                            }
                         }
                         drain()
                     }
@@ -234,4 +266,5 @@ internal class FusionOandaSourceAuditRunner(
             Phase.READ_CHART -> Unit
         }
     }
+    companion object { internal const val CHART_READ_TIMEOUT_MS = 4_500L }
 }

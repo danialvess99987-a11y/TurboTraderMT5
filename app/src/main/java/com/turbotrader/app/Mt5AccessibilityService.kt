@@ -294,6 +294,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 captureLease.isCurrent(token) && !isTurboRunning && (!fromStart || isTradingViewForeground())
             }
         }
+        var isolatedRead = false
         val runner = FusionOandaSourceAuditRunner(this,
             FusionScreenClassifier.DEFAULT_SYMBOLS.toList(),
             stateProvider = { fusionObserver.refreshForeground(); fusionObserver.latest },
@@ -301,7 +302,10 @@ class Mt5AccessibilityService : AccessibilityService() {
             report = { fusionAuditStatus = if (fromStart) "OANDA START — kuzatuv\n$it" else it },
             finished = {
                 try { chartReader?.close() } catch (_: RuntimeException) {}
-                if (captureLease.finish(token)) {
+                if (isolatedRead) {
+                    fusionDiagnosticBusy = false
+                    fusionAuditStatus += "\nOCR resursi bo‘shadi"
+                } else if (captureLease.finish(token)) {
                     captureLease.endDiagnosticMode()
                     fusionDiagnosticBusy = false
                 }
@@ -311,7 +315,17 @@ class Mt5AccessibilityService : AccessibilityService() {
             chartProbe = chartProbe?.let { reader ->
                 { target, prior, done -> reader.read(target,prior,done) }
             },
-            reportDetails = { fusionAuditReport = it })
+            reportDetails = { fusionAuditReport = it },
+            quarantined = {
+                // Reject the late frame and allow legacy MT5 monitoring again.
+                // Keep all diagnostics blocked until the separate OCR resource drains.
+                isolatedRead = true
+                captureLease.finish(token)
+                captureLease.endDiagnosticMode()
+                sourceAudit = null
+                startOwnsSourceAudit = false
+                fusionAuditStatus += "\nOCR resursi javobi kutilmoqda"
+            })
         sourceAudit = runner
         startOwnsSourceAudit = fromStart
         runner.start()
@@ -722,6 +736,9 @@ class Mt5AccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         fusionObserver.onEvent(event)
+        if (event?.packageName?.toString() == FusionStartRouting.TRADING_VIEW) {
+            sourceAudit?.onTradingViewUpdated()
+        }
     }
     override fun onInterrupt() { runEpoch.invalidate() }
 
