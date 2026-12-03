@@ -66,6 +66,15 @@ class FusionCloseEvidenceTest {
             assertNull(FusionCloseEvidence.closeReason(Double.NaN,n))
         }
     }
+    @Test fun pnlUsesExplicitSignOrColorFromTheSameFrame() {
+        assertEquals(0.35,FusionCloseEvidence.rowPnl("0.35","BLUE")!!,0.0)
+        assertEquals(-0.35,FusionCloseEvidence.rowPnl("0.35","RED")!!,0.0)
+        assertEquals(-0.35,FusionCloseEvidence.rowPnl("−0.35","BLUE")!!,0.0)
+        assertEquals(0.0,FusionCloseEvidence.rowPnl("0.00","GRAY")!!,0.0)
+        assertNull(FusionCloseEvidence.rowPnl("0.35","GRAY"))
+        assertNull(FusionCloseEvidence.rowPnl("0.035","BLUE"))
+    }
+
     @Test fun partialBatchUsesObservedPositionsForBothTargets() {
         val count = FusionCloseEvidence.positionCount(-3.0,listOf(-1.2,-1.0,-0.8),true)!!
         assertEquals(3,count)

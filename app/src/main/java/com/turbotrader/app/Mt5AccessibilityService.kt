@@ -1183,8 +1183,8 @@ class Mt5AccessibilityService : AccessibilityService() {
             rootInActiveWindow?.packageName?.toString()=="net.metaquotes.metatrader5" &&
             (screen==Mt5Screen.CHART || screen==Mt5Screen.TRADE)) {
             val riskPnl = if (screen == Mt5Screen.TRADE)
-                readVerifiedTradePnl(bmp,scale,nodes,boxes,emptyList(),h)
-            else readSignedChartBadge(nodes,boxes,w,h)
+                readFrameTradePnl(bmp,scale,boxes,h)
+            else readChartBadge(bmp,scale,boxes,w,h)
             val count = if (screen == Mt5Screen.TRADE)
                 verifiedTradeCount(bmp,scale,boxes,w,h,riskPnl) else null
             verifiedPositionCount = count
@@ -1762,6 +1762,10 @@ class Mt5AccessibilityService : AccessibilityService() {
         return right?.let { parsePnl(it.upper) }
     }
 
+    private fun readFrameTradePnl(bmp: Bitmap, scale: Float, boxes: List<OcrBox>, height: Int): Double? =
+        FusionCloseEvidence.consistentTotal(boxes.filter { it.rect.top < height * 0.14 }
+            .mapNotNull { FusionCloseEvidence.usdTotal(it.text,detectRectTextColor(bmp,it.rect,scale).name) })
+
     private fun readVerifiedTradePnl(
         bmp: Bitmap, scale: Float, nodes: List<NodeInfo>, boxes: List<OcrBox>, positions: List<PosRow>, h: Int
     ): Double? {
@@ -1893,7 +1897,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 val realCount = if (positions.isNotEmpty()) positions.size else activeOrderCount.coerceAtLeast(1)
                 activeOrderCount = realCount
 
-                val realPnl = readVerifiedTradePnl(bmp, scale, nodes, boxes, positions, h)
+                val realPnl = readFrameTradePnl(bmp,scale,boxes,h)
                 if (realPnl == null) {
                     lastStatusMsg = "SL/TP: umumiy USD PnL o'qilmadi! Qo'lda tekshiring"
                     return
@@ -2095,10 +2099,10 @@ class Mt5AccessibilityService : AccessibilityService() {
             val value = boxes.singleOrNull {
                 it.rect.centerX() >= width * 0.65 &&
                     it.rect.centerY() in row.rect.top..row.rect.bottom &&
-                    FusionCloseEvidence.signedBadge(it.text) != null
+                    FusionCloseEvidence.rowPnl(it.text,detectRectTextColor(bmp,it.rect,scale).name) != null
             } ?: return null
             if (!usedValues.add(value.rect)) return null
-            FusionCloseEvidence.signedBadge(value.text) ?: return null
+            FusionCloseEvidence.rowPnl(value.text,detectRectTextColor(bmp,value.rect,scale).name) ?: return null
         }
         return FusionCloseEvidence.positionCount(total,pnls,complete=true)
     }
@@ -2124,17 +2128,12 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
     }
 
-    private fun readSignedChartBadge(nodes: List<NodeInfo>,boxes: List<OcrBox>,w: Int,h: Int): Double? {
-        fun inBadge(r: Rect)=r.centerX() in (w*0.40).toInt()..(w*0.60).toInt() &&
-            r.top>=h*0.84 && r.bottom<=h*0.96
-        val frame=boxes.filter { inBadge(it.rect) }.mapNotNull {
-            FusionCloseEvidence.signedBadge(it.text)
-        }.distinct()
-        // Do not combine OCR and a later Accessibility observation as if atomic.
-        if (frame.isNotEmpty()) return frame.singleOrNull()
-        return nodes.filter { inBadge(it.rect) }.mapNotNull {
-            FusionCloseEvidence.signedBadge(it.text)
-        }.distinct().singleOrNull()
+    private fun readChartBadge(bmp: Bitmap, scale: Float, boxes: List<OcrBox>, w: Int, h: Int): Double? {
+        val values = boxes.filter {
+            it.rect.centerX() in (w*0.40).toInt()..(w*0.60).toInt() &&
+                it.rect.top >= h*0.84 && it.rect.bottom <= h*0.96
+        }.mapNotNull { FusionCloseEvidence.rowPnl(it.text,detectRectTextColor(bmp,it.rect,scale).name) }
+        return FusionCloseEvidence.consistentTotal(values)
     }
 
     private fun extractChartPnlStrict(

@@ -36,6 +36,12 @@ internal object FusionCloseEvidence {
     }
 
     // A row count is usable only for the same account total and a fully visible list.
+    fun rowPnl(text: String, color: String): Double? {
+        val normalized = normalize(text)
+        if (normalized == "0.00" || normalized == "0,00") return 0.0
+        return usdTotal("$normalized USD",color)
+    }
+
     fun positionCount(total: Double?, rowPnls: List<Double>, complete: Boolean): Int? {
         if (!complete || total == null || !total.isFinite() || rowPnls.isEmpty() ||
             rowPnls.any { !it.isFinite() }) return null
