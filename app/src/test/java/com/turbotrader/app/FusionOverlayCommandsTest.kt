@@ -32,6 +32,55 @@ class FusionOverlayCommandsTest {
         assertFalse(state.hidden())
     }
 
+    @Test fun showRequestsCannotInterruptAnOwnedBurst() {
+        val state = FusionOverlayCommands()
+        val owner = Any()
+        val acquired = state.holdForBurst(owner)!!
+        val show = state.request(false)
+        assertNull(state.holdForBurst(Any()))
+        assertNull(state.releaseBurst(Any()))
+        assertFalse(state.applyIfCurrent(acquired) { fail("stale request") })
+        assertTrue(state.applyIfCurrent(show) { assertTrue(it) })
+        assertTrue(state.hidden())
+        val released = state.releaseBurst(owner)!!
+        assertTrue(state.applyIfCurrent(released) { assertFalse(it) })
+    }
+
+    @Test fun releasingBurstPreservesOtherHideRequests() {
+        val state = FusionOverlayCommands()
+        val owner = Any()
+        state.holdForBurst(owner)
+        state.request(true)
+        state.releaseBurst(owner)
+        assertTrue(state.hidden())
+        state.reset()
+        assertNull(state.releaseBurst(owner))
+        assertFalse(state.hidden())
+    }
+
+    @Test fun cancelledWaiterCannotReleaseOverlayBeforeAndroidFinishes() {
+        var releases = 0
+        val lifetime = FusionBurstOverlayLifetime { releases++ }
+        lifetime.beginGesture()
+        lifetime.endBurst()
+        assertEquals(0,releases)
+        lifetime.endGesture()
+        lifetime.endBurst()
+        assertEquals(1,releases)
+    }
+
+    @Test fun completedIntermediateGesturesCannotReleaseTheOverlay() {
+        var releases = 0
+        val lifetime = FusionBurstOverlayLifetime { releases++ }
+        repeat(5) {
+            lifetime.beginGesture()
+            lifetime.endGesture()
+        }
+        assertEquals(0,releases)
+        lifetime.endBurst()
+        assertEquals(1,releases)
+    }
+
     @Test fun initialRenderUsesLatestDesiredState() {
         val state = FusionOverlayCommands()
         state.request(true)

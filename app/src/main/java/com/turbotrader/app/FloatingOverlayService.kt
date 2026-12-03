@@ -26,8 +26,19 @@ class FloatingOverlayService : Service() {
         @Volatile private var activeInstance: FloatingOverlayService? = null
         private val mainHandler = Handler(Looper.getMainLooper())
 
-        fun setXRayMode(hidden: Boolean) {
-            val request = overlayCommands.request(hidden)
+        fun setXRayMode(hidden: Boolean) = renderOverlay(overlayCommands.request(hidden))
+
+        internal fun holdOverlayForBurst(owner: Any): Boolean {
+            val request = overlayCommands.holdForBurst(owner) ?: return false
+            renderOverlay(request)
+            return true
+        }
+
+        internal fun releaseOverlayForBurst(owner: Any) {
+            overlayCommands.releaseBurst(owner)?.let(::renderOverlay)
+        }
+
+        private fun renderOverlay(request: FusionOverlayCommands.Request) {
             val apply = Runnable {
                 overlayCommands.applyIfCurrent(request) { value ->
                     activeInstance?.applyXRay(value)
