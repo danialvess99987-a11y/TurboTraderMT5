@@ -60,4 +60,17 @@ class FusionOandaSignalTest {
         val dispersed = early.mapIndexed { i, frame -> if (i == 1) frame.copy(capturedAtMs = now) else frame }
         assertTrue(FusionOandaSignals.rankForRefresh(dispersed, aliases, now).isEmpty())
     }
+
+    @Test fun incompleteRefreshKeepsFreshAlternativeWithoutMixingOldAndNewFrames() {
+        val previous = frames("XAUUSD", 1, 101.0) + frames("EURUSD", 7, 100.25)
+        val refreshed = frames("XAUUSD", 20, 101.1)
+
+        val incomplete = FusionOandaSignals.replaceAssetFrames(previous, "XAUUSD", refreshed.take(1))
+        assertEquals("EURUSD", FusionOandaSignals.rank(incomplete, aliases, now).single().baseSymbol)
+
+        val complete = FusionOandaSignals.replaceAssetFrames(previous, "XAUUSD", refreshed)
+        assertEquals(listOf("XAUUSD", "EURUSD"), FusionOandaSignals.rank(complete, aliases, now).map { it.baseSymbol })
+        assertTrue(complete.filter { it.target.baseSymbol == "XAUUSD" }.none { it.frameId < 20L })
+        assertTrue(FusionOandaSignals.rank(incomplete, aliases, now + 25_001L).isEmpty())
+    }
 }
