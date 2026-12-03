@@ -53,6 +53,19 @@ class FusionCloseEvidenceTest {
             assertEquals(batch.toDouble(), FusionCloseEvidence.lossTarget(batch), 0.0)
         }
     }
+    @Test fun thresholdsTriggerAtEqualityAndIgnoreInvalidTotals() {
+        for (n in listOf(1,3,5)) {
+            val tp=FusionCloseEvidence.profitTarget(n)
+            val sl=FusionCloseEvidence.lossTarget(n)
+            assertNull(FusionCloseEvidence.closeReason(tp-0.01,n))
+            assertNull(FusionCloseEvidence.closeReason(-sl+0.01,n))
+            assertEquals("TP",FusionCloseEvidence.closeReason(tp,n))
+            assertEquals("SL",FusionCloseEvidence.closeReason(-sl,n))
+            assertEquals("SL",FusionCloseEvidence.closeReason(-sl-0.01,n))
+            assertNull(FusionCloseEvidence.closeReason(null,n))
+            assertNull(FusionCloseEvidence.closeReason(Double.NaN,n))
+        }
+    }
     @Test fun missingOrContradictoryEvidenceCannotReleaseVerification() {
         for (trade in listOf(false,true)) for (empty in listOf(false,true))
             for (rows in listOf(false,true)) for (total in listOf(null,0.0,-6.0,1.0))

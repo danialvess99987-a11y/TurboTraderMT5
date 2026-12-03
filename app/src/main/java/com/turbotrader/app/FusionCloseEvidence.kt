@@ -28,6 +28,15 @@ internal object FusionCloseEvidence {
     fun profitTarget(batch: Int): Double = (PROFIT_CENTS * requireNotNull(batchSize(batch))) / 100.0
     fun lossTarget(batch: Int): Double = LOSS_PER_ORDER_USD * requireNotNull(batchSize(batch))
 
+    fun closeReason(totalUsd: Double?, batch: Int): String? {
+        if (totalUsd == null || !totalUsd.isFinite()) return null
+        return when {
+            totalUsd <= -lossTarget(batch) -> "SL"
+            totalUsd >= profitTarget(batch) -> "TP"
+            else -> null
+        }
+    }
+
     fun freshFrame(start: Long, now: Long) =
         start >= 0L && now >= start && now - start <= 2000L
 

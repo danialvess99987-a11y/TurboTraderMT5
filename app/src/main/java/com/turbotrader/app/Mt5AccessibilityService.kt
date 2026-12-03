@@ -110,8 +110,6 @@ class Mt5AccessibilityService : AccessibilityService() {
     @Volatile private var xrayHoldUntilMs = 0L
     private var noPositionScansCount = 0
 
-    private var closeConfirmStreak = 0
-    private var lastCloseDir = ""
     private var openSignalStreak = 0
     private var lastOpenSignalAction = ""
 
@@ -166,7 +164,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             engineMetrics.timeout(FusionEngineMetrics.Stage.LEGACY_TOTAL)
         }
         openSignalStreak = 0
-        closeConfirmStreak = 0
         if (isTurboRunning) {
             lastStatusMsg = "✅ Internet qayta ulandi — tahlil davom etmoqda!"
         }
@@ -715,7 +712,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         instance = null
     }
 
-    private fun captureScreen() {
+    private suspend fun captureScreen() {
         val frameEpoch = runEpoch.snapshot()
         val frameWindow = rootInActiveWindow?.takeIf {
             it.packageName?.toString() == "net.metaquotes.metatrader5"
@@ -731,7 +728,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         val useXRay = isTurboRunning && (needXRayNextScan || closeStage != CloseStage.IDLE || switchStage != SwitchStage.IDLE)
         if (useXRay) {
             FloatingOverlayService.setXRayMode(true)
-            Thread.sleep(70L)
+            delay(70L)
         }
 
         try {
@@ -754,7 +751,9 @@ class Mt5AccessibilityService : AccessibilityService() {
                     } finally {
                         try { hb.close() } catch (_: Exception) {}
                         captureLease.publishIfCurrent(lease) {
-                            if (useXRay && closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE && System.currentTimeMillis() >= xrayHoldUntilMs) {
+                            if (useXRay && (closeStage == CloseStage.VERIFY_CLOSED ||
+                                    (closeStage == CloseStage.IDLE && switchStage == SwitchStage.IDLE &&
+                                        System.currentTimeMillis() >= xrayHoldUntilMs))) {
                                 FloatingOverlayService.setXRayMode(false)
                             }
                         }
@@ -821,7 +820,7 @@ class Mt5AccessibilityService : AccessibilityService() {
 
                 override fun onFailure(code: Int) {
                     captureLease.finishWith(lease) {
-                        if (useXRay && System.currentTimeMillis() >= xrayHoldUntilMs) {
+                        if (useXRay && (closeStage == CloseStage.VERIFY_CLOSED || System.currentTimeMillis() >= xrayHoldUntilMs)) {
                             FloatingOverlayService.setXRayMode(false)
                         }
                         if (code == ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS) {
@@ -841,8 +840,6 @@ class Mt5AccessibilityService : AccessibilityService() {
         closeStage = CloseStage.IDLE
         closeStartedAt = 0L
         closeRetries = 0
-        closeConfirmStreak = 0
-        lastCloseDir = ""
         if (switchStage == SwitchStage.IDLE) {
             xrayHoldUntilMs = 0L
             FloatingOverlayService.setXRayMode(false)
@@ -1187,9 +1184,10 @@ class Mt5AccessibilityService : AccessibilityService() {
             val riskPnl=if (screen==Mt5Screen.TRADE)
                 readVerifiedTradePnl(bmp,scale,nodes,boxes,emptyList(),h)
             else readSignedChartBadge(nodes,boxes,w,h)
-            if (riskPnl!=null && riskPnl<=-totalTargetSl()) {
+            val reason = FusionCloseEvidence.closeReason(riskPnl,sessionOrders)
+            if (riskPnl != null && reason != null) {
                 resetSwitch()
-                startClose("SL",riskPnl,if (screen==Mt5Screen.TRADE)
+                startClose(reason,riskPnl,if (screen==Mt5Screen.TRADE)
                     CloseStage.TAP_BULK_DOTS else CloseStage.TO_TRADE)
                 needXRayNextScan=true
                 runStrictBulkClose(bmp,scale,nodes,boxes,full,w,h,screen)
@@ -1314,25 +1312,6 @@ class Mt5AccessibilityService : AccessibilityService() {
                 return
             }
 
-            if (autoCloseEnabled && hasOpenPos && verifiedPnl != null) {
-                val hitTp = verifiedPnl >= reqTp
-                val hitSl = verifiedPnl <= -reqSl
-                if (hitTp || hitSl) {
-                    val dir = if (hitTp) "TP" else "SL"
-                    val fastHit = (hitTp && verifiedPnl >= reqTp * 1.15) || (hitSl && verifiedPnl <= -reqSl * 1.10)
-                    closeConfirmStreak = if (lastCloseDir == dir) closeConfirmStreak + 1 else 1
-                    lastCloseDir = dir
-                    if (fastHit || hitSl || closeConfirmStreak >= 2) {
-                        startClose(dir, verifiedPnl, CloseStage.TAP_BULK_DOTS)
-                        runStrictBulkClose(bmp, scale, nodes, boxes, full, w, h, screen)
-                        return
-                    }
-                    lastStatusMsg = "Tasdiqlanmoqda ($dir ${fmtUsd(verifiedPnl)} / ${nPos}x)..."
-                    return
-                }
-            }
-            closeConfirmStreak = 0
-            lastCloseDir = ""
             lastStatusMsg = if (!hasOpenPos) "Ochiq bitim yo‘q — Чарты ga o‘ting"
             else "${nPos} ta bitim (${liveFloatingPnl}) | Maqsad: +${fmt2(reqTp)}$ / -${fmt2(reqSl)}$"
             return
@@ -1342,7 +1321,6 @@ class Mt5AccessibilityService : AccessibilityService() {
         if (screen == Mt5Screen.QUOTES) {
             needXRayNextScan = false
             openSignalStreak = 0
-            closeConfirmStreak = 0
             screenContextLabel = "KOTIROVKI RADAR"
             val scanned = TurboEngine.updateQuotesScan(scanQuotes(boxes, w, h))
             val topLocal = scanned.firstOrNull()
@@ -1376,36 +1354,6 @@ class Mt5AccessibilityService : AccessibilityService() {
         val effCount = activeOrderCount.coerceAtLeast(1)
         val reqTotalTp = totalTargetTp()
         val reqTotalSl = totalTargetSl()
-
-        if (isTurboRunning && autoCloseEnabled && hasOpenPosOnChart && totalChartPnl != null) {
-            val hitTp = totalChartPnl >= reqTotalTp
-            val hitSl = totalChartPnl <= -reqTotalSl
-            if (hitTp || hitSl) {
-                val dir = if (hitTp) "TP" else "SL"
-                val fastHit = (hitTp && totalChartPnl >= reqTotalTp * 1.15) || (hitSl && totalChartPnl <= -reqTotalSl * 1.10)
-                closeConfirmStreak = if (lastCloseDir == dir) closeConfirmStreak + 1 else 1
-                lastCloseDir = dir
-                if (fastHit || hitSl || closeConfirmStreak >= 2) {
-                    val now = System.currentTimeMillis()
-                    if (hitSl || now - lastTabSwitchTime > 2800L) {
-                        lastTabSwitchTime = now
-                        needXRayNextScan = true
-                        startClose(dir, totalChartPnl, CloseStage.TO_TRADE)
-                        runStrictBulkClose(bmp, scale, nodes, boxes, full, w, h, screen)
-                        return
-                    }
-                } else {
-                    lastStatusMsg = "Chegara tekshirilmoqda ($dir: ${fmtUsd(totalChartPnl)} / ${effCount}x)..."
-                    return
-                }
-            } else {
-                closeConfirmStreak = 0
-                lastCloseDir = ""
-            }
-        } else {
-            closeConfirmStreak = 0
-            lastCloseDir = ""
-        }
 
         var sellRect: Rect? = null
         var buyRect: Rect? = null
@@ -1862,6 +1810,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         uiHandler.postDelayed({
             if (runEpoch.allows(attemptEpoch) && closeStage != CloseStage.IDLE &&
                 closeStage != CloseStage.TO_CHART) {
+                FloatingOverlayService.setXRayMode(false)
                 lastStatusMsg = "MT5 yopilishi tasdiqlanmadi. Pozitsiyalarni qo‘lda tekshiring!"
                 android.widget.Toast.makeText(this@Mt5AccessibilityService,lastStatusMsg,
                     android.widget.Toast.LENGTH_LONG).show()
@@ -1907,6 +1856,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 lastStatusMsg = "$label -> 'Закрыть все позиции' bosildi"
                 closeRetries = 0
                 closeStage = CloseStage.VERIFY_CLOSED
+                FloatingOverlayService.setXRayMode(false)
                 closeStartedAt = android.os.SystemClock.elapsedRealtime()
             } else resetClose()
             return
@@ -1938,20 +1888,20 @@ class Mt5AccessibilityService : AccessibilityService() {
 
                 val realCount = if (positions.isNotEmpty()) positions.size else activeOrderCount.coerceAtLeast(1)
                 activeOrderCount = realCount
-                val realTp = totalTargetTp()
-                val realSl = totalTargetSl()
 
                 val realPnl = readVerifiedTradePnl(bmp, scale, nodes, boxes, positions, h)
                 if (realPnl == null) {
                     lastStatusMsg = "SL/TP: umumiy USD PnL o'qilmadi! Qo'lda tekshiring"
                     return
                 }
-                if (realPnl < realTp && realPnl > -realSl) {
-                    lastStatusMsg = "Yopish bekor: ${realCount}x PnL (${realPnl?.let { fmtUsd(it) } ?: "--"}) < +${fmt2(realTp)}$ / -${fmt2(realSl)}$"
-                    resetClose(); return
+                val verifiedReason = FusionCloseEvidence.closeReason(realPnl,sessionOrders)
+                if (verifiedReason == null) {
+                    lastStatusMsg = "MT5 Trade jami natijasi yopish chegarasiga yetmagan"
+                    resetClose()
+                    return
                 }
                 closePnl = realPnl
-                closeReason = if (realPnl >= realTp) "TP" else "SL"
+                closeReason = verifiedReason
 
                 val tappedDots = clickPositionsDotsNode(w)
 
