@@ -89,6 +89,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     private enum class Mt5Screen {
         OTHER_APP, CHART, SYMBOL_MENU, TRADE, QUOTES, HISTORY, MESSAGES, INDICATORS, ORDER_SCREEN, SIDE_MENU, BULK_MENU, MT5_OTHER
     }
+    private enum class CloseDispatch { NO_NODE, NOT_SENT, ACCEPTED, UNCERTAIN }
     private enum class CloseStage { IDLE, TO_TRADE, TAP_BULK_DOTS, WAIT_BULK_MENU, VERIFY_CLOSED, VERIFY_MANUALLY, TO_CHART }
     private enum class SwitchStage { IDLE, OPEN_DROPDOWN, FIND_AND_TAP_TARGET, VERIFY_SWITCHED }
     private enum class PillColor { GRAY, BLUE, RED, UNKNOWN }
@@ -1844,7 +1845,8 @@ class Mt5AccessibilityService : AccessibilityService() {
         val attemptEpoch = closeEpoch
         uiHandler.postDelayed({
             if (runEpoch.allows(attemptEpoch) && closeStage != CloseStage.IDLE &&
-                closeStage != CloseStage.TO_CHART) {
+                closeStage != CloseStage.TO_CHART && closeStage != CloseStage.VERIFY_CLOSED &&
+                closeStage != CloseStage.VERIFY_MANUALLY) {
                 FloatingOverlayService.setXRayMode(false)
                 lastStatusMsg = "MT5 yopilishi tasdiqlanmadi. Pozitsiyalarni qo‘lda tekshiring!"
                 android.widget.Toast.makeText(this@Mt5AccessibilityService,lastStatusMsg,
@@ -1894,16 +1896,20 @@ class Mt5AccessibilityService : AccessibilityService() {
                 return
             }
             if (!recordUnresolvedClose(true)) return
-            val clicked = clickCloseAllNode() || clickCloseAllByOcr(boxes, w, h)
-            if (clicked) {
+            val nodeResult = clickCloseAllNode()
+            val dispatch = if (nodeResult == CloseDispatch.NO_NODE) clickCloseAllByOcr(boxes,w,h) else nodeResult
+            if (dispatch == CloseDispatch.ACCEPTED) {
                 lastStatusMsg = "$label -> 'Закрыть все позиции' bosildi"
                 closeRetries = 0
                 closeStage = CloseStage.VERIFY_CLOSED
                 FloatingOverlayService.setXRayMode(false)
                 closeStartedAt = android.os.SystemClock.elapsedRealtime()
             } else {
-                if (recordUnresolvedClose(false)) resetClose()
-                else closeStage = CloseStage.VERIFY_MANUALLY
+                if (dispatch == CloseDispatch.NOT_SENT && recordUnresolvedClose(false)) resetClose()
+                else {
+                    closeStage = CloseStage.VERIFY_MANUALLY
+                    FloatingOverlayService.setXRayMode(false)
+                }
             }
             return
         }
@@ -1959,6 +1965,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 val tappedDots = clickPositionsDotsNode(w)
 
                 if (tappedDots) {
+                    closeRetries = 0
                     lastStatusMsg = "$label -> Позиции (...) bosildi, menyu kutilmoqda..."
                     closeStage = CloseStage.WAIT_BULK_MENU
                     closeStartedAt = android.os.SystemClock.elapsedRealtime()
@@ -2075,37 +2082,42 @@ class Mt5AccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun clickCloseAllNode(): Boolean {
-        if (!isTurboRunning || !autoCloseEnabled) return false
-        val root = rootInActiveWindow ?: return false
-        if (root.packageName?.toString() != "net.metaquotes.metatrader5") return false
+    private fun clickCloseAllNode(): CloseDispatch {
+        if (!isTurboRunning || !autoCloseEnabled) return CloseDispatch.NOT_SENT
+        val root = rootInActiveWindow ?: return CloseDispatch.NOT_SENT
+        if (root.packageName?.toString() != "net.metaquotes.metatrader5") return CloseDispatch.NOT_SENT
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         val candidates = mutableListOf<AccessibilityNodeInfo>()
         queue.add(root)
         var seen=0
         while (queue.isNotEmpty()) {
-            if (++seen>280) return false
+            if (++seen>280) return CloseDispatch.NOT_SENT
             val node=queue.removeFirst()
             if (!node.isVisibleToUser) continue
             if (FusionCloseEvidence.exactCloseAll(node.text?.toString().orEmpty()) &&
                 node.isEnabled && node.isClickable) candidates.add(node)
             for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
         }
-        val node=candidates.singleOrNull() ?: return false
+        if (candidates.isEmpty()) return CloseDispatch.NO_NODE
+        val node=candidates.singleOrNull() ?: return CloseDispatch.NOT_SENT
         if (!node.refresh() || !node.isVisibleToUser || !node.isEnabled || !node.isClickable ||
-            !FusionCloseEvidence.exactCloseAll(node.text?.toString().orEmpty())) return false
-        val active=rootInActiveWindow ?: return false
+            !FusionCloseEvidence.exactCloseAll(node.text?.toString().orEmpty())) return CloseDispatch.NOT_SENT
+        val active=rootInActiveWindow ?: return CloseDispatch.NOT_SENT
         if (active.packageName?.toString() != "net.metaquotes.metatrader5" ||
-            active.windowId != root.windowId || node.windowId != root.windowId) return false
-        return runEpoch.allows(closeEpoch) && autoCloseEnabled && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            active.windowId != root.windowId || node.windowId != root.windowId) return CloseDispatch.NOT_SENT
+        if (!runEpoch.allows(closeEpoch) || !autoCloseEnabled) return CloseDispatch.NOT_SENT
+        return if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) CloseDispatch.ACCEPTED
+        else CloseDispatch.UNCERTAIN
     }
 
-    private fun clickCloseAllByOcr(boxes: List<OcrBox>, w: Int, h: Int): Boolean {
-        if (!isTurboRunning) return false
+    private fun clickCloseAllByOcr(boxes: List<OcrBox>, w: Int, h: Int): CloseDispatch {
+        if (!isTurboRunning) return CloseDispatch.NOT_SENT
         val bounds = FusionCloseEvidence.closeAllBounds(boxes.map {
             FusionLocatedText(it.text,FusionScreenRect(it.rect.left,it.rect.top,it.rect.right,it.rect.bottom))
-        },w,h) ?: return false
-        return runEpoch.allows(closeEpoch) && autoCloseEnabled && tap((bounds.left+bounds.right)/2f,(bounds.top+bounds.bottom)/2f)
+        },w,h) ?: return CloseDispatch.NOT_SENT
+        if (!runEpoch.allows(closeEpoch) || !autoCloseEnabled) return CloseDispatch.NOT_SENT
+        return if (tap((bounds.left+bounds.right)/2f,(bounds.top+bounds.bottom)/2f)) CloseDispatch.ACCEPTED
+        else CloseDispatch.UNCERTAIN
     }
 
     private fun verifiedTradeCount(
