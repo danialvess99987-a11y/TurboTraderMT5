@@ -81,7 +81,24 @@ class FusionStartMt5EvidenceTest {
         val handoff = FusionStartMt5Evidence(0L, 26_000L, observations)
         val match = requireNotNull(handoff.match("XAUUSD", quote, 26_100L, 26_200L))
         assertEquals(setOf("M1"), match.freshTimeframes)
-        assertFalse(handoff.expired(51_000L))
-        assertTrue(handoff.expired(51_001L))
+        assertFalse(handoff.expired(50_010L))
+        assertTrue(handoff.expired(50_011L))
+        assertNull(handoff.match("XAUUSD", quote, 50_011L, 50_011L))
+    }
+
+    @Test fun aFreshChartForAnotherAssetCannotValidateTheActiveMt5Ticker() {
+        val observations = listOf(frame("XAUUSD", "M5", 1_000L, 1),
+            frame("USOIL", "M5", 25_500L, 2))
+        val handoff = FusionStartMt5Evidence(0L, 26_000L, observations)
+        assertFalse(handoff.expired(26_200L))
+        assertNull(handoff.match("XAUUSD", quote, 26_100L, 26_200L))
+        assertNotNull(handoff.match("USOIL", quote, 26_100L, 26_200L))
+    }
+
+    @Test fun onlyAnUnambiguousFrameWithAConfiguredTickerKeepsTheHandoffOpen() {
+        val observations = listOf(frame("XAUUSD", "M5", 25_500L, 1),
+            frame("XAUUSD", "M5", 25_550L, 2), frame("AUDUSD", "M5", 25_600L, 3))
+        val handoff = FusionStartMt5Evidence(0L, 26_000L, observations)
+        assertTrue(handoff.expired(26_000L))
     }
 }

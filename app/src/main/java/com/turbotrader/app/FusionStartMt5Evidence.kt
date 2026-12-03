@@ -10,7 +10,17 @@ internal class FusionStartMt5Evidence(
 ) {
     private val baseByBroker = FusionBrokerMapping.unambiguous(brokerMapping)
         .entries.associate { (base, broker) -> broker to base }
-    private val frames = observations.groupBy { it.target.baseSymbol }
+    private val frames = observations.groupBy { it.target.baseSymbol }.mapValues { (_, asset) ->
+        asset.groupBy { it.target.timeframe }.mapNotNull { (timeframe, candidates) ->
+            val observation = candidates.singleOrNull() ?: return@mapNotNull null
+            if (observation.capturedAtMs !in startedAtMs..handoffAtMs) return@mapNotNull null
+            timeframe to observation.capturedAtMs
+        }.toMap()
+    }
+    private val latestMatchedCaptureAtMs = baseByBroker.values.asSequence()
+        .mapNotNull { frames[it] }
+        .flatMap { it.values.asSequence() }
+        .maxOrNull()
 
     data class Match(
         val symbol: String,
@@ -29,16 +39,15 @@ internal class FusionStartMt5Evidence(
         if (capturedAtMs < handoffAtMs || !FusionCloseEvidence.freshFrame(capturedAtMs, nowMs) ||
             !quote.bid.isFinite() || !quote.ask.isFinite() || quote.bid <= 0 || quote.ask < quote.bid)
             return null
-        val fresh = asset.groupBy { it.target.timeframe }.filterValues {
-            val observation = it.singleOrNull() ?: return@filterValues false
-            observation.capturedAtMs in startedAtMs..handoffAtMs &&
-                nowMs - observation.capturedAtMs <= settings.indicatorMaxAgeMs
-        }.keys
+        val fresh = asset.filterValues { nowMs - it <= settings.indicatorMaxAgeMs }.keys
+        if (fresh.isEmpty()) return null
         return Match(symbol, base, fresh, nowMs - startedAtMs)
     }
 
-    fun expired(nowMs: Long): Boolean =
-        nowMs < handoffAtMs || nowMs - handoffAtMs > settings.indicatorMaxAgeMs
+    fun expired(nowMs: Long): Boolean {
+        val latestCapture = latestMatchedCaptureAtMs ?: return true
+        return nowMs < handoffAtMs || nowMs - latestCapture > settings.indicatorMaxAgeMs
+    }
 
     companion object {
         private val price = Regex("""\d+\.\d+""")
