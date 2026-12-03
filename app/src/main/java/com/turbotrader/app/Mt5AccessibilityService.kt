@@ -1226,6 +1226,12 @@ class Mt5AccessibilityService : AccessibilityService() {
             val mayProbe = screen != Mt5Screen.CHART ||
                 lastTradeProbeAtMs?.let { now - it >= 3_000L } != false
             if (riskPnl != null && reason != null && mayProbe) {
+                if (screen == Mt5Screen.TRADE &&
+                    lastPositionsMenuAttemptAtMs?.let { now - it < 15_000L } == true) {
+                    resetSwitch()
+                    lastStatusMsg = "MT5 menyu holati noaniq. Qayta tekshiruv kutilmoqda."
+                    return
+                }
                 returnFromProbe = screen == Mt5Screen.CHART
                 if (returnFromProbe) lastTradeProbeAtMs = now
                 resetSwitch()
@@ -1906,7 +1912,6 @@ class Mt5AccessibilityService : AccessibilityService() {
             if (!recordUnresolvedClose(true)) return
             val dispatch = clickCloseAllNode(boxes,w,h)
             if (dispatch == CloseDispatch.ACCEPTED) {
-                lastPositionsMenuAttemptAtMs = null
                 lastStatusMsg = "$label -> 'Закрыть все позиции' bosildi"
                 closeRetries = 0
                 closeStage = CloseStage.VERIFY_CLOSED
@@ -2292,10 +2297,14 @@ class Mt5AccessibilityService : AccessibilityService() {
     private fun fmt2(v: Double) = String.format(Locale.US, "%.2f", v)
     private fun fmtUsd(v: Double) = String.format(Locale.US, "%s%.2f$", if (v > 0.0001) "+" else "", v)
 
+    private fun overlayAllowsTouch(x: Int,y: Int): Boolean =
+        !FloatingOverlayService.overlayBounds.contains(x,y) ||
+            FloatingOverlayService.overlayCaptureState().first
+
     private suspend fun dispatchObservedOrderTap(x: Float,y: Float,epoch: Long,windowId: Int): Boolean =
         suspendCancellableCoroutine { continuation ->
             if (Build.VERSION.SDK_INT<Build.VERSION_CODES.N || !canDispatchOrder(epoch,windowId) ||
-                !orderGestureInFlight.compareAndSet(false,true)) {
+                !overlayAllowsTouch(x.toInt(),y.toInt()) || !orderGestureInFlight.compareAndSet(false,true)) {
                 continuation.resume(false)
                 return@suspendCancellableCoroutine
             }
@@ -2348,7 +2357,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 val active=try { rootInActiveWindow } catch (_: RuntimeException) { null }
                 if (runEpoch.allows(epoch) && active!=null &&
                     active.packageName?.toString()=="net.metaquotes.metatrader5" &&
-                    active.windowId==expectedWindow) dispatchGesture(g,null,null)
+                    active.windowId==expectedWindow && overlayAllowsTouch(tx,ty)) dispatchGesture(g,null,null)
             }, 45L)
             if (!busyFlow) {
                 uiHandler.postDelayed({
@@ -2359,7 +2368,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
             return true
         }
-        return dispatchGesture(g, null, null)
+        return overlayAllowsTouch(tx,ty) && dispatchGesture(g, null, null)
     }
 
     private fun beep(ok: Boolean) {
