@@ -1,6 +1,8 @@
 package com.turbotrader.app
 
 import android.accessibilityservice.AccessibilityService
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognizer
@@ -12,9 +14,34 @@ internal class FusionOandaChartTextReader(
     private val service: AccessibilityService,
     private val capture: FusionWindowCapture,
     private val reader: TextRecognizer,
+    private val refreshChart: (() -> FusionState?)? = null,
     private val authorized: () -> Boolean
 ) {
+    private val scale by lazy { FusionTradingViewAutoScale(service, capture.frameRegistry) }
+    private val handler = Handler(Looper.getMainLooper())
+
     fun read(target: FusionScanTarget, prior: FusionState, done: (FusionAuditChartObservation?)->Unit) {
+        val refresh = refreshChart
+        readFrame(target, prior) { original ->
+            if (original == null || refresh == null || !scale.enable(original, authorized)) {
+                done(original)
+                return@readFrame
+            }
+            // Consume only a new chart observation after an accepted change.
+            handler.postDelayed({
+                val state = if (authorized()) refresh() else null
+                if (state == null) done(null) else readFrame(target, state) { updated ->
+                    done(updated?.takeIf {
+                        it.frameId > original.frameId && it.windowId == original.windowId &&
+                            scale.enabled(it, authorized)
+                    }?.copy(autoScaleVerified = true))
+                }
+            }, 350L)
+        }
+    }
+
+    private fun readFrame(target: FusionScanTarget, prior: FusionState,
+                          done: (FusionAuditChartObservation?) -> Unit) {
         val symbol=target.baseSymbol
         if (!authorized()) { done(null); return }
         capture.capture("com.tradingview.tradingviewapp") { result ->
@@ -47,7 +74,8 @@ internal class FusionOandaChartTextReader(
                                     result.capturedAtMs,now,setOf(symbol)) != null)
                                 FusionAuditChartObservation(target,result.frameId,result.capturedAtMs,
                                     FusionIndicatorAuditText.read(lines),
-                                    FusionAuditSpatialEvidence.measure(target,bitmap.width,bitmap.height,located))
+                                    FusionAuditSpatialEvidence.measure(target,bitmap.width,bitmap.height,located),
+                                    windowId = result.windowId)
                             else null
                         }
                     } catch (_: RuntimeException) { null }

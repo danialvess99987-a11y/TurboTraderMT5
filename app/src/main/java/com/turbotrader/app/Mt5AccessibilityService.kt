@@ -386,7 +386,10 @@ class Mt5AccessibilityService : AccessibilityService() {
             return false
         } else null
         val chartProbe = chartReader?.let { reader ->
-            FusionOandaChartTextReader(this,fusionCapture,reader) {
+            val refresh: (() -> FusionState?)? = if (fromStart) {
+                { fusionObserver.refreshForeground(); fusionObserver.latest }
+            } else null
+            FusionOandaChartTextReader(this, fusionCapture, reader, refresh) {
                 captureLease.isCurrent(token) && !isTurboRunning && (!fromStart || isTradingViewForeground())
             }
         }
