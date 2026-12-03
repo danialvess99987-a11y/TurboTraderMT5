@@ -738,9 +738,15 @@ class Mt5AccessibilityService : AccessibilityService() {
             delay(70L)
         }
 
+        val overlayHiddenAtRequest = FloatingOverlayService.isOverlayHiddenForCapture
+        val overlayAtRequest = Rect(FloatingOverlayService.overlayBounds)
         try {
             takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
                 override fun onSuccess(res: ScreenshotResult) {
+                    val overlayAtCapture = Rect(overlayAtRequest).apply {
+                        union(FloatingOverlayService.overlayBounds)
+                    }
+                    val capturedWithoutOverlay = overlayHiddenAtRequest && FloatingOverlayService.isOverlayHiddenForCapture
                     val hb = res.hardwareBuffer
                     if (!captureLease.isCurrent(lease)) {
                         try { hb.close() } catch (_: Exception) {}
@@ -803,7 +809,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                                                 lastStatusMsg = "MT5 kadri eskirdi yoki oyna/seans o‘zgardi. Yangi kadr kutilmoqda"
                                                 return@publishIfCurrent
                                             }
-                                            analyzeVision(visionText, finalBmp, ow, oh, scale, useXRay)
+                                            analyzeVision(visionText, finalBmp, ow, oh, scale, capturedWithoutOverlay, overlayAtCapture)
                                             val analysisEndedAt = android.os.SystemClock.elapsedRealtime()
                                             engineMetrics.record(FusionEngineMetrics.Stage.LEGACY_ANALYSIS,
                                                 analysisStartedAt, analysisEndedAt)
@@ -1123,18 +1129,17 @@ class Mt5AccessibilityService : AccessibilityService() {
         return Mt5Screen.MT5_OTHER
     }
 
-    private fun analyzeVision(vision: Text, bmp: Bitmap, w: Int, h: Int, scale: Float, wasXRay: Boolean) {
+    private fun analyzeVision(vision: Text, bmp: Bitmap, w: Int, h: Int, scale: Float, wasXRay: Boolean, overlay: Rect) {
         val (pkg, nodes) = collectVisibleNodes(w, h)
 
         val boxes = mutableListOf<OcrBox>()
-        val overlay = FloatingOverlayService.overlayBounds
         val inv = if (scale > 0f) 1f / scale else 1f
 
         for (block in vision.textBlocks) {
             for (line in block.lines) {
                 val r = line.boundingBox ?: continue
                 val rr = Rect((r.left * inv).toInt(), (r.top * inv).toInt(), (r.right * inv).toInt(), (r.bottom * inv).toInt())
-                if (!wasXRay && !overlay.isEmpty && overlay.contains(rr.centerX(), rr.centerY())) continue
+                if (!wasXRay && !overlay.isEmpty && Rect.intersects(overlay,rr)) continue
                 val t = line.text.trim()
                 if (t.isNotEmpty()) boxes.add(OcrBox(t, t.uppercase(Locale.US), rr))
             }
@@ -1975,13 +1980,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             }
 
             CloseStage.WAIT_BULK_MENU -> {
-                if (screen == Mt5Screen.TRADE && ++closeRetries <= 1) {
-                    closeStage = CloseStage.TAP_BULK_DOTS
-                    runStrictBulkClose(bmp, scale, nodes, boxes, full, w, h, screen)
-                } else {
-                    lastStatusMsg = "Menyu ochilmadi — toza bekor qilindi"
-                    resetClose()
-                }
+                lastStatusMsg = "MT5 guruh menyusi tasdiqlanishi kutilmoqda"
             }
 
             CloseStage.VERIFY_CLOSED, CloseStage.VERIFY_MANUALLY -> {
