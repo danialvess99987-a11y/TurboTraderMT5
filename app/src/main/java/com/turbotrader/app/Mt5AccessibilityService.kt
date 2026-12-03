@@ -233,14 +233,37 @@ class Mt5AccessibilityService : AccessibilityService() {
     private var fusionProbeCancel: (() -> Unit)? = null
     private var sourceAudit: FusionOandaSourceAuditRunner? = null
     internal fun isFusionSourceAuditRunning() = sourceAudit != null
+    private var startOwnsSourceAudit = false
+    internal fun isStartPreflightRunning() = sourceAudit != null && startOwnsSourceAudit
+
+    internal fun cancelStartPreflight() {
+        if (startOwnsSourceAudit) sourceAudit?.cancel("START tahlili to‘xtatildi")
+    }
+
+    internal fun startOandaPreflight(): Boolean {
+        if (Looper.myLooper() != Looper.getMainLooper()) return false
+        if (unresolvedClose || orderGestureInFlight.get() || orderBurstInProgress) {
+            fusionAuditStatus = "Avval MT5’da oxirgi buyruq natijasini tekshiring"
+            return false
+        }
+        if (sourceAudit != null) return false
+        return toggleFusionSourceAudit(openCharts = true, fromStart = true)
+    }
+
+    private fun isTradingViewForeground() =
+        rootInActiveWindow?.packageName?.toString() == FusionStartRouting.TRADING_VIEW
 
     /** Explicit X8 search-result audit, separate from indicator/trade pipeline. */
-    internal fun toggleFusionSourceAudit(openCharts: Boolean = false): Boolean {
+    internal fun toggleFusionSourceAudit(openCharts: Boolean = false, fromStart: Boolean = false): Boolean {
         if (Looper.myLooper() != Looper.getMainLooper()) return false
         sourceAudit?.let { it.cancel("foydalanuvchi to'xtatdi"); return true }
         if (isTurboRunning || fusionDiagnosticBusy || fusionCycle != null ||
             inspectionRunner != null || fusionProbeCancel != null) {
             fusionAuditStatus = "X8: savdo to'xtatilgan va xizmat bo'sh bo'lishi kerak"
+            return false
+        }
+        if (fromStart && !isTradingViewForeground()) {
+            fusionAuditStatus = "START: TradingView oynasi faol emas"
             return false
         }
         fusionObserver.refreshForeground()
@@ -268,14 +291,14 @@ class Mt5AccessibilityService : AccessibilityService() {
         } else null
         val chartProbe = chartReader?.let { reader ->
             FusionOandaChartTextReader(this,fusionCapture,reader) {
-                captureLease.isCurrent(token) && !isTurboRunning
+                captureLease.isCurrent(token) && !isTurboRunning && (!fromStart || isTradingViewForeground())
             }
         }
         val runner = FusionOandaSourceAuditRunner(this,
             FusionScreenClassifier.DEFAULT_SYMBOLS.toList(),
             stateProvider = { fusionObserver.refreshForeground(); fusionObserver.latest },
-            authorized = { captureLease.isCurrent(token) && !isTurboRunning },
-            report = { fusionAuditStatus = it },
+            authorized = { captureLease.isCurrent(token) && !isTurboRunning && (!fromStart || isTradingViewForeground()) },
+            report = { fusionAuditStatus = if (fromStart) "OANDA START — kuzatuv\n$it" else it },
             finished = {
                 try { chartReader?.close() } catch (_: RuntimeException) {}
                 if (captureLease.finish(token)) {
@@ -283,12 +306,14 @@ class Mt5AccessibilityService : AccessibilityService() {
                     fusionDiagnosticBusy = false
                 }
                 sourceAudit = null
+                startOwnsSourceAudit = false
             },
             chartProbe = chartProbe?.let { reader ->
                 { target, prior, done -> reader.read(target,prior,done) }
             },
             reportDetails = { fusionAuditReport = it })
         sourceAudit = runner
+        startOwnsSourceAudit = fromStart
         runner.start()
         return true
     }
@@ -1331,7 +1356,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             updateKnownBalanceFromTradeScreen(nodes, boxes, w, h)
 
             val positions = scanPositions(bmp, scale, nodes, boxes, w, h)
-            val hasOpenPos = positions.isNotEmpty() || posRowRegex.containsMatchIn(full)
+            val hasOpenPos = positions.isNotEmpty() || hasOpenPositionRows(nodes,boxes)
             positionsLockedInMemory = hasOpenPos
             if (hasOpenPos && positions.isNotEmpty()) {
                 activeOrderCount = positions.size
@@ -1960,7 +1985,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 updateKnownBalanceFromTradeScreen(nodes, boxes, w, h)
 
                 val positions = scanPositions(bmp, scale, nodes, boxes, w, h)
-                if (positions.isEmpty() && !posRowRegex.containsMatchIn(full)) {
+                if (positions.isEmpty() && !hasOpenPositionRows(nodes,boxes)) {
                     lastStatusMsg = "SL/TP: pozitsiya qatorlari o'qilmadi; qo'lda tekshiring"
                     return
                 }
@@ -2018,7 +2043,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                         it.trim() in setOf("NO OPEN POSITIONS","NO POSITIONS","НЕТ ОТКРЫТЫХ ПОЗИЦИЙ","НЕТ ПОЗИЦИЙ")
                     }
                     if (FusionCloseEvidence.confirmedFlat(screen == Mt5Screen.TRADE, explicitEmpty,
-                        remaining.isNotEmpty() || posRowRegex.containsMatchIn(full) ||
+                        remaining.isNotEmpty() || hasOpenPositionRows(nodes,boxes) ||
                             boxes.any { it.rect.top < h*0.14 && FusionCloseEvidence.nonzeroUsd(it.text) },
                         readFrameTradePnl(bmp,scale,boxes,h))) {
                         if (!recordUnresolvedClose(false)) return
@@ -2178,6 +2203,10 @@ class Mt5AccessibilityService : AccessibilityService() {
         return FusionCloseEvidence.positionCount(total,pnls,complete=true)
     }
 
+    private fun hasOpenPositionRows(nodes: List<NodeInfo>,boxes: List<OcrBox>): Boolean =
+        nodes.any { posRowRegex.containsMatchIn(it.text) && !FusionCloseEvidence.isPendingOrder(it.text) } ||
+            boxes.any { posRowRegex.containsMatchIn(it.text) && !FusionCloseEvidence.isPendingOrder(it.text) }
+
     private fun scanPositions(bmp: Bitmap, scale: Float, nodes: List<NodeInfo>, boxes: List<OcrBox>, w: Int, h: Int): List<PosRow> {
         val tol = (h * 0.035).toInt()
         val combined = mutableListOf<OcrBox>()
@@ -2185,6 +2214,7 @@ class Mt5AccessibilityService : AccessibilityService() {
         boxes.forEach { combined.add(it) }
 
         return combined.filter { it.rect.top in (h * 0.24).toInt()..(h * 0.84).toInt() && it.rect.centerX() < w * 0.65 }
+            .filterNot { FusionCloseEvidence.isPendingOrder(it.text) }
             .mapNotNull { b -> posRowRegex.find(b.text)?.let { Pair(it.groupValues[1], b.rect) } }
             .distinctBy { it.second.centerY() / 28 }
             .mapNotNull { (sym, rect) ->
