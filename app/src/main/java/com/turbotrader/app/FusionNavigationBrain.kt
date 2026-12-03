@@ -32,6 +32,7 @@ internal enum class FusionNavigationAction {
     OPEN_CHART_TAB,
     OPEN_QUOTES_TAB,
     OPEN_POSITIONS_TAB,
+    DISMISS_TV_AD,
     NAVIGATE_UP
 }
 

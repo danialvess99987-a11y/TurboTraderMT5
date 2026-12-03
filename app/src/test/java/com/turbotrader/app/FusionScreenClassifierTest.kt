@@ -44,6 +44,15 @@ class FusionScreenClassifierTest {
         )
     }
 
+    @Test fun genericModalAndAdCloseLabelAloneDoNotProveAdvertisement() {
+        assertEquals(FusionScreen.UNKNOWN, FusionScreenClassifier.classify(
+            FusionEvidence(tv, listOf("Close advertisement"), dialogWindow = true)
+        ).screen)
+        assertEquals(FusionScreen.AD_DIALOG, FusionScreenClassifier.classify(
+            FusionEvidence(tv, listOf("Реклама", "Закрыть рекламу"), dialogWindow = true)
+        ).screen)
+    }
+
     @Test fun recognizesMt5OrderTicket() {
         val r = FusionScreenClassifier.classify(
             FusionEvidence(mt5, listOf("New Order", "Market Execution", "Sell By Market"))

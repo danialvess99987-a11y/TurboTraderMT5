@@ -99,6 +99,23 @@ internal class FusionSemanticNavigationExecutor(
         }
     }
 
+    fun dismissTradingViewAd(state: FusionState, nowMs: Long): Boolean {
+        if (Looper.myLooper() != Looper.getMainLooper() || !state.confirmed ||
+            state.reading.app != FusionApp.TRADING_VIEW || state.reading.screen != FusionScreen.AD_DIALOG ||
+            nowMs - state.observedAtMs !in 0L..MAX_EVIDENCE_AGE_MS) return false
+        return try {
+            val pkg = FusionStartRouting.TRADING_VIEW
+            val root = service.rootInActiveWindow ?: return false
+            if (root.packageName?.toString() != pkg) return false
+            val snapshot = scan(root, pkg, FusionNavigationAction.DISMISS_TV_AD) ?: return false
+            if (FusionScreenClassifier.classify(snapshot.evidence).screen != FusionScreen.AD_DIALOG) return false
+            val target = snapshot.controls.singleOrNull() ?: return false
+            target.windowId == root.windowId && target.packageName?.toString() == pkg &&
+                target.isVisibleToUser && target.isEnabled && target.isClickable &&
+                target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        } catch (_: RuntimeException) { false }
+    }
+
     private fun scan(
         root: AccessibilityNodeInfo,
         packageName: String,

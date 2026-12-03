@@ -182,10 +182,9 @@ class FloatingOverlayService : Service() {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         startBtn = miniBtn("▶ START", "#00E676", Color.BLACK) {
             val service = Mt5AccessibilityService.instance
-            val activePackage = service?.rootInActiveWindow?.packageName?.toString()
             when (FusionStartRouting.action(service != null, Mt5AccessibilityService.isTurboRunning,
                 service?.isStartPreflightRunning() == true,
-                service?.isFusionSourceAuditRunning() == true, activePackage)) {
+                service?.isFusionSourceAuditRunning() == true)) {
                 FusionStartRouting.Action.STOP_TRADING -> Mt5AccessibilityService.isTurboRunning = false
                 FusionStartRouting.Action.STOP_PREFLIGHT -> service?.cancelStartPreflight()
                 FusionStartRouting.Action.SERVICE_REQUIRED ->
@@ -196,22 +195,6 @@ class FloatingOverlayService : Service() {
                     if (service?.startOandaPreflight() == false) {
                         Toast.makeText(this,Mt5AccessibilityService.fusionAuditStatus,Toast.LENGTH_SHORT).show()
                     }
-                }
-                FusionStartRouting.Action.START_MT5 -> {
-                    val pkg = "net.metaquotes.metatrader5"
-                    try {
-                        if (activePackage != pkg) {
-                            val intent = packageManager.getLaunchIntentForPackage(pkg)
-                                ?: throw IllegalStateException()
-                            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }
-                    } catch (_: RuntimeException) {
-                        Toast.makeText(this,"MT5 ochilmadi",Toast.LENGTH_LONG).show()
-                        return@miniBtn
-                    }
-                    Mt5AccessibilityService.isTurboRunning = true
-                    TurboEngine.reset()
-                    MarketIntelEngine.forceRefreshNow()
                 }
             }
         }

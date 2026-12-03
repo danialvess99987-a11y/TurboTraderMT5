@@ -60,6 +60,15 @@ class FusionSemanticControlTest {
         }
     }
 
+    @Test fun adDismissalRequiresExplicitAdControl() {
+        val action = FusionNavigationAction.DISMISS_TV_AD
+        assertTrue(FusionSemanticControl.matches(action, node(description = "Close advertisement")))
+        assertTrue(FusionSemanticControl.matches(action, node("Закрыть рекламу")))
+        assertFalse(FusionSemanticControl.matches(action, node("Close")))
+        assertFalse(FusionSemanticControl.matches(action, node("Skip")))
+        assertFalse(FusionSemanticControl.matches(action, node("Skip ad", enabled = false)))
+    }
+
     @Test fun indicatorLabelDoesNotMatchTradeLabel() {
         assertTrue(FusionSemanticControl.matches(
             FusionNavigationAction.OPEN_INDICATORS, node(description = "Indicators")

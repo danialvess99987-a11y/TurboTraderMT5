@@ -241,11 +241,17 @@ class Mt5AccessibilityService : AccessibilityService() {
     private var fusionProbeCancel: (() -> Unit)? = null
     private var sourceAudit: FusionOandaSourceAuditRunner? = null
     internal fun isFusionSourceAuditRunning() = sourceAudit != null
+    private var startLaunch: Job? = null
     private var startOwnsSourceAudit = false
     private var startMt5Evidence: FusionStartMt5Evidence? = null
-    internal fun isStartPreflightRunning() = startOwnsSourceAudit || startMt5Evidence != null
+    internal fun isStartPreflightRunning() = startLaunch != null || startOwnsSourceAudit || startMt5Evidence != null
 
     internal fun cancelStartPreflight() {
+        startLaunch?.let {
+            it.cancel()
+            startLaunch = null
+            fusionAuditStatus = "START to‘xtatildi"
+        }
         if (startOwnsSourceAudit) sourceAudit?.cancel("START tahlili to‘xtatildi")
         if (startMt5Evidence != null) {
             startMt5Evidence = null
@@ -259,20 +265,75 @@ class Mt5AccessibilityService : AccessibilityService() {
             fusionAuditStatus = "Avval MT5’da oxirgi buyruq natijasini tekshiring"
             return false
         }
-        if (sourceAudit != null) return false
-        startMt5Evidence = null
-        return toggleFusionSourceAudit(openCharts = true, fromStart = true)
+        if (isStartPreflightRunning() || sourceAudit != null) return false
+        if (isTurboRunning || fusionDiagnosticBusy || fusionCycle != null ||
+            inspectionRunner != null || fusionProbeCancel != null) {
+            fusionAuditStatus = "START: ekran tekshiruvi band"
+            return false
+        }
+        fusionAuditReport = ""
+        fusionAuditStatus = "START: TradingView ochilishi kutilmoqda"
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        if (!isTradingViewForeground()) {
+            try {
+                val intent = packageManager.getLaunchIntentForPackage(FusionStartRouting.TRADING_VIEW)
+                if (intent == null) {
+                    fusionAuditStatus = "START: TradingView ilovasi topilmadi"
+                    return false
+                }
+                startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: RuntimeException) {
+                fusionAuditStatus = "START: TradingView ochilmadi"
+                return false
+            }
+        }
+        startLaunch = serviceScope.launch(Dispatchers.Main) {
+            try {
+                val ready = withTimeoutOrNull(12_000L) {
+                    var readyToScan = false
+                    while (!readyToScan) {
+                        fusionObserver.refreshForeground()
+                        val state = fusionObserver.latest
+                        readyToScan = isTradingViewForeground() && state?.confirmed == true &&
+                            state.reading.screen in setOf(FusionScreen.CHART, FusionScreen.WATCHLIST,
+                                FusionScreen.SYMBOL_SEARCH, FusionScreen.AD_DIALOG)
+                        if (!readyToScan) delay(250L)
+                    }
+                    true
+                } == true
+                if (!ready) {
+                    fusionAuditStatus = "START: TradingView grafik yoki kuzatuv ro‘yxati tasdiqlanmadi"
+                    return@launch
+                }
+                // No new legacy screenshots start while the startup job owns the entry point.
+                // The pre-existing request keeps its lease until the callback or watchdog.
+                if (withTimeoutOrNull(4_000L) {
+                        while (!captureLease.beginDiagnosticMode()) delay(100L)
+                        true
+                    } != true) {
+                    fusionAuditStatus = "START: ekran resursi band"
+                    return@launch
+                }
+                captureLease.endDiagnosticMode()
+                startLaunch = null
+                toggleFusionSourceAudit(openCharts = true, startRequestedAt = startedAt)
+            } finally {
+                if (startLaunch === coroutineContext[Job]) startLaunch = null
+            }
+        }
+        return true
     }
 
     private fun isTradingViewForeground() =
         rootInActiveWindow?.packageName?.toString() == FusionStartRouting.TRADING_VIEW
 
     /** Explicit X8 search-result audit, separate from indicator/trade pipeline. */
-    internal fun toggleFusionSourceAudit(openCharts: Boolean = false, fromStart: Boolean = false): Boolean {
+    internal fun toggleFusionSourceAudit(openCharts: Boolean = false, startRequestedAt: Long? = null): Boolean {
+        val fromStart = startRequestedAt != null
         if (Looper.myLooper() != Looper.getMainLooper()) return false
         sourceAudit?.let { it.cancel("foydalanuvchi to'xtatdi"); return true }
-        if (startMt5Evidence != null) {
-            fusionAuditStatus += "\nSTART kotirovka tekshiruvini tugating yoki STOP bosing"
+        if (startLaunch != null || startMt5Evidence != null) {
+            fusionAuditStatus += "\nSTART jarayoni band"
             return false
         }
         if (isTurboRunning || fusionDiagnosticBusy || fusionCycle != null ||
@@ -293,7 +354,8 @@ class Mt5AccessibilityService : AccessibilityService() {
         fusionObserver.refreshForeground()
         val state = fusionObserver.latest
         if (state == null || !state.confirmed || state.reading.app != FusionApp.TRADING_VIEW ||
-            state.reading.screen !in setOf(FusionScreen.CHART,FusionScreen.WATCHLIST,FusionScreen.SYMBOL_SEARCH)) {
+            (state.reading.screen !in setOf(FusionScreen.CHART, FusionScreen.WATCHLIST, FusionScreen.SYMBOL_SEARCH) &&
+                !(fromStart && state.reading.screen == FusionScreen.AD_DIALOG))) {
             fusionAuditStatus = "X8: TradingView grafik yoki watchlistni oching, qayta bosing"
             return false
         }
@@ -318,7 +380,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 captureLease.isCurrent(token) && !isTurboRunning && (!fromStart || isTradingViewForeground())
             }
         }
-        val startedAt = android.os.SystemClock.elapsedRealtime()
+        val startedAt = startRequestedAt ?: android.os.SystemClock.elapsedRealtime()
         var isolatedRead = false
         val runner = FusionOandaSourceAuditRunner(this,
             FusionScreenClassifier.DEFAULT_SYMBOLS.toList(),
@@ -338,6 +400,7 @@ class Mt5AccessibilityService : AccessibilityService() {
                 sourceAudit = null
                 startOwnsSourceAudit = false
             },
+            recoverAds = fromStart,
             chartProbe = chartProbe?.let { reader ->
                 { target, prior, done -> reader.read(target,prior,done) }
             },
@@ -794,12 +857,13 @@ class Mt5AccessibilityService : AccessibilityService() {
         }
     }
     override fun onInterrupt() {
-        startMt5Evidence = null
+        cancelStartPreflight()
         runEpoch.invalidate()
     }
 
     override fun onDestroy() {
         runEpoch.invalidate()
+        cancelStartPreflight()
         sourceAudit?.cancel("xizmat to'xtatildi")
         stopFusionInspectionDiagnostic()
         fusionProbeCancel?.invoke()
@@ -817,6 +881,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     }
 
     private suspend fun captureScreen() {
+        if (startLaunch != null) return
         val frameEpoch = runEpoch.snapshot()
         val quoteHandoff = startMt5Evidence
         val frameWindow = rootInActiveWindow?.takeIf {

@@ -25,6 +25,30 @@ class FusionTvSearchFixtureTest {
         assertTrue(screen.confidence >= 80)
     }
 
+    @Test fun mixedSearchResultsRemainNavigableWithoutInferringOneChartSymbol() {
+        val search = FusionScreenClassifier.classify(FusionEvidence(
+            pkg, listOf("All", "Stocks", "Funds", "Futures", "XAUUSD", "OANDA", "EURUSD", "OANDA")
+        ))
+        assertEquals(FusionScreen.SYMBOL_SEARCH, search.screen)
+        assertNull(search.symbol)
+    }
+
+    @Test fun noResultsStateKeepsSearchAvailableForTheNextAsset() {
+        val search = FusionScreenClassifier.classify(FusionEvidence(
+            pkg, listOf("All", "Stocks", "Funds", "Futures", "No symbols found")
+        ))
+        assertEquals(FusionScreen.SYMBOL_SEARCH, search.screen)
+        assertNull(search.symbol)
+    }
+
+    @Test fun anUnconfiguredChartCanBeNavigatedButCannotSupplyConfiguredSymbolEvidence() {
+        val chart = FusionScreenClassifier.classify(FusionEvidence(
+            pkg, listOf("AAPL", "5m", "Chart", "Watchlist")
+        ))
+        assertEquals(FusionScreen.CHART, chart.screen)
+        assertNull(chart.symbol)
+    }
+
     @Test fun chartWithOandaAndBottomNavDoesNotBecomeSearch() {
         val chart=FusionScreenClassifier.classify(FusionEvidence(
             pkg, listOf("XAUUSD","OANDA","5m","Chart","Watchlist","Explore")

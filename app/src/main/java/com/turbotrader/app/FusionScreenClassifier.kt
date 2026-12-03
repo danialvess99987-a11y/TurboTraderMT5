@@ -93,8 +93,11 @@ internal object FusionScreenClassifier {
             why, symbol
         )
 
-        if (has("advertisement", "sponsored", "реклама", "reklama") &&
-            anyPhrase("skip ad", "close ad", "skip advertisement", "пропустить рекламу")) {
+        val adLabels = setOf("advertisement", "sponsored", "реклама", "reklama")
+        val explicitAdLabel = evidence.texts.take(200).any { tokens(it).singleOrNull() in adLabels }
+        if (explicitAdLabel &&
+            anyPhrase("skip ad", "close ad", "skip advertisement", "close advertisement",
+                "пропустить рекламу", "закрыть рекламу", "reklamani yopish")) {
             return result(FusionScreen.AD_DIALOG, 96, "explicit-ad-controls")
         }
 
@@ -125,9 +128,10 @@ internal object FusionScreenClassifier {
             val brokerResultEvidence = has(
                 "oanda", "ice", "forexcom", "vantage", "fxcm", "bybit", "okx"
             )
+            val emptySearch = anyPhrase("no symbols found", "no results found", "символы не найдены")
             when {
-                searchTabCount >= 3 && brokerResultEvidence && symbol != null ->
-                    result(FusionScreen.SYMBOL_SEARCH, 91, "tv-search-tabs-and-broker-results")
+                searchTabCount >= 3 && (brokerResultEvidence || emptySearch) ->
+                    result(FusionScreen.SYMBOL_SEARCH, 91, "tv-search-tabs-and-result-state")
                 has("watchlist", "watchlists", "kuzatuv") &&
                     (anyPhrase("add symbol", "add symbols", "добавить символ") ||
                         has("добавить", "symbols")) ->
@@ -144,6 +148,9 @@ internal object FusionScreenClassifier {
                         "m1", "m5", "m15", "h1", "h4", "d1", "candles", "chart") ||
                         anyPhrase("ut bot")) ->
                     result(FusionScreen.CHART, 84, "chart-symbol-and-timeframe")
+                has("chart") && has("watchlist") &&
+                    has("1m", "5m", "15m", "1h", "4h", "1d", "1w") ->
+                    result(FusionScreen.CHART, 83, "tv-chart-tab-and-interval")
                 else -> result(FusionScreen.UNKNOWN, 0, "insufficient-tv-evidence")
             }
         } else {

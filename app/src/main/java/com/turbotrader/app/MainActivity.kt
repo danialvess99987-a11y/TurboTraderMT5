@@ -113,19 +113,15 @@ class MainActivity : AppCompatActivity() {
             else Toast.makeText(this, "Ruxsat yoqilgan!", Toast.LENGTH_SHORT).show()
         })
         card.addView(gap())
-        card.addView(actionBtn("2. MT5 KO‘RISH VA BOSHQARISH RUXSATI", "#334155", Color.WHITE) {
+        card.addView(actionBtn("2. EKRANNI KO‘RISH VA BOSHQARISH RUXSATI", "#334155", Color.WHITE) {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
         card.addView(gap())
-        card.addView(actionBtn("3. APEX v18.0 YOQISH VA MT5 OCHISH", "#00E676", Color.BLACK, true) {
+        card.addView(actionBtn("3. SUZUVCHI PANELNI YOQISH", "#00E676", Color.BLACK, true) {
             if (!Settings.canDrawOverlays(this)) { Toast.makeText(this, "Avval 1-tugma ruxsatini bering!", Toast.LENGTH_LONG).show(); return@actionBtn }
             if (Mt5AccessibilityService.instance == null) { Toast.makeText(this, "Avval 2-tugma ruxsatini yoqing!", Toast.LENGTH_LONG).show(); return@actionBtn }
-            Mt5AccessibilityService.isTurboRunning = false
-            MarketIntelEngine.forceRefreshNow()
             val si = Intent(this, FloatingOverlayService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(si) else startService(si)
-            packageManager.getLaunchIntentForPackage("net.metaquotes.metatrader5")?.let { startActivity(it) }
-                ?: Toast.makeText(this, "Panel yoqildi! Endi MT5 ni oching.", Toast.LENGTH_LONG).show()
         })
 
         root.addView(ScrollView(this).apply { addView(card) })
