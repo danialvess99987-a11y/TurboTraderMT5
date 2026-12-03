@@ -20,7 +20,9 @@ class FloatingOverlayService : Service() {
         @Volatile var overlayBounds = Rect()
         private val overlayCommands = FusionOverlayCommands()
         val isXRayHidden: Boolean get() = overlayCommands.hidden()
-        val isOverlayHiddenForCapture: Boolean get() = activeInstance?.overlayHiddenApplied ?: true
+        internal fun overlayCaptureState(): Pair<Boolean,Long> =
+            (activeInstance?.overlayHiddenApplied ?: true) to overlayRenderRevision
+        @Volatile private var overlayRenderRevision = 0L
         @Volatile private var activeInstance: FloatingOverlayService? = null
         private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -58,6 +60,7 @@ class FloatingOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
+        overlayRenderRevision++
         MarketIntelEngine.bindNetworkMonitor(applicationContext)
         MarketIntelEngine.start()
         startNotif()
@@ -67,6 +70,7 @@ class FloatingOverlayService : Service() {
     }
 
     private fun applyXRay(hidden: Boolean) {
+        overlayRenderRevision++
         val p = layoutParams ?: return
         try {
             p.alpha = if (hidden) 0f else 1f

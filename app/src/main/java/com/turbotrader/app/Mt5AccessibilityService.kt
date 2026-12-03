@@ -139,6 +139,7 @@ class Mt5AccessibilityService : AccessibilityService() {
     private var closeRetries = 0
     private var closeReason = ""
     private var closePnl = 0.0
+    private var lastPositionsMenuAttemptAtMs: Long? = null
     private var lastTradeProbeAtMs: Long? = null
     private var returnFromProbe = false
     private var unresolvedClose = false
@@ -738,7 +739,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             delay(70L)
         }
 
-        val overlayHiddenAtRequest = FloatingOverlayService.isOverlayHiddenForCapture
+        val (overlayHiddenAtRequest,overlayRevisionAtRequest) = FloatingOverlayService.overlayCaptureState()
         val overlayAtRequest = Rect(FloatingOverlayService.overlayBounds)
         try {
             takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
@@ -746,7 +747,9 @@ class Mt5AccessibilityService : AccessibilityService() {
                     val overlayAtCapture = Rect(overlayAtRequest).apply {
                         union(FloatingOverlayService.overlayBounds)
                     }
-                    val capturedWithoutOverlay = overlayHiddenAtRequest && FloatingOverlayService.isOverlayHiddenForCapture
+                    val (overlayHiddenAtCapture,overlayRevisionAtCapture) = FloatingOverlayService.overlayCaptureState()
+                    val capturedWithoutOverlay = overlayHiddenAtRequest && overlayHiddenAtCapture &&
+                        overlayRevisionAtRequest == overlayRevisionAtCapture
                     val hb = res.hardwareBuffer
                     if (!captureLease.isCurrent(lease)) {
                         try { hb.close() } catch (_: Exception) {}
@@ -1903,6 +1906,7 @@ class Mt5AccessibilityService : AccessibilityService() {
             if (!recordUnresolvedClose(true)) return
             val dispatch = clickCloseAllNode(boxes,w,h)
             if (dispatch == CloseDispatch.ACCEPTED) {
+                lastPositionsMenuAttemptAtMs = null
                 lastStatusMsg = "$label -> 'Закрыть все позиции' bosildi"
                 closeRetries = 0
                 closeStage = CloseStage.VERIFY_CLOSED
@@ -1969,6 +1973,13 @@ class Mt5AccessibilityService : AccessibilityService() {
                 closePnl = realPnl
                 closeReason = verifiedReason
 
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (lastPositionsMenuAttemptAtMs?.let { now - it < 15_000L } == true) {
+                    lastStatusMsg = "MT5 menyu holati noaniq. Qayta tekshiruv kutilmoqda."
+                    resetClose()
+                    return
+                }
+                lastPositionsMenuAttemptAtMs = now
                 val tappedDots = clickPositionsDotsNode(w)
 
                 if (tappedDots) {
