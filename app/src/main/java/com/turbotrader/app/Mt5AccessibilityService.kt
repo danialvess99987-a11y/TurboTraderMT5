@@ -336,14 +336,15 @@ class Mt5AccessibilityService : AccessibilityService() {
     private fun findActiveAppRoot(): AccessibilityNodeInfo? {
         val active = try { rootInActiveWindow } catch (_: Exception) { null }
         val activePkg = active?.packageName?.toString() ?: ""
-        if (active != null && isMetaTraderPkg(activePkg)) return active
-
+        // Do not return early: an MT5 dropdown can be layered above the active chart.
+        // Inspect the window stack first, then fall back to the active root.
         try {
             val allWins = windows ?: emptyList()
-            val mt5Win = allWins.firstOrNull { w ->
+            // Prefer the visible topmost MT5 window (dialog/dropdown) over a lower-layer chart.
+            val mt5Win = allWins.filter { w ->
                 val p = w.root?.packageName?.toString() ?: ""
                 isMetaTraderPkg(p)
-            }
+            }.maxByOrNull { it.layer }
             if (mt5Win?.root != null) return mt5Win.root
 
             val topApp = allWins.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root != null }
@@ -561,7 +562,12 @@ class Mt5AccessibilityService : AccessibilityService() {
         val looksLikeMt5ByVision = hasTopBtns || dropSyms.size >= 3 ||
             boxes.any { it.rect.top >= (h * 0.65).toInt() && listOf("ЗАКРЫТЬ ВСЕ", "CLOSE ALL", "ГРУППОВЫЕ").any { k -> it.upper.contains(k) } }
 
-        val effectivePkg = if (!isMetaTraderPkg(pkg) && looksLikeMt5ByVision) {
+        // Only recover MT5 identity when the active root belongs to our overlay,
+        // System UI, or has no package. Never reinterpret a third-party app as MT5.
+        val pkgCanBeOverlay = pkg.isBlank() ||
+            pkg == applicationContext.packageName ||
+            pkg.equals("com.android.systemui", ignoreCase = true)
+        val effectivePkg = if (pkgCanBeOverlay && looksLikeMt5ByVision) {
             "net.metaquotes.metatrader5"
         } else pkg
 

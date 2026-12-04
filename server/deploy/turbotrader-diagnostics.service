@@ -1,0 +1,24 @@
+[Unit]
+Description=TurboTrader read-only transport diagnostics
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=turbotrader
+Group=turbotrader
+WorkingDirectory=/opt/turbotrader
+EnvironmentFile=/etc/turbotrader/diagnostics.env
+ExecStart=/opt/turbotrader/.venv/bin/uvicorn server.app:app --host 127.0.0.1 --port 8765 --no-access-log
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/tmp
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

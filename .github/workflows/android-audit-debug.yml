@@ -1,0 +1,52 @@
+name: Android debug build verification
+on:
+  push:
+    branches:
+      - pro/global-evolution-audit-20261201
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-audit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  debug-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Configure Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Show installed Android SDK
+        run: |
+          echo "ANDROID_HOME=${ANDROID_HOME}"
+          ls -1 "${ANDROID_HOME}/platforms" || true
+          ls -1 "${ANDROID_HOME}/build-tools" || true
+      - name: Install compile SDK when absent
+        run: |
+          set -euo pipefail
+          if [ ! -d "${ANDROID_HOME}/platforms/android-34" ]; then
+            sdkmanager "platforms;android-34"
+          fi
+          if [ ! -d "${ANDROID_HOME}/build-tools/34.0.0" ]; then
+            sdkmanager "build-tools;34.0.0"
+          fi
+      - name: Run Android regression tests
+        run: gradle --no-daemon :app:testDebugUnitTest --stacktrace
+      - name: Compile debug APK
+        run: gradle --no-daemon :app:assembleDebug --stacktrace
+      - name: Record SHA256
+        run: sha256sum app/build/outputs/apk/debug/app-debug.apk
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: turbotrader-audit-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
